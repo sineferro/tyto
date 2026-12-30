@@ -14,14 +14,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/ipmi"
-	"github.com/sineferro/tyto/internal/rmcp"
-	"github.com/sineferro/tyto/testing/ipmiclient"
+	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 	view "github.com/sineferro/tyto/view/ipmi"
 )
 
 // infoOf is the answer to Get Session Info asked in a session.
-func (r *rig) infoOf(s *ipmiclient.Session, data ...byte) []byte {
+func (r *rig) infoOf(s *rmcptest.Session, data ...byte) []byte {
 	r.t.Helper()
 	m, err := s.Command(r.ctx, app, getSessionInfo, data...)
 	if err != nil {
@@ -31,7 +30,7 @@ func (r *rig) infoOf(s *ipmiclient.Session, data ...byte) []byte {
 }
 
 // handleOf is the handle of a session, which its own Get Session Info starts with.
-func (r *rig) handleOf(s *ipmiclient.Session) byte {
+func (r *rig) handleOf(s *rmcptest.Session) byte {
 	r.t.Helper()
 	got := r.infoOf(s, 0)
 	if len(got) != 18 || got[0] == 0 || got[0] > got[1] {
@@ -54,7 +53,7 @@ func TestSessions(t *testing.T) {
 			t.Run(c.name, func(t *testing.T) {
 				r := serving(t, c.cfg)
 				con := r.console(1)
-				var all []*ipmiclient.Session
+				var all []*rmcptest.Session
 				// Get Session Info starts with a handle, the places there are and the sessions open.
 				counts := func(open int) {
 					t.Helper()
@@ -74,7 +73,7 @@ func TestSessions(t *testing.T) {
 				}
 				counts(c.most - 1)
 				_, err = all[1].Command(r.ctx, probes, 1)
-				wantErr(t, "a command in the closed session", err, ipmiclient.ErrSilent)
+				wantErr(t, "a command in the closed session", err, rmcptest.ErrSilent)
 				r.works(r.login(con, as("root")))
 				counts(c.most)
 			})
@@ -105,7 +104,7 @@ func TestSessions(t *testing.T) {
 				r.holds(1, 0)
 				open(1)
 				_, err := idle.Command(r.ctx, probes, 1)
-				wantErr(t, "a command in the idle session", err, ipmiclient.ErrSilent)
+				wantErr(t, "a command in the idle session", err, rmcptest.ErrSilent)
 				r.dropped(view.Dropped{Session: 1})
 				r.works(r.login(con, as("root")))
 				open(2)
@@ -215,7 +214,7 @@ func TestSessionInfo(t *testing.T) {
 	three := []byte{h3, 4, 3, 4, 2, 0x15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x40, 0x9c}
 	for _, c := range []struct {
 		name string
-		in   *ipmiclient.Session
+		in   *rmcptest.Session
 		ask  []byte
 		want []byte
 		code uint8
@@ -294,7 +293,7 @@ func TestConsoleMoves(t *testing.T) {
 // Any session may close itself, and none below administrator another, however low that one is.
 func TestCloseSession(t *testing.T) {
 	cfg := view.Config{Limit: oem, Codes: view.Codes{Privilege: 0xe4, Length: 0xe7, Field: 0xec}}
-	closes := func(t *testing.T, r *rig, s *ipmiclient.Session, data []byte, want uint8) {
+	closes := func(t *testing.T, r *rig, s *rmcptest.Session, data []byte, want uint8) {
 		t.Helper()
 		before := r.engine.Counts().Sessions
 		m, err := s.Command(r.ctx, app, closeSession, data...)
@@ -321,11 +320,11 @@ func TestCloseSession(t *testing.T) {
 				}
 				other := r.raised(con, asking(0x10|rmcp.Role(others), as("root")), others)
 				s := r.raised(con, asking(0x10|rmcp.Role(level), as("root")), level)
-				name := func(x *ipmiclient.Session) []byte { return le32(x.ID) }
+				name := func(x *rmcptest.Session) []byte { return le32(x.ID) }
 				if byHandle {
 					// Read by another, since a session at callback level may not ask.
 					watch := r.login(con, as("viewer"))
-					name = func(x *ipmiclient.Session) []byte {
+					name = func(x *rmcptest.Session) []byte {
 						return []byte{0, 0, 0, 0, r.infoOf(watch, append([]byte{0xff}, le32(x.ID)...)...)[0]}
 					}
 				}
@@ -336,19 +335,19 @@ func TestCloseSession(t *testing.T) {
 	}
 	for _, c := range []struct {
 		name  string
-		level ipmi.Privilege
-		data  func(*ipmiclient.Session) []byte
+		level rmcp.Privilege
+		data  func(*rmcptest.Session) []byte
 		code  uint8
 	}{
-		{"an id of none", administrator, func(s *ipmiclient.Session) []byte { return le32(s.ID ^ 1) }, 0x87},
-		{"the null id", administrator, func(*ipmiclient.Session) []byte { return le32(0) }, 0x87},
-		{"a handle of none", administrator, func(*ipmiclient.Session) []byte { return []byte{0, 0, 0, 0, 200} }, 0x88},
+		{"an id of none", administrator, func(s *rmcptest.Session) []byte { return le32(s.ID ^ 1) }, 0x87},
+		{"the null id", administrator, func(*rmcptest.Session) []byte { return le32(0) }, 0x87},
+		{"a handle of none", administrator, func(*rmcptest.Session) []byte { return []byte{0, 0, 0, 0, 200} }, 0x88},
 		// One that may not close another is not told which there are.
-		{"an id of none, from below", operator, func(s *ipmiclient.Session) []byte { return le32(s.ID ^ 1) }, 0xe4},
-		{"a handle of none, from below", operator, func(*ipmiclient.Session) []byte { return []byte{0, 0, 0, 0, 200} }, 0xe4},
-		{"an id and a handle", administrator, func(s *ipmiclient.Session) []byte { return append(le32(s.ID), 1) }, 0xec},
-		{"half an id", administrator, func(*ipmiclient.Session) []byte { return []byte{1, 2} }, 0xe7},
-		{"more than a handle", administrator, func(*ipmiclient.Session) []byte { return make([]byte, 6) }, 0xe7},
+		{"an id of none, from below", operator, func(s *rmcptest.Session) []byte { return le32(s.ID ^ 1) }, 0xe4},
+		{"a handle of none, from below", operator, func(*rmcptest.Session) []byte { return []byte{0, 0, 0, 0, 200} }, 0xe4},
+		{"an id and a handle", administrator, func(s *rmcptest.Session) []byte { return append(le32(s.ID), 1) }, 0xec},
+		{"half an id", administrator, func(*rmcptest.Session) []byte { return []byte{1, 2} }, 0xe7},
+		{"more than a handle", administrator, func(*rmcptest.Session) []byte { return make([]byte, 6) }, 0xe7},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := serving(t, cfg)
@@ -370,7 +369,7 @@ func TestEnd(t *testing.T) {
 	r.engine.End()
 	r.holds(0, 0)
 	_, err := old.Command(r.ctx, probes, 1)
-	wantErr(t, "a command in a session that ended", err, ipmiclient.ErrSilent)
+	wantErr(t, "a command in a session that ended", err, rmcptest.ErrSilent)
 	_, err = half.RAKP3(r.ctx)
 	wantErr(t, "a login that ended", err, status(rmcp.PayloadRAKP4, rmcp.StatusInvalidSessionID))
 	r.dropped(view.Dropped{Malformed: 1, Session: 1})
@@ -397,7 +396,7 @@ func TestEnded(t *testing.T) {
 	old = r.login(con, as("root"))
 	ended.Add(2)
 	_, err = old.Command(r.ctx, probes, 1)
-	wantErr(t, "a command in a session that ended", err, ipmiclient.ErrSilent)
+	wantErr(t, "a command in a session that ended", err, rmcptest.ErrSilent)
 	r.login(con, as("root"))
 	now := ended.Swap(3) // as one who asked before it rose has it later
 	r.holds(1, 0)
@@ -432,20 +431,20 @@ func TestSessionGoesMeanwhile(t *testing.T) {
 				t.Errorf("the command is answered with %x, %v", m.Data, err)
 			}
 			_, err := s.Command(r.ctx, probes, 1)
-			wantErr(t, "the next command", err, ipmiclient.ErrSilent)
+			wantErr(t, "the next command", err, rmcptest.ErrSilent)
 		})
 	}
 }
 
 // A login whose setup goes while the accounts are called opens nothing.
 func TestSetupGoesMeanwhile(t *testing.T) {
-	rakp1 := func(r *rig, u *ipmiclient.Setup) error { _, err := u.RAKP1(r.ctx); return err }
-	rakp3 := func(r *rig, u *ipmiclient.Setup) error { _, err := u.RAKP3(r.ctx); return err }
+	rakp1 := func(r *rig, u *rmcptest.Setup) error { _, err := u.RAKP1(r.ctx); return err }
+	rakp3 := func(r *rig, u *rmcptest.Setup) error { _, err := u.RAKP3(r.ctx); return err }
 	for _, c := range []struct {
 		name  string
 		steps int // before the call
 		hook  func(*roster) *func()
-		step  func(*rig, *ipmiclient.Setup) error
+		step  func(*rig, *rmcptest.Setup) error
 		want  error
 		told  []string
 	}{
@@ -456,7 +455,7 @@ func TestSetupGoesMeanwhile(t *testing.T) {
 		{"Login at RAKP Message 3", 2, func(a *roster) *func() { return &a.onLogin }, rakp3,
 			status(rmcp.PayloadRAKP4, rmcp.StatusInvalidSessionID), []string{"root true"}},
 		{"Login at a console's refusal", 2, func(a *roster) *func() { return &a.onLogin },
-			func(r *rig, u *ipmiclient.Setup) error {
+			func(r *rig, u *rmcptest.Setup) error {
 				refusal := rmcp.RAKP3{Status: rmcp.StatusInvalidCheckValue, SystemID: u.Hand.SystemID}
 				if b := r.engine.Handle(address(1), packet(rmcp.PayloadRAKP3, refusal)); b != nil {
 					return fmt.Errorf("an answer of %d bytes", len(b))
@@ -521,7 +520,7 @@ func TestEndDuringDatagrams(t *testing.T) {
 	})
 	for round := range 400 {
 		u := r.begun(con, as("root"), 0)
-		var s *ipmiclient.Session
+		var s *rmcptest.Session
 		// Where End begins beside the commands they go on until it has closed the session, so that it lands anywhere in one.
 		commands := func() error {
 			for {
@@ -551,8 +550,8 @@ func TestEndDuringDatagrams(t *testing.T) {
 			if i < round%5 {
 				t.Fatalf("step %d, with End to come at step %d: %v", i, round%5, err)
 			}
-			if !errors.As(err, new(ipmiclient.StatusError)) && !errors.Is(err, ipmiclient.ErrSilent) &&
-				!errors.As(err, new(ipmiclient.CompletionError)) {
+			if !errors.As(err, new(rmcptest.StatusError)) && !errors.Is(err, rmcptest.ErrSilent) &&
+				!errors.As(err, new(rmcptest.CompletionError)) {
 				t.Errorf("step %d, with End at step %d: %v", i, round%5, err)
 			}
 			break
@@ -580,7 +579,7 @@ func exchanged(t *testing.T, seed string) [][]byte {
 		r.infoOf(a, 0)
 	}
 	_, err := b.Command(r.ctx, probes, 1)
-	wantErr(t, "a command in the idle session", err, ipmiclient.ErrSilent)
+	wantErr(t, "a command in the idle session", err, rmcptest.ErrSilent)
 	u := r.begun(two, as("nobody"), 1)
 	_, err = u.RAKP1(r.ctx)
 	wantErr(t, "an unknown user", err, rmcp.ErrIntegrity)

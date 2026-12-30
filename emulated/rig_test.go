@@ -3,13 +3,9 @@
 package emulated
 
 import (
-	"bytes"
 	"os"
 	"path/filepath"
-	"strings"
-	"sync"
 	"testing"
-	"time"
 
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
 )
@@ -26,50 +22,6 @@ func TestMain(m *testing.M) {
 		return
 	}
 	os.Exit(m.Run())
-}
-
-type lockedBuffer struct {
-	mu sync.Mutex
-	b  bytes.Buffer
-	// more is closed at the next write, where something waits for one.
-	more chan struct{}
-}
-
-func (l *lockedBuffer) Write(p []byte) (int, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.more != nil {
-		close(l.more)
-		l.more = nil
-	}
-	return l.b.Write(p)
-}
-
-// await returns once text was written.
-func (l *lockedBuffer) await(t *testing.T, text string) {
-	t.Helper()
-	for {
-		l.mu.Lock()
-		if l.more == nil {
-			l.more = make(chan struct{})
-		}
-		held, more := l.b.String(), l.more
-		l.mu.Unlock()
-		if strings.Contains(held, text) {
-			return
-		}
-		select {
-		case <-more:
-		case <-time.After(qemutest.Failsafe):
-			t.Fatalf("%q was never written:\n%s", text, held)
-		}
-	}
-}
-
-func (l *lockedBuffer) String() string {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.b.String()
 }
 
 // indexed is i, as the drive's index a loaded recipe carries.

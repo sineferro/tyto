@@ -5,7 +5,7 @@ package controller
 import (
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/tyto/machine"
 )
 

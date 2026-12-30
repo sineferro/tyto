@@ -5,7 +5,7 @@ package node
 import (
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/start/admission"
 	"github.com/sineferro/tyto/machine/vm"

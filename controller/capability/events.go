@@ -7,9 +7,9 @@ import (
 	"slices"
 	"time"
 
+	"github.com/sineferro/libhootl/files/jsondoc"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/statekey"
-	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/tyto/controller"
 )
 
@@ -53,7 +53,7 @@ func buildEvents(s *Set, b *building, caps platform.Capabilities) error {
 		if service.Entries.ID == "" {
 			return &LogError{name, "the captured log service links no Entries"}
 		}
-		if res, ok := b.ctx.Source.Captured(service.Entries.ID); !ok || res.Status/100 != 2 || !rfbody.Object(res.Body) {
+		if res, ok := b.ctx.Source.Captured(service.Entries.ID); !ok || res.Status/100 != 2 || !jsondoc.IsObject(res.Body) {
 			return &LogError{name, "the capture does not hold the Entries of the log service"}
 		}
 		for _, e := range m.Entries {

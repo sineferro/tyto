@@ -10,14 +10,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/files/jsondoc"
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/binding"
 	"github.com/sineferro/roost/platform/literal"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/platform/statekey"
-	"github.com/sineferro/roost/redfish"
 	"github.com/sineferro/roost/start/admission"
-	"github.com/sineferro/roost/start/quantity"
 	"github.com/sineferro/tyto/ingest/recorded"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/signal"
@@ -76,7 +76,7 @@ func samplingOf(res *admission.Resolved, clk clock.Clock) (*sampling, error) {
 			}
 			s.apart[r.Path][r.Pointer] = true
 		}
-		if r.Transform == quantity.Floor {
+		if r.Transform == binding.Floor {
 			floored[k] = true
 		}
 	}
@@ -98,12 +98,12 @@ func (s *sampling) live(l Live) Live {
 			return m
 		}
 		body := m.Body
-		return Moving{Heads: []string{"ETag", "Content-Length"}, Body: func(captured []byte) func(redfish.Change) bool {
-			moves := func(redfish.Change) bool { return false }
+		return Moving{Heads: []string{"ETag", "Content-Length"}, Body: func(captured []byte) func(jsondoc.Change) bool {
+			moves := func(jsondoc.Change) bool { return false }
 			if body != nil {
 				moves = body(captured)
 			}
-			return func(c redfish.Change) bool {
+			return func(c jsondoc.Change) bool {
 				return c.Kind == string(Value) && (c.Pointer == "/@odata.etag" || apart[c.Pointer]) || moves(c)
 			}
 		}}

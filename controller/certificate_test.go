@@ -15,12 +15,13 @@ import (
 	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
-	"github.com/sineferro/tyto/internal/jsonwalk"
 	"math/big"
 	"net"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/sineferro/libhootl/files/jsonwalk"
 )
 
 // bundleOf is a certificate made for key, and the key, each as PEM.
@@ -217,7 +218,7 @@ func TestServedRead(t *testing.T) {
 func TestServedRefused(t *testing.T) {
 	cert, key := bundleOf(t, ecKey(t, elliptic.P256()))
 	_, other := bundleOf(t, ecKey(t, elliptic.P256()))
-	long, _ := bundleOf(t, rsaKey(t, 4096))
+	long := chainOf(t, rsaOf(4096))
 	junk := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("not a certificate")}))
 	empty := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE"}))
 	for name, b := range map[string]string{
@@ -225,7 +226,7 @@ func TestServedRefused(t *testing.T) {
 		"no key":                 cert,
 		"a key of another":       cert + other,
 		"past the bound":         cert + key + strings.Repeat(" ", maxServed),
-		"a chain past the read":  cert + strings.Repeat(long, 3) + key,
+		"a chain past the read":  cert + strings.Repeat(long, 4) + key,
 		"no PEM":                 "certificate",
 		"a junk chain block":     cert + junk + key,
 		"an empty chain block":   cert + empty + key,

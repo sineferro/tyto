@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	proto "github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/libhootl/net/rmcp"
 	"github.com/sineferro/tyto/controller"
 )
 
@@ -17,7 +17,7 @@ func TestIPMISplitCrash(t *testing.T) {
 	r := modelServed(t, levelRig(t, "surface", splitUsers("plain")))
 	l := lanOf(t, r)
 	made := controller.Account{UserName: "made", Password: "made-pw-0123"}
-	l.enrols(l.As(replayAccount, proto.PrivilegeAdministrator), 5, made)
+	l.enrols(l.As(replayAccount, rmcp.PrivilegeAdministrator), 5, made)
 	panicsOnce(t, 1, "redfish")
 	addr := r.n.RedfishAddr().String()
 	tried(t, addr, "/redfish/v1")

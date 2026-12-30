@@ -51,7 +51,7 @@ The check holds the capture each start serves to the tree that models it, as `ty
 
 A refusal there prints `<place> is refused: <reason>`. The place is the start's machine file, or
 `platforms/<tree>/bundles/<bundle>.yaml with the capture <name>` for a start of a sanitized capture the platform cannot
-model, or `platforms/<tree>` for a refusal of the tree's captures, key, joins or `users` of IPMI, or the set file whose capture is
+model, or `platforms/<tree>` for a refusal of the tree's captures, key or joins, or the set file whose capture is
 sanitized or declares defects, for a refusal of that capture or of what it declares, or of its tags; a reason may be
 followed by a finer one. The platform cannot model a capture for a stated row, named as `row <n> of
 controllers/<controller>/<level>.yaml` by its index in the set's `stated`, and how it is refused, such as `matches no
@@ -61,8 +61,8 @@ that cannot run at this start, as an event in `keptClearedOn` that never reaches
 as `the machine does not start at the state the capture shows`.
 
 A sanitized capture the checkout does not hold is no refusal: the check lists the set that names it on standard output,
-as `<file> names a capture this checkout does not hold`, checks the rest, and exits 0 if nothing else fails. Serve
-refuses it.
+as `<file> lists what is not in captures/sanitized: /captures/0`, with the place of each in the file, checks the rest, and exits
+0 if nothing else fails. Serve refuses it.
 
 Nor are captures that hold neither the marker nor the sanitizer's stamp. The check gives one line with their number and what to
 do about them.
@@ -85,7 +85,10 @@ The reasons:
 | the family's profile gives no form for a write the node must answer | 4 |
 | the platform cannot model the capture | 4 |
 | it asks what the simulator cannot do: a recipe of an emulation file, or an IPMI command of a scenario | 4 |
-| the tree's bundles that serve IPMI differ in the ipmi.users of their family | 4 |
+
+A tree whose bundles that serve IPMI differ in the `ipmi.users` of their family is refused by the check of `roost check` already,
+in the words that its reference gives. `tyto serve` refuses it too, as `the tree's bundles that serve IPMI differ in the
+ipmi.users of their family`, exit 4.
 
 ## Output and exit codes
 

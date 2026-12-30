@@ -9,7 +9,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 )
@@ -131,7 +131,8 @@ func (r *Runner) installing(f *flight, j Judgement) {
 }
 
 // deliver has the machine take an image that sets writes, whatever way it came by: as one that installs a computer where it sets
-// firmware of the part that does, else flashed where updates run in phases, and otherwise written to its pending slots.
+// firmware of the part that does, else flashed where updates run in phases, and otherwise written to its pending slots. It is
+// one command each way, so that a refused image is written to no part.
 func (r *Runner) deliver(writes []machine.WriteSlot) machine.Result {
 	do := func(a machine.Act) machine.Result { return r.c.Machine.Do(machine.Command{From: r.source(), Act: a}) }
 	switch ph := r.cfg.Phases; {
@@ -149,12 +150,14 @@ func (r *Runner) deliver(writes []machine.WriteSlot) machine.Result {
 		}
 		return do(machine.Flash{Images: images})
 	}
-	for _, w := range writes {
-		if res := do(w); res.Outcome != machine.Applied {
-			return res
-		}
+	if len(writes) == 0 {
+		return machine.Result{Outcome: machine.Applied}
 	}
-	return machine.Result{Outcome: machine.Applied}
+	acts := make([]machine.Act, len(writes))
+	for i, w := range writes {
+		acts[i] = w
+	}
+	return do(machine.All(acts...))
 }
 
 // applyFor is how long the flash of w takes in a service that runs in phases.

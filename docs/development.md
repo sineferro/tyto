@@ -23,7 +23,7 @@ Simulator:
 - `controller/ipmitable`: what a controller and the IPMI listener say to each other of the users, the chassis and the rest.
 - `controller/update`: what a controller does with a firmware image: reading, judging and running an update of it.
 - `ingest`, `emulated`: a capture read into what a node answers from, and a controller's own firmware in an emulator.
-- `emulated/espi`: the host's chipset, with its flash, on an emulated controller's eSPI bus.
+- `emulated/cpld`: the configuration port of a CPLD on an emulated controller's I2C bus.
 - `compare`: the comparison of what is served with a capture.
 Commands:
 
@@ -34,8 +34,7 @@ Commands:
 
 Internal codecs:
 
-- `internal/rmcp`, `internal/bmcext`: the datagrams of IPMI over LAN, and an emulated controller's in-band channel.
-- `internal/dirlock`: the lock on a directory. roost has the same package, internal to it.
+- `internal/bmcext`: an emulated controller's in-band channel.
 
 The guest's metadata address:
 
@@ -44,15 +43,19 @@ The guest's metadata address:
 
 Test support:
 
-- `testing/ipmiclient`: a remote console of IPMI over LAN.
 - `internal/dev`: the gate, scenario and generator programs, and `internal/dev/layers`, the tests of the layers beyond what
   each may import, which `.golangci.yml` says.
 
 From [roost](https://github.com/sineferro/roost), a module of its own, tyto takes what reads and makes the data: the
 layout of a roost and its platform trees, the capture, record and sanitize tools and their commands, the aids that write
 a roost from a capture with the importer, admission and binding a node uses too, the capture format, the YAML reader,
-HTTP/1.1 byte for byte, Redfish bodies, the numbers of IPMI, the clock, and test support such as synthetic captures and
-the scripted BMC. [Its own page][roost: development.md] lists them. A change to one of them is made and tested there.
+Redfish bodies, the numbers of IPMI, and test support such as synthetic captures and the scripted BMC.
+[Its own page][roost: development.md] lists them.
+
+From [libhootl](https://github.com/sineferro/libhootl), another module, both take what knows nothing of either: the clock,
+HTTP/1.1 byte for byte, the datagrams and sessions of IPMI over LAN with a remote console for tests, the client of QEMU's
+monitor, the eSPI, I2C, KCS and SSIF ends of an emulated controller, PCI devices over vfio-user, and the limits of a question in
+GraphQL. Its README lists them. A change to a package of either is made and tested there.
 
 ## Two repositories
 
@@ -68,7 +71,7 @@ of its own, leave the workspace out: they judge the release of roost that `go.mo
 released, the first fail and the last fails or is skipped. The test in
 `testing/local` that compares the test roost judges that release too, and fails where it cannot be fetched.
 
-To take a release of roost:
+To take a release of libhootl, publish it, do step 2 below with its name, and step 4. To take a release of roost:
 
 1. Publish it: a tag on roost's `main`.
 2. `go get github.com/sineferro/roost@<tag> && go mod tidy`, here and in `testing/clients/goipmi`.
@@ -83,8 +86,7 @@ needs one too, for `tyto capture` holds the sanitizer it was built with.
 tyto's test roost, `testing/roost/`, is a copy of roost's with some files of tyto's own beside it, so that a clone holds a whole
 roost to serve from. `go test ./testing/local` fails where a file of the copy is not the one of the release that `go.mod`
 requires. Change such a file in roost, and take it with the release. A machine or a scenario that is tyto's alone needs no
-release of roost: add it here, and to the list in `testing/local/local_test.go`. The DMTF mockup in
-`testing/testdata/dmtf` is a copy of roost's too, which the same test holds to it.
+release of roost: add it here, and to the list in `testing/local/local_test.go`.
 
 ## Test layers
 
@@ -116,8 +118,8 @@ release of roost: add it here, and to the list in `testing/local/local_test.go`.
   [roost's](#two-repositories).
 - **The stub BMC**, roost's `testing/stubbmc`, is a scripted HTTPS server that answers from a DMTF mockup and from rules,
   and records what it was asked. Tests that need a BMC talk to it.
-- **The IPMI console**, `testing/ipmiclient`, is a deterministic RMCP+ client that breaks the protocol where a test asks,
-  and the client of a scenario's `ipmi` steps. It shares `internal/rmcp` with the server, so `testing/clients/goipmi`
+- **The IPMI console**, libhootl's `rmcp/rmcptest`, is a deterministic RMCP+ client that breaks the protocol where a test asks,
+  and the client of a scenario's `ipmi` steps. It shares libhootl's `rmcp` with the server, so `testing/clients/goipmi`
   holds both to an independent library.
 - **The real ipmitool** is optional here. `TestIpmitool` in `testing/clients` runs the one on the path against nodes of the
   test roost, and is skipped where there is none. `TYTO_TEST_IPMITOOL=<path>` names another, and fails the test if that does not
@@ -148,8 +150,8 @@ release of roost: add it here, and to the list in `testing/local/local_test.go`.
   says why neither will do.
 - **Fixtures built from a seed**, roost's `testing/fixtures`, turn a vendored DMTF mockup into a raw dump, a capture directory
   or a trace, with every value invented and the identity values planted where a sanitizer must find them. The seed
-  fixes the output, so a failure reproduces. Nothing it builds is committed; `testing/testdata/` holds only the
-  public DMTF mockups (`dmtf/`).
+  fixes the output, so a failure reproduces. Nothing it builds is committed. The mockup is in
+  libhootl's `redfish/redfishtest`.
 - **Scenarios and machines.** `make scenarios` runs every scenario of a roost (`ROOST=<dir>`; the test roost without it)
   on every machine that has what it needs, with the same runner `make gate` uses (`internal/dev/gaterun`). It runs the
   scenario and machine pairs in parallel, one worker for each processor, and prints them in name order. It needs

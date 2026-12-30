@@ -12,8 +12,8 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/platform"
-	"github.com/sineferro/tyto/internal/nodeclock"
 	"github.com/sineferro/tyto/internal/qemu"
 )
 
@@ -88,7 +88,7 @@ func (c *Controller) acceptLink(ln net.Listener, k int) {
 			return // by Close or by a failed Open
 		}
 		if err != nil {
-			if nodeclock.Wait(c.quitCtx, c.cfg.Clock, acceptPause) != nil {
+			if clock.Wait(c.quitCtx, c.cfg.Clock, acceptPause) != nil {
 				return
 			}
 			continue

@@ -13,10 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
-	"github.com/sineferro/roost/ipmi"
-	"github.com/sineferro/tyto/internal/rmcp"
-	"github.com/sineferro/tyto/testing/ipmiclient"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 	view "github.com/sineferro/tyto/view/ipmi"
 )
 
@@ -36,11 +35,11 @@ const (
 const probes = 0x30
 
 const (
-	callback      = ipmi.PrivilegeCallback
-	user          = ipmi.PrivilegeUser
-	operator      = ipmi.PrivilegeOperator
-	administrator = ipmi.PrivilegeAdministrator
-	oem           = ipmi.PrivilegeOEM
+	callback      = rmcp.PrivilegeCallback
+	user          = rmcp.PrivilegeUser
+	operator      = rmcp.PrivilegeOperator
+	administrator = rmcp.PrivilegeAdministrator
+	oem           = rmcp.PrivilegeOEM
 )
 
 // roster is the accounts of a rig, and what the engine told of them.
@@ -59,7 +58,7 @@ type roster struct {
 }
 
 // standing is the limit of the user of the name, and zero where there is none or it may not log in.
-func (r *roster) standing(name string) ipmi.Privilege {
+func (r *roster) standing(name string) rmcp.Privilege {
 	if r.onStanding != nil {
 		r.onStanding()
 	}
@@ -70,7 +69,7 @@ func (r *roster) standing(name string) ipmi.Privilege {
 }
 
 // limit gives the user of the name another limit.
-func (r *roster) limit(name string, level ipmi.Privilege) {
+func (r *roster) limit(name string, level rmcp.Privilege) {
 	u := r.users[name]
 	u.Limit = level
 	r.users[name] = u
@@ -82,7 +81,7 @@ func (r *roster) User(name string) (view.User, view.Access) {
 	}
 	u, ok := r.users[name]
 	u.Login = func(right bool) bool { return r.login(name, right) }
-	u.Standing = func() ipmi.Privilege { return r.standing(name) }
+	u.Standing = func() rmcp.Privilege { return r.standing(name) }
 	if r.untold {
 		u.Login = nil
 	}
@@ -126,8 +125,8 @@ func mustKey(t testing.TB, secret string) rmcp.Key {
 	return k
 }
 
-func suite(id uint8) ipmi.Suite {
-	s, ok := ipmi.LookupSuite(id)
+func suite(id uint8) rmcp.Suite {
+	s, ok := rmcp.LookupSuite(id)
 	if !ok {
 		panic("no such suite")
 	}
@@ -174,7 +173,7 @@ func serving(t testing.TB, cfg view.Config) *rig {
 	return r
 }
 
-func (r *rig) probe(level ipmi.Privilege) func(view.Request) (uint8, []byte) {
+func (r *rig) probe(level rmcp.Privilege) func(view.Request) (uint8, []byte) {
 	return func(q view.Request) (uint8, []byte) {
 		q.Data = slices.Clone(q.Data)
 		r.seen = append(r.seen, q)
@@ -235,34 +234,34 @@ func (l *link) SetWriteDeadline(time.Time) error { return nil }
 
 // console is a console at a port of the address the tests share. Two of one seed send the same bytes. Its clock stands still,
 // since its fence tells silence.
-func (r *rig) console(port uint16) *ipmiclient.Client { return r.consoleAt(address(port), "console") }
+func (r *rig) console(port uint16) *rmcptest.Client { return r.consoleAt(address(port), "console") }
 
-func (r *rig) consoleAt(from netip.AddrPort, seed string) *ipmiclient.Client {
+func (r *rig) consoleAt(from netip.AddrPort, seed string) *rmcptest.Client {
 	r.t.Helper()
 	l := &link{engine: r.engine, from: from, came: make(chan []byte, 1024), closed: make(chan struct{})}
 	r.links[from] = l
-	c := ipmiclient.New(l, clock.NewDriven(time.Unix(0, 0)), []byte(seed))
+	c := rmcptest.New(l, clock.NewDriven(time.Unix(0, 0)), []byte(seed))
 	c.Fence = true
 	r.t.Cleanup(func() { c.Close() })
 	return c
 }
 
 // as is the login of a user with its own password, under cipher suite 17, that asks for the level of an administrator.
-func as(name string) ipmiclient.Login {
-	return ipmiclient.Login{Suite: suite(17), Role: 0x14, User: name, Password: passwordOf(name)}
+func as(name string) rmcptest.Login {
+	return rmcptest.Login{Suite: suite(17), Role: 0x14, User: name, Password: passwordOf(name)}
 }
 
-func under(id uint8, l ipmiclient.Login) ipmiclient.Login {
+func under(id uint8, l rmcptest.Login) rmcptest.Login {
 	l.Suite = suite(id)
 	return l
 }
 
-func asking(role rmcp.Role, l ipmiclient.Login) ipmiclient.Login {
+func asking(role rmcp.Role, l rmcptest.Login) rmcptest.Login {
 	l.Role = role
 	return l
 }
 
-func (r *rig) login(c *ipmiclient.Client, l ipmiclient.Login) *ipmiclient.Session {
+func (r *rig) login(c *rmcptest.Client, l rmcptest.Login) *rmcptest.Session {
 	r.t.Helper()
 	s, err := c.Login(r.ctx, l)
 	if err != nil {
@@ -272,7 +271,7 @@ func (r *rig) login(c *ipmiclient.Client, l ipmiclient.Login) *ipmiclient.Sessio
 }
 
 // begun is a setup with its first n messages answered.
-func (r *rig) begun(c *ipmiclient.Client, l ipmiclient.Login, n int) *ipmiclient.Setup {
+func (r *rig) begun(c *rmcptest.Client, l rmcptest.Login, n int) *rmcptest.Setup {
 	r.t.Helper()
 	u, err := c.Setup(l)
 	if err != nil {
@@ -292,7 +291,7 @@ func (r *rig) begun(c *ipmiclient.Client, l ipmiclient.Login, n int) *ipmiclient
 }
 
 // finished is the session of a setup whose last message is to come.
-func (r *rig) finished(u *ipmiclient.Setup) *ipmiclient.Session {
+func (r *rig) finished(u *rmcptest.Setup) *rmcptest.Session {
 	r.t.Helper()
 	if _, err := u.RAKP3(r.ctx); err != nil {
 		r.t.Fatalf("RAKP Message 3: %v", err)
@@ -305,7 +304,7 @@ func (r *rig) finished(u *ipmiclient.Setup) *ipmiclient.Session {
 }
 
 // works checks that a command runs in the session.
-func (r *rig) works(s *ipmiclient.Session) {
+func (r *rig) works(s *rmcptest.Session) {
 	r.t.Helper()
 	if m, err := s.Command(r.ctx, probes, uint8(callback)); err != nil || !slices.Equal(m.Data, []byte{byte(callback)}) {
 		r.t.Errorf("a command in the session: %x, %v", m.Data, err)
@@ -320,10 +319,16 @@ func wantErr(t testing.TB, what string, err, want error) {
 }
 
 func status(answer uint8, s rmcp.Status) error {
-	return ipmiclient.StatusError{Answer: answer, Status: s}
+	return rmcptest.StatusError{Answer: answer, Status: s}
 }
 
-func code(c uint8) error { return ipmiclient.CompletionError(c) }
+// code is the error of an answer with the completion code, nil for zero, which refuses nothing.
+func code(c uint8) error {
+	if c == 0 {
+		return nil
+	}
+	return rmcptest.CompletionError(c)
+}
 
 // holds checks how many sessions and setups the engine has.
 func (r *rig) holds(sessions, setups int) {
@@ -383,8 +388,8 @@ func (r *rig) opens(port uint16, m rmcp.OpenRequest) rmcp.OpenResponse {
 
 func proposing(id uint8) rmcp.OpenRequest {
 	s := suite(id)
-	return rmcp.OpenRequest{Tag: 9, ConsoleID: 0xa0a1a2a3, Authentication: []ipmi.Authentication{s.Authentication},
-		Integrity: []ipmi.Integrity{s.Integrity}, Confidentiality: []ipmi.Confidentiality{s.Confidentiality}}
+	return rmcp.OpenRequest{Tag: 9, ConsoleID: 0xa0a1a2a3, Authentication: []rmcp.Authentication{s.Authentication},
+		Integrity: []rmcp.Integrity{s.Integrity}, Confidentiality: []rmcp.Confidentiality{s.Confidentiality}}
 }
 
 func le32(n uint32) []byte { return binary.LittleEndian.AppendUint32(nil, n) }
@@ -392,7 +397,7 @@ func le32(n uint32) []byte { return binary.LittleEndian.AppendUint32(nil, n) }
 // tape is the datagrams a console sends and is sent. A test plays one again.
 type tape struct{ out, in [][]byte }
 
-func taped(c *ipmiclient.Client) *tape {
+func taped(c *rmcptest.Client) *tape {
 	t := &tape{}
 	c.Outgoing = func(b []byte) [][]byte {
 		t.out = append(t.out, slices.Clone(b))

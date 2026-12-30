@@ -10,8 +10,8 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/sineferro/roost/clock"
-	"github.com/sineferro/roost/wire"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"

@@ -12,8 +12,9 @@ import (
 	"slices"
 	"time"
 
+	"github.com/sineferro/libhootl/files/jsondoc"
+	"github.com/sineferro/libhootl/redfish"
 	"github.com/sineferro/roost/ipmi"
-	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/machine"
 )
@@ -160,9 +161,8 @@ func (s *Sim) patchable(pl Place) bool {
 	res, _ := s.src.Captured(pl.Path)
 	unit := unitOf(res.Body, pl.Pointer)
 	at := Place{pl.Path, unit.Pointer}
-	rule := s.rule(at, false)
-	if rule.Class != WriteStored && rule.Class != WriteBound || rule.ReadOnly || schemaReadOnly(schemaOf(res.Body), at.Pointer) ||
-		!Allows(res.Header, http.MethodPatch) {
+	rule := s.rule(at, false, odataType(res.Body))
+	if !rule.takes() || !Allows(res.Header, http.MethodPatch) {
 		return false
 	}
 	if rule.Class == WriteBound {
@@ -185,7 +185,7 @@ func (s *Sim) patchable(pl Place) bool {
 func unitOf(body []byte, pointer string) Property {
 	unit := pointer
 	for p := parentOf(pointer); p != ""; p = parentOf(p) {
-		if at, err := rfbody.Locate(body, p); err == nil && body[at.Start] == '[' {
+		if at, err := jsondoc.Locate(body, p); err == nil && body[at.Start] == '[' {
 			unit = p
 		}
 	}
@@ -346,7 +346,7 @@ func (s *Sim) setAt(at []Place, values []json.RawMessage, snap machine.Instant) 
 	var props []Property
 	for _, pl := range at {
 		unit := unitOf(body, pl.Pointer)
-		if !rfbody.Settable(unit.Value) {
+		if !redfish.Patchable(unit.Value) {
 			return ipmitable.ErrState // the machine or the family shows in the array what no PATCH could give
 		}
 		props = append(props, unit) // twice where one array holds two, whose value is the same then

@@ -11,12 +11,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/start/importer"
 	"github.com/sineferro/roost/testing/fixtures"
 	"github.com/sineferro/roost/testing/machines"
-	"github.com/sineferro/roost/wire"
 )
 
 // withFailures is the machine's records with failures added, each a 404 at its path with its body and head.

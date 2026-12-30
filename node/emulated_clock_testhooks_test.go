@@ -97,105 +97,101 @@ func (e *emuNode) firmwareSets(t *testing.T, f *qemutest.Proc, by time.Duration)
 }
 
 func TestEmulatedClock(t *testing.T) {
-	t.Run("the firmware's set is the controller's offset", func(t *testing.T) {
-		t.Run("a set by the firmware is the controller's offset, kept through a reset and an AC loss", func(t *testing.T) {
-			cfg, p, port := clockRig(t)
-			e, f := emuUp(t, cfg, p)
-			wroteNext(t, port, epoch, "the start")
-			e.answers()
-			const by = 30 * 24 * time.Hour
-			e.firmwareSets(t, f, by)
-			f.FirmwareReset()
-			wroteNext(t, port, e.n.clk.Now().Add(by), "a reset")
-			operated(t, e.n, "ac-loss", feedA)
-			processGone(t, f)
-			e.clk.Advance(time.Minute)
-			operated(t, e.n, "ac-restore", feedA)
-			e.run(t)
-			wroteNext(t, port, e.n.clk.Now().Add(by), "the start after AC loss")
-		})
+	t.Run("a set by the firmware is the controller's offset, kept through a reset and an AC loss", func(t *testing.T) {
+		cfg, p, port := clockRig(t)
+		e, f := emuUp(t, cfg, p)
+		wroteNext(t, port, epoch, "the start")
+		e.answers()
+		const by = 30 * 24 * time.Hour
+		e.firmwareSets(t, f, by)
+		f.FirmwareReset()
+		wroteNext(t, port, e.n.clk.Now().Add(by), "a reset")
+		operated(t, e.n, "ac-loss", feedA)
+		processGone(t, f)
+		e.clk.Advance(time.Minute)
+		operated(t, e.n, "ac-restore", feedA)
+		e.run(t)
+		wroteNext(t, port, e.n.clk.Now().Add(by), "the start after AC loss")
 	})
-	t.Run("the node's date is written", func(t *testing.T) {
-		t.Run("the machine clock is what the firmware is given, with the controller's own offset from it", func(t *testing.T) {
-			// Only a computer in a virtual machine has a guest that sets its RTC.
-			hosts := hostsFaked(t)
-			p := qemutest.NewProgram(t)
-			img := filepath.Join(t.TempDir(), "image")
-			testkit.Must(t, os.WriteFile(img, emutest.Image(), 0o600))
-			sum := sha256.Sum256(emutest.Image())
-			file := forLevels.ReplaceAllString(emutest.Recipe(hex.EncodeToString(sum[:])), "  - images:")
-			cfg := levelRig(t, "host", machines.Write("platforms/host/emulation/bmc.yaml",
-				file+"    clock: {rtc: two-counter, at: 0x1e781000}\n"))
-			cfg.Host = &HostVM{Settings: vm.Settings{QEMU: "program", Memory: 512}, Directory: t.TempDir()}
-			cfg.Emulate = &EmulatedBMC{QEMU: p.Path, Directory: filepath.Join(p.Root, "emu"), Image: img}
-			cfg.RedfishAddr, cfg.Log = testkit.Loopback(), &guardedBuffer{}
-			testkit.Must(t, os.MkdirAll(emuDir(cfg, 1), 0o700))
-			port := emutest.NewPort(t, filepath.Join(emuDir(cfg, 1), "gdb.sock"))
-			e, f := emuUp(t, cfg, p)
-			wroteNext(t, port, epoch, "the start")
-			e.n.current().SetTime(e.clk.Now().Add(time.Hour))
-			adminWant(t, e.n, 204, "POST", "/admin/v1/machine/button", hostBody)
-			guest := hosts.opened()[0]
-			var got machine.Result
-			for range 600 { // until it runs, which is when the machine takes what its guest says
-				if got = guest.tell(aheadBy(1, -48*time.Hour)); got.Outcome == machine.Applied {
-					break
-				}
-				e.clk.Advance(time.Second)
+	t.Run("the machine clock is what the firmware is given, with the controller's own offset from it", func(t *testing.T) {
+		// Only a computer in a virtual machine has a guest that sets its RTC.
+		hosts := hostsFaked(t)
+		p := qemutest.NewProgram(t)
+		img := filepath.Join(t.TempDir(), "image")
+		testkit.Must(t, os.WriteFile(img, emutest.Image(), 0o600))
+		sum := sha256.Sum256(emutest.Image())
+		file := forLevels.ReplaceAllString(emutest.Recipe(hex.EncodeToString(sum[:])), "  - images:")
+		cfg := levelRig(t, "host", machines.Write("platforms/host/emulation/bmc.yaml",
+			file+"    clock: {rtc: two-counter, at: 0x1e781000}\n"))
+		cfg.Host = &HostVM{Settings: vm.Settings{QEMU: "program", Memory: 512}, Directory: t.TempDir()}
+		cfg.Emulate = &EmulatedBMC{QEMU: p.Path, Directory: filepath.Join(p.Root, "emu"), Image: img}
+		cfg.RedfishAddr, cfg.Log = testkit.Loopback(), &guardedBuffer{}
+		testkit.Must(t, os.MkdirAll(emuDir(cfg, 1), 0o700))
+		port := emutest.NewPort(t, filepath.Join(emuDir(cfg, 1), "gdb.sock"))
+		e, f := emuUp(t, cfg, p)
+		wroteNext(t, port, epoch, "the start")
+		e.n.current().SetTime(e.clk.Now().Add(time.Hour))
+		adminWant(t, e.n, 204, "POST", "/admin/v1/machine/button", hostBody)
+		guest := hosts.opened()[0]
+		var got machine.Result
+		for range 600 { // until it runs, which is when the machine takes what its guest says
+			if got = guest.tell(aheadBy(1, -48*time.Hour)); got.Outcome == machine.Applied {
+				break
 			}
-			if got.Outcome != machine.Applied {
-				t.Fatalf("the host's guest set its RTC: %+v", got)
-			}
-			now := e.clk.Now()
-			f.FirmwareReset()
-			wroteNext(t, port, now.Add(-47*time.Hour).Truncate(time.Second), "a reset")
-		})
+			e.clk.Advance(time.Second)
+		}
+		if got.Outcome != machine.Applied {
+			t.Fatalf("the host's guest set its RTC: %+v", got)
+		}
+		now := e.clk.Now()
+		f.FirmwareReset()
+		wroteNext(t, port, now.Add(-47*time.Hour).Truncate(time.Second), "a reset")
 	})
 }
 
 func TestEmulatedHMCClock(t *testing.T) {
-	t.Run("the node's HMC date is written", func(t *testing.T) {
-		t.Run("the HMC's firmware is given the node's date, and a set by it does not move that", func(t *testing.T) {
-			const ready = "    ready: {within: 3m}\n"
-			cfg, p := hmcRig(t, false, machines.Replace("platforms/relay/emulation/hmc.yaml", ready,
-				ready+"    clock: {rtc: two-counter, at: 0x1e781000}\n"))
-			dir := filepath.Join(cfg.EmulateHMC.Directory, "node-1", "hmc")
-			testkit.Must(t, os.MkdirAll(dir, 0o700))
-			port := emutest.NewPort(t, filepath.Join(dir, "gdb.sock"))
-			e, procs := hmcUp(t, cfg, p, 1)
-			f := procs["hmc"]
-			wroteNext(t, port, epoch, "the start")
-			const ahead, by = time.Hour, 30 * 24 * time.Hour
-			e.n.current().SetTime(e.clk.Now().Add(ahead))
-			// What the firmware holds a month on, for a read that must not be made.
-			e.clk.AwaitArms(t, 5*time.Second, 1)
-			f.Sync()
-			a, b := rtcWords(e.clk.Now().Add(5*time.Second + ahead + by))
-			f.Monitor(fmt.Sprintf("000000001e781000: 0x%08x 0x%08x\r\n", a, b))
-			confirming := make(chan struct{}, 1)
-			e.n.behind.Emulator().OnConfirm(func() { confirming <- struct{}{} })
-			armed := e.clk.Armed(5 * time.Second)
-			e.clk.Advance(5 * time.Second)
-			for {
-				n, next := e.clk.Seen(5 * time.Second)
-				if n > armed {
-					break
-				}
-				select {
-				case <-next:
-				case <-confirming:
-					t.Fatal("the HMC's clock is taken as a set of the node's")
-				case <-time.After(failsafe):
-					t.Fatal("the HMC's clock was not looked at")
-				}
+	t.Parallel()
+	t.Run("the HMC's firmware is given the node's date, and a set by it does not move that", func(t *testing.T) {
+		const ready = "    ready: {within: 3m}\n"
+		cfg, p := hmcRig(t, false, machines.Replace("platforms/relay/emulation/hmc.yaml", ready,
+			ready+"    clock: {rtc: two-counter, at: 0x1e781000}\n"))
+		dir := filepath.Join(cfg.EmulateHMC.Directory, "node-1", "hmc")
+		testkit.Must(t, os.MkdirAll(dir, 0o700))
+		port := emutest.NewPort(t, filepath.Join(dir, "gdb.sock"))
+		e, procs := hmcUp(t, cfg, p, 1)
+		f := procs["hmc"]
+		wroteNext(t, port, epoch, "the start")
+		const ahead, by = time.Hour, 30 * 24 * time.Hour
+		e.n.current().SetTime(e.clk.Now().Add(ahead))
+		// What the firmware holds a month on, for a read that must not be made.
+		e.clk.AwaitArms(t, 5*time.Second, 1)
+		f.Sync()
+		a, b := rtcWords(e.clk.Now().Add(5*time.Second + ahead + by))
+		f.Monitor(fmt.Sprintf("000000001e781000: 0x%08x 0x%08x\r\n", a, b))
+		confirming := make(chan struct{}, 1)
+		e.n.behind.Emulator().OnConfirm(func() { confirming <- struct{}{} })
+		armed := e.clk.Armed(5 * time.Second)
+		e.clk.Advance(5 * time.Second)
+		for {
+			n, next := e.clk.Seen(5 * time.Second)
+			if n > armed {
+				break
 			}
-			f.FirmwareReset()
-			wroteNext(t, port, e.clk.Now().Add(ahead), "a reset")
-		})
+			select {
+			case <-next:
+			case <-confirming:
+				t.Fatal("the HMC's clock is taken as a set of the node's")
+			case <-time.After(failsafe):
+				t.Fatal("the HMC's clock was not looked at")
+			}
+		}
+		f.FirmwareReset()
+		wroteNext(t, port, e.clk.Now().Add(ahead), "a reset")
 	})
 }
 
 func TestEmulatedFlash(t *testing.T) {
+	t.Parallel()
 	flash := func(cfg rig) string { return filepath.Join(emuDir(cfg, 1), "flash0.img") }
 	// scribbled writes over the boot environment and some of the rest, as an update does, and gives what the file then holds.
 	scribbled := func(t *testing.T, cfg rig) []byte {

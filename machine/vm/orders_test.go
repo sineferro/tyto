@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/backend"
 )
@@ -304,4 +304,14 @@ func TestKillOfAStartNeverGiven(t *testing.T) {
 		t.Errorf("the process was asked %v, and %d more started", got, len(r.procs))
 	}
 	r.wantTold(v)
+}
+
+// The number 0 is no start of a host's: a program run for one would be taken for the run that proves the settings, which nothing
+// ends.
+func TestResetOfNoStart(t *testing.T) {
+	r := newRig(t)
+	v := r.open()
+	v.Do(backend.Order{Op: backend.Reset, Resets: 1})
+	r.start(v, 1)
+	within(t, "the end of the VM", v.Close)
 }

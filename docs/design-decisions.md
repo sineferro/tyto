@@ -287,12 +287,12 @@ so a scenario can be loaded into `tyto serve` as a ready-made mock: `serve --sce
 
 ## The operator API
 
-**It is a separate listener, out of the tool's reach.** The operator API changes what the node answers, so a tool that
-could reach it could change the test that judges it. It binds loopback by default, or a unix socket, takes a token
-from `TYTO_ADMIN_TOKEN` or a file (or, where neither gives one and the listener is private, one drawn and told on standard
-output), and the run's status reports when it is exposed. It speaks plain HTTP unless it is given a certificate. The files of
-its certificate, key and token are read again as they are used, since a restart to change one would cut the power of the
-simulated machine. See [the operator API](guides/operator.md).
+**It is a separate listener, out of the tool's reach.** The operator API changes what the node answers, so a tool that could
+reach it could change the test that judges it. It binds loopback by default, or a unix socket, takes a token from
+`TYTO_ADMIN_TOKEN` or a file, which is made if it is not there (or, where neither is given and the listener is private, one
+drawn and told on standard output), and the run's status reports when it is exposed. It speaks plain HTTP unless it is given a
+certificate. The files of its certificate, key and token are read again as they are used, since a restart to change one would
+cut the power of the simulated machine. See [the operator API](guides/operator.md).
 
 **A token may do everything, or only read.** There are these two and no users or roles: whoever needs more puts a proxy before
 the API. A call is open to a reader's token only where the table of calls says so, so that a new one is the admin's until
@@ -353,7 +353,7 @@ See [development](development.md) for how these run.
 **The standard library first, then the de facto library for the job.** Cobra for the command line, the de facto YAML library
 under tyto's strict reader, an OpenAPI framework for the operator API, a GraphQL library for its questions, `os.Root` for
 confined file access. A dependency is less code to own. Custom code needs a stated reason, and the few there are say so in
-their package comment: roost's `wire` exists because `net/http` canonicalises headers that tyto must replay byte for byte.
+their package comment: libhootl's `wire` exists because `net/http` canonicalises headers that tyto must replay byte for byte.
 
 **The release binary links a fixed list of modules.** A test holds it to `scripts/release-modules.txt`, so a test-only
 dependency cannot reach the release by accident.

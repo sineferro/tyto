@@ -13,15 +13,15 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/libhootl/net/wire"
+	"github.com/sineferro/libhootl/redfish"
 	"github.com/sineferro/roost/format/capdir"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/program/exit"
-	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/roost/start/admission"
 	"github.com/sineferro/roost/start/importer"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/roost/wire"
 )
 
 // CapturedHead is a captured answer's header list as Head lists it: each as name and value, Date left out.
@@ -191,9 +191,9 @@ func ResourceAt(t *testing.T, s *importer.Store, p string) importer.Resource {
 
 // WantExpanded is body as the expand e gives it from the capture s: each reference e selects is replaced by the captured
 // object it names, as rfbody.InlineAt splices them. A relayed resource is expanded no more than relayCap levels below.
-func WantExpanded(t testing.TB, s *importer.Store, body []byte, e rfbody.Expand, relayCap int) []byte {
+func WantExpanded(t testing.TB, s *importer.Store, body []byte, e redfish.Expand, relayCap int) []byte {
 	t.Helper()
-	parts, err := rfbody.InlineAt(body, e, func(p string, _ int) ([]byte, int, bool) {
+	parts, err := redfish.Inline(body, e, func(p string, _ int) ([]byte, int, bool) {
 		if k, aliased := s.Alias(p); aliased {
 			p = k
 		}
@@ -205,7 +205,7 @@ func WantExpanded(t testing.TB, s *importer.Store, body []byte, e rfbody.Expand,
 			return res.Body, relayCap, true
 		}
 		return res.Body, e.Levels, true
-	}, rfbody.Bounds{Bodies: 1 << 20, Bytes: 1 << 30})
+	}, redfish.ExpandLimits{Bodies: 1 << 20, Bytes: 1 << 30})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +215,7 @@ func WantExpanded(t testing.TB, s *importer.Store, body []byte, e rfbody.Expand,
 // WantInlined is body as a $expand=.($levels=levels) gives it from s, with no cap on a relayed resource.
 func WantInlined(t testing.TB, s *importer.Store, body []byte, levels int) []byte {
 	t.Helper()
-	return WantExpanded(t, s, body, rfbody.Expand{Kind: '.', Levels: levels}, 1<<10)
+	return WantExpanded(t, s, body, redfish.Expand{Kind: '.', Levels: levels}, 1<<10)
 }
 
 // RecordAt is the index of the record at p.

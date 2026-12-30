@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"net"
 	"os"
 	"os/signal"
 	"runtime"
@@ -18,7 +17,9 @@ import (
 	"sync"
 	"syscall"
 
-	"github.com/sineferro/roost/clock"
+	codes "github.com/sineferro/libhootl/cli/program"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/files/secret"
 	"github.com/sineferro/roost/format/roostdir"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/profile"
@@ -47,15 +48,17 @@ var Flags = []config.Flag{
 	{Name: "roost", Env: "TYTO_ROOST", Help: "the roost whose families load beside tyto's own"},
 	RevisionFlag,
 	{Name: "addr", Default: ":8443", Help: "the Redfish listener's host:port"},
-	{Name: "admin-addr", Default: "127.0.0.1:9443", Help: "the operator listener's host:port, or unix:<path>"},
+	{Name: "admin-addr", Default: "127.0.0.1:9443", Help: "the operator listener's address:port, which has no name, or unix: " +
+		"and the whole path of a socket"},
 	{Name: "ipmi-addr", Default: ":8623", Help: "the IPMI over LAN listener's host:port, over UDP; only where the platform " +
 		"serves it, or the BMC is emulated"},
 	{Name: "admin-token", Env: "TYTO_ADMIN_TOKEN", Secret: true},
 	{Name: "admin-cert", Help: "file of the certificate the operator listener shows, in PEM with its chain, which has it speak " +
-		"TLS; read again at each connection, so that it may be replaced while the node runs; needs --admin-key"},
+		"TLS; read again at each connection, so that it may be replaced while the node runs; needs --admin-key; not at a unix " +
+		"socket"},
 	{Name: "admin-key", Help: "file of the key of --admin-cert, in PEM, read again with it"},
-	{Name: "admin-token-file", Help: "file of the operator API's token, in place of TYTO_ADMIN_TOKEN, read again at each " +
-		"request, so that it may be replaced while the node runs"},
+	{Name: "admin-token-file", Help: "file of the operator API's token, in place of TYTO_ADMIN_TOKEN, made with a new " +
+		"token if it is not there, and read again at each request, so that it may be replaced while the node runs"},
 	{Name: "admin-read-token", Env: "TYTO_ADMIN_READ_TOKEN", Secret: true},
 	{Name: "admin-read-token-file", Help: "file of up to 64 tokens of the operator API that may only read, one per line, in " +
 		"place of TYTO_ADMIN_READ_TOKEN, read again at each request, so that one may be added or ended while the node runs"},
@@ -236,7 +239,7 @@ func serve(ctx context.Context, env Env, set map[string]string) error {
 		}
 	}
 	if many.inventory != "" {
-		err := writeInventory(many.inventory, nodes, many.First, firstAdministrator(cfg.Accounts), cfg.AdminTLS != nil)
+		err := writeInventory(many.inventory, nodes, many.First, firstAdministrator(cfg.Accounts), cfg.Admin.Cert != "")
 		if err != nil {
 			closed(nodes)
 			return err
@@ -259,11 +262,7 @@ func serve(ctx context.Context, env Env, set map[string]string) error {
 		}
 		fmt.Fprintf(cfg.Log, "tyto serve: no accounts given: generated the %s %s; %s\n", a.RoleID, a.UserName, where)
 	}
-	token := ""
-	if many.drawn {
-		token = cfg.AdminToken
-	}
-	if err := announce(env.Stdout, nodes, token); err != nil {
+	if err := announce(env.Stdout, nodes, nodes[0].AdminReady().Token); err != nil {
 		closed(nodes)
 		// The inventory may hold a generated password, for nodes that now never serve.
 		if many.inventory != "" {
@@ -310,17 +309,6 @@ func adminAddr(n *node.Node) string {
 	return a.String()
 }
 
-// private says whether a listener on addr can be reached from this host alone: a unix socket, or a loopback address
-// written as one. A name is not taken on trust.
-func private(addr string) bool {
-	if strings.HasPrefix(addr, "unix:") {
-		return true
-	}
-	host, _, err := net.SplitHostPort(addr)
-	ip := net.ParseIP(host)
-	return err == nil && ip != nil && ip.IsLoopback()
-}
-
 func closed(nodes []*node.Node) {
 	for _, n := range nodes {
 		n.Close()
@@ -333,10 +321,8 @@ type replicaSettings struct {
 	node.Replicas
 	inventory, scenario, machine string
 	table                        profile.Table
-	// drawn is an operator token no one gave, which the run tells once.
-	drawn        bool
-	endWithStdin bool
-	unused       int // nodes of the file of --identity that others serve
+	endWithStdin                 bool
+	unused                       int // nodes of the file of --identity that others serve
 }
 
 // maxCount is the most nodes of a deployment, and so the last one's number.
@@ -381,7 +367,9 @@ func refusedNode(err error, sandboxed bool) error {
 	case errors.Is(err, node.ErrConfig):
 		return exit.Usagef("the node is missing a setting")
 	}
-	if e, ok := errors.AsType[*node.ListenError](err); ok {
+	if e, ok := errors.AsType[*node.ListenError](err); ok && e.Err != nil {
+		return &exit.Error{Kind: exit.Kind(codes.CodeOf(e.Err)), Err: insecureHint(e.Err)}
+	} else if ok {
 		return exit.Usagef("cannot listen on %s", listenerFlags[e.Listener])
 	}
 	if e, ok := errors.AsType[*node.StatedError](err); ok {
@@ -393,6 +381,14 @@ func refusedNode(err error, sandboxed bool) error {
 	var ref *admission.Refusal
 	if errors.As(err, &ref) {
 		return &exit.Error{Kind: ref.Kind.Exit(), Err: roostcheck.Refused(ref)}
+	}
+	return err
+}
+
+// insecureHint says of a file that is open to others how to have it taken all the same.
+func insecureHint(err error) error {
+	if errors.Is(err, secret.ErrOpen) {
+		return fmt.Errorf("%w, or give --insecure-files", err)
 	}
 	return err
 }
@@ -491,11 +487,11 @@ func nodeSettings(env Env, eff config.Effective) (cfg node.Config, many replicaS
 	bad := func(format string, a ...any) (node.Config, replicaSettings, error) {
 		return cfg, many, exit.Usagef(format, a...)
 	}
-	cfg = node.Config{RedfishAddr: eff["addr"].Val, AdminAddr: eff["admin-addr"].Val, IPMIAddr: eff["ipmi-addr"].Val}
+	cfg = node.Config{RedfishAddr: eff["addr"].Val, IPMIAddr: eff["ipmi-addr"].Val}
 	if _, perr := strconv.ParseBool(eff["insecure-files"].Val); perr != nil {
 		return bad("--insecure-files is true or false")
 	}
-	if many.drawn, err = adminTokens(env, &cfg, eff); err != nil {
+	if cfg.Admin, err = adminSettings(eff); err != nil {
 		return cfg, many, err
 	}
 	if cfg.GraphQL, err = strconv.ParseBool(eff["graphql"].Val); err != nil {
@@ -503,9 +499,6 @@ func nodeSettings(env Env, eff config.Effective) (cfg node.Config, many replicaS
 	}
 	if writes := eff["replay-writes"].Val; writes != "refuse" && writes != "pin" {
 		return bad("--replay-writes is refuse or pin")
-	}
-	if err = adminCertificate(env, &cfg, eff); err != nil {
-		return cfg, many, err
 	}
 	if cfg.RoostRevision, err = Revision(eff); err != nil {
 		return cfg, many, err
@@ -691,7 +684,7 @@ func emulation(eff config.Effective, replay bool, goos string, unsandboxed bool)
 		return nil, nil, nil, err
 	}
 	if e.Password != "" && tooOpen(eff, file.Val) {
-		return bad("--vm %s: the file holds hmc-password and %s", file.Val, openToOthers)
+		return nil, nil, nil, openToOthers("--vm %s: the file holds hmc-password and", file.Val)
 	}
 	e.NoSandbox = unsandboxed
 	if _, hmc := images["hmc"]; !hmc && e.User != "" {
@@ -748,7 +741,7 @@ func accounts(eff config.Effective) ([]controller.Account, bool, error) {
 		return nil, false, exit.Usagef("%s names no file of one user:password:role per line, each role "+
 			"Administrator, Operator or ReadOnly", from)
 	case tooOpen(eff, v.Val):
-		return nil, false, exit.Usagef("%s names %s, which %s", from, v.Val, openToOthers)
+		return nil, false, openToOthers("%s names %s, which", from, v.Val)
 	}
 	return got, false, nil
 }

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
 )
 
 // firmware is a UDP socket that answers each datagram it gets with "re:" and its text, but for unheard, and tells each it got.

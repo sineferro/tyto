@@ -10,14 +10,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/internal/qemu"
+	"github.com/sineferro/libhootl/net/unixsocket"
 )
 
 func TestSlotsCheck(t *testing.T) {
 	with := func(count int, socket string) Slots {
 		return Slots{1: {Socket: "/r/a", Functions: Functions{count, socket}}}
 	}
-	longest := "/" + strings.Repeat("a", qemu.MaxSocket-1)
+	longest := "/" + strings.Repeat("a", unixsocket.MaxPath-1)
 	for _, c := range []struct {
 		name string
 		s    Slots

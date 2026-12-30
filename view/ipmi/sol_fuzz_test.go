@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/internal/rmcp"
-	"github.com/sineferro/tyto/testing/ipmiclient"
+	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 	view "github.com/sineferro/tyto/view/ipmi"
 )
 
@@ -69,7 +69,7 @@ func FuzzSOL(f *testing.F) {
 			}
 			for {
 				m, err := p.Next(r.ctx)
-				if errors.Is(err, ipmiclient.ErrSilent) {
+				if errors.Is(err, rmcptest.ErrSilent) {
 					break
 				}
 				if err != nil {

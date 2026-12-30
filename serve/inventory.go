@@ -7,12 +7,12 @@ import (
 	"errors"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"strings"
 	"syscall"
 
+	"github.com/sineferro/libhootl/files/jsondoc"
+	"github.com/sineferro/libhootl/files/wholefile"
 	"github.com/sineferro/roost/program/exit"
-	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/node"
 )
@@ -56,7 +56,7 @@ func inventory(n *node.Node, index int, a controller.Account, tls bool) record {
 		if res.Defect != "" {
 			continue
 		}
-		f, err := rfbody.Fields(res.Body, "/@odata.type", "/SerialNumber", "/UUID", "/MACAddress")
+		f, err := jsondoc.Fields(res.Body, "/@odata.type", "/SerialNumber", "/UUID", "/MACAddress")
 		if err != nil {
 			continue
 		}
@@ -96,8 +96,8 @@ func firstAdministrator(as []controller.Account) controller.Account {
 	return as[0]
 }
 
-// writeInventory writes each node's record, in node order from the number first, to path, readable by its owner alone:
-// written whole to a file beside it, then renamed over it. A path that is there and is not a regular file of one link is
+// writeInventory writes each node's record, in node order from the number first, to path, readable by its owner alone
+// and never there in part. A path that is there and is not a regular file of one link is
 // refused, so the records go nowhere but the file named.
 func writeInventory(path string, nodes []*node.Node, first int, a controller.Account, tls bool) error {
 	refused := exit.Usagef("--inventory names no regular file it can write")
@@ -116,19 +116,10 @@ func writeInventory(path string, nodes []*node.Node, first int, a controller.Acc
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return refused
 	}
-	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
-	if err != nil {
-		return refused
-	}
-	_, err = f.Write(append(b, '\n'))
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = os.Rename(f.Name(), path)
-	}
-	if err != nil {
-		os.Remove(f.Name())
+	if err := wholefile.Replace(path, func(f *os.File) error {
+		_, err := f.Write(append(b, '\n'))
+		return err
+	}); err != nil {
 		return refused
 	}
 	return nil

@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/testing/machines"
@@ -152,6 +152,7 @@ func byIdentity(iana uint32, uuid [16]byte) []pldmDescriptor {
 }
 
 func TestPLDMJourneyParts(t *testing.T) {
+	t.Parallel()
 	t.Run("the package places its image after a header whose sizes and checksum hold", func(t *testing.T) {
 		image := []byte("the image")
 		b := pldmPackage("tyto", byIdentity(32473, [16]byte{1, 2, 3}), 7, "3.1", image)

@@ -5,7 +5,7 @@ package mctp
 import (
 	"errors"
 
-	"github.com/sineferro/tyto/emulated/i2c"
+	"github.com/sineferro/libhootl/qemu/devices/i2c"
 )
 
 // MaxFrame is the most bytes of a block write after the destination's address byte: the command, the count, 255 counted bytes

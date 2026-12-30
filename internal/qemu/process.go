@@ -21,8 +21,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/sineferro/roost/clock"
-	"github.com/sineferro/tyto/internal/qemu/qmp"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/qemu/qmp"
 )
 
 // MaxStderr bounds what is kept of a program's standard error: it is for finding why one did not start.

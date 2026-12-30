@@ -276,13 +276,19 @@ func TestDirectory(t *testing.T) {
 // wantInUse has a VM opened on the rig's directory, and refused since another holds it.
 func (r *rig) wantInUse() {
 	r.t.Helper()
-	out := make(chan error, 1)
-	go func() { _, err := Open(r.settings(), r.config()); out <- err }()
-	if err := r.clk.BlockUntil(1, failsafe); err != nil {
-		r.t.Fatal(err)
-	}
-	r.clk.Advance(time.Hour)
-	if err := <-out; !errors.Is(err, ErrInUse) {
+	if _, err := Open(r.settings(), r.config()); !errors.Is(err, ErrInUse) {
 		r.t.Fatalf("Open: %v", err)
 	}
+}
+
+// The program of a VM that was killed holds its disks for a moment longer than the VM held its directory. A program that ends for
+// another reason is not run again.
+func TestOpenAfterKill(t *testing.T) {
+	r := newRig(t)
+	r.configure(fakeConf{Die: "no such device\n", Dies: 1})
+	if _, err := Open(r.settings(), r.config()); !errors.Is(err, ErrStart) {
+		t.Fatalf("Open: %v", err)
+	}
+	r.configure(fakeConf{Die: "Failed to get \"write\" lock\nIs another process using the image?\n", Dies: 2})
+	r.start(r.open(), 1)
 }

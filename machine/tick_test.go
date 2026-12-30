@@ -12,11 +12,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/clock/clocktest"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/testing/stepclock"
 )
 
 var (
@@ -761,7 +761,7 @@ func TestSignalGraph(t *testing.T) {
 // A tick is taken at its instant, whatever the clock is advanced by while its timer is armed: all of the wait, or some.
 func TestTickArmedAsTheClockMoves(t *testing.T) {
 	for _, during := range []time.Duration{time.Second, 500 * time.Millisecond} {
-		clk := stepclock.New(epoch)
+		clk := clocktest.NewStepping(epoch)
 		clk.Next(during)
 		m := build(t, rigOpts{clk: clk, hw: sigHardware(), state: sigOn()})
 		m.Do(cmd(operator, machine.Tick{})) // refused, and answered only once the machine has armed

@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/machine/software"
@@ -93,6 +93,7 @@ func crashServed(t *testing.T, cfg rig) (*replay, <-chan struct{}) {
 }
 
 func TestHostProgram(t *testing.T) {
+	t.Parallel()
 	const stays = "trap 'echo bye; exit 0' TERM; echo node $TYTO_NODE $TYTO_COMPUTER; while :; do sleep 1000 & wait; done"
 	const up = "node 1 " + theComputer + "\n"
 	const act = "/admin/v1/machine/"

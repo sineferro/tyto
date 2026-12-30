@@ -6,15 +6,18 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/sineferro/libhootl/qemu/devices/i2c"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/tyto/emulated"
+	"github.com/sineferro/tyto/emulated/cpld"
 	"github.com/sineferro/tyto/emulated/endpoint"
-	"github.com/sineferro/tyto/emulated/i2c"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -65,7 +68,7 @@ func (e *Controller) feed(ctx context.Context) {
 }
 
 // load gives a CPLD the design of the slot's value v, in flash and in force.
-func load(part *i2c.CPLDConfig, v machine.Value) (usable bool) {
+func load(part *cpld.Port, v machine.Value) (usable bool) {
 	usercode, ok := usercodeOf(v.Text)
 	part.Load(usercode, v.Validity != machine.Failed)
 	return ok
@@ -84,7 +87,7 @@ func (e *Controller) report() { e.node.Acting(func() { e.tell(e.node.Machine()) 
 // tell is report to mo, the machine the node runs. It requires the operator's lock.
 func (e *Controller) tell(mo Machine) {
 	for i, x := range e.c.Parts() {
-		part, ok := x.Device.(*i2c.CPLDConfig)
+		part, ok := x.Device.(*cpld.Port)
 		if !ok {
 			continue
 		}
@@ -129,7 +132,7 @@ func usercodeOf(version string) (uint32, bool) {
 
 // pushDesign gives a CPLD the design the machine holds where that changed and is not what the part runs, as when the node
 // starts or another writes the slot.
-func (e *Controller) pushDesign(part *i2c.CPLDConfig, x platform.RecipeI2C, view machine.Instant, was *image) {
+func (e *Controller) pushDesign(part *cpld.Port, x platform.RecipeI2C, view machine.Instant, was *image) {
 	part.SetPresent(!absentOrDark(view, x.Of))
 	v, held := view.Value(statekey.Slot(x.Of, x.Firmware, statekey.Active))
 	fact := fmt.Sprint(v, held)
@@ -147,7 +150,7 @@ func (e *Controller) pushDesign(part *i2c.CPLDConfig, x platform.RecipeI2C, view
 }
 
 // pushCPLD gives the configuration port of a CPLD what the machine holds, and says whether the CPLD got its power back.
-func (e *Controller) pushCPLD(part *i2c.CPLDConfig, x platform.RecipeI2C, mo Machine, was *image) bool {
+func (e *Controller) pushCPLD(part *cpld.Port, x platform.RecipeI2C, mo Machine, was *image) bool {
 	view := mo.View()
 	e.pushDesign(part, x, view, was)
 	now := supplies(view, x.Of)
@@ -191,10 +194,11 @@ func (e *Controller) push(ctx context.Context, mo Machine) {
 		case *i2c.Sensor:
 			v, ok := view.Value(statekey.Quantity(x.Signal))
 			c, err := strconv.ParseFloat(v.Text, 64)
-			part.Set(c, ok && v.Validity == machine.Valid && err == nil)
+			part.Set(c)
+			part.SetSilent(!ok || v.Validity != machine.Valid || err != nil || math.IsNaN(c))
 		case *i2c.EEPROM:
 			e.pushFRU(ctx, mo, part, x.RecipeI2C, &e.given[i])
-		case *i2c.CPLD:
+		case *i2c.Registers:
 			var regs [256]byte
 			for _, g := range x.Registers {
 				regs[g.At] = registerOf(g, view)
@@ -202,10 +206,12 @@ func (e *Controller) push(ctx context.Context, mo Machine) {
 			part.Set(regs)
 			part.SetSilent(x.Of != "" && e.silent(x.Of, view))
 		case *i2c.PMBus:
-			part.Set(powerOf(x.RecipeI2C, view))
+			state, present := powerOf(x.RecipeI2C, view)
+			part.Set(state)
+			part.SetSilent(!present)
 		case *endpoint.Endpoint:
 			part.Changed()
-		case *i2c.CPLDConfig:
+		case *cpld.Port:
 			cycled = e.pushCPLD(part, x.RecipeI2C, mo, &e.given[i]) || cycled
 		}
 	}
@@ -215,19 +221,18 @@ func (e *Controller) push(ctx context.Context, mo Machine) {
 	partsFed(view.Seq())
 }
 
-// powerOf is what a PMBus part shows of the component it is: present and powered as the registers of a CPLD read it, and each
-// reading its signal.
-func powerOf(x platform.RecipeI2C, view machine.Instant) i2c.PMBusState {
+// powerOf is what a PMBus part shows of the component it is, and whether it is there: present and powered as the registers of a
+// CPLD read it, and each reading its signal.
+func powerOf(x platform.RecipeI2C, view machine.Instant) (i2c.PMBusState, bool) {
 	s := i2c.PMBusState{
-		Present: registerOf(platform.RecipeRegister{Reads: platform.ReadsPresence, Of: x.Of}, view) == 1,
-		On:      registerOf(platform.RecipeRegister{Reads: platform.ReadsPower, Of: x.Of}, view) == 1,
+		On: registerOf(platform.RecipeRegister{Reads: platform.ReadsPower, Of: x.Of}, view) == 1,
 	}
-	for r, key := range i2c.ReadingNames {
+	for r, key := range emulated.Readings {
 		v, ok := view.Value(statekey.Quantity(x.Signals[key]))
 		n, err := strconv.ParseFloat(v.Text, 64)
 		s.Value[r], s.Valid[r] = n, ok && v.Validity == machine.Valid && err == nil
 	}
-	return s
+	return s, registerOf(platform.RecipeRegister{Reads: platform.ReadsPresence, Of: x.Of}, view) == 1
 }
 
 // pushFRU gives an EEPROM the FRU device it holds where it changed. The controller goes on with its recipe at a level whose set
@@ -236,7 +241,7 @@ func (e *Controller) pushFRU(ctx context.Context, mo Machine, part *i2c.EEPROM, 
 	if !mo.Platform.Sets[string(answerer.BMC)].IPMI.ServesFRU(*x.FRU) {
 		if !was.unserved {
 			*was = image{unserved: true}
-			part.Set(nil)
+			part.SetSilent(true)
 			e.node.Log("the FRU device %d of the BMC's EEPROM is not served at this level: the part is not there", *x.FRU)
 		}
 		return
@@ -246,8 +251,9 @@ func (e *Controller) pushFRU(ctx context.Context, mo Machine, part *i2c.EEPROM, 
 		return
 	}
 	*was = image{bytes: got}
-	if !part.Set(got) {
-		part.Set(nil)
+	fits := part.Set(got)
+	part.SetSilent(got == nil || !fits)
+	if !fits {
 		e.node.Log("the FRU device %d of the BMC is of %d bytes, which its EEPROM of %d bytes cannot hold", *x.FRU, len(got),
 			x.Size)
 	}

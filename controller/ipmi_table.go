@@ -7,7 +7,7 @@ import (
 	"errors"
 	"slices"
 
-	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/libhootl/net/rmcp"
 	"github.com/sineferro/tyto/controller/ipmitable"
 )
 
@@ -255,7 +255,7 @@ func (i IPMITable) Enable(id uint8, on bool) error {
 // SetAccess gives a user a level, unless it has it already, and sets its access bits. An account gets the one role of the
 // level, and is refused whole where no role has it, or more than one. So is another level for one that the controller was
 // configured with, in either table.
-func (i IPMITable) SetAccess(id uint8, bits *uint8, limit ipmi.Privilege) error {
+func (i IPMITable) SetAccess(id uint8, bits *uint8, limit rmcp.Privilege) error {
 	return i.change(id, limit == 0 && (bits == nil || *bits == 0), func(t *table, a *account) error {
 		switch {
 		case limit == t.levelOf(a):
@@ -295,7 +295,7 @@ func (i IPMITable) SetChannel(change func(active, kept *ipmitable.ChannelAccess)
 }
 
 // roleOf is the role that this controller holds at a level, where there is one and no more.
-func (s *Sim) roleOf(level ipmi.Privilege) (string, error) {
+func (s *Sim) roleOf(level rmcp.Privilege) (string, error) {
 	var found []string
 	for role, l := range s.table.levels {
 		if l == level && s.knownRole(role) {
@@ -310,7 +310,7 @@ func (s *Sim) roleOf(level ipmi.Privilege) (string, error) {
 
 // lowestRole is the role at the lowest level that any has.
 func (s *Sim) lowestRole() (string, error) {
-	var lowest ipmi.Privilege
+	var lowest rmcp.Privilege
 	for role, l := range s.table.levels {
 		if l != 0 && (lowest == 0 || l < lowest) && s.knownRole(role) {
 			lowest = l

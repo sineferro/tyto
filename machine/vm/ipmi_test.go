@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/emulated/emutest"
+	"github.com/sineferro/libhootl/clock/clocktest"
 	"github.com/sineferro/tyto/internal/bmcext"
 )
 
@@ -121,8 +121,8 @@ func TestIPMIBridge(t *testing.T) {
 		}
 		return 0, []byte{0x20, 0x01}
 	}
-	setup := func(t *testing.T) (*rig, *emutest.Spy, *guest, *fake) {
-		r, spy := newRig(t), emutest.NewSpy(epoch)
+	setup := func(t *testing.T) (*rig, *clocktest.Spy, *guest, *fake) {
+		r, spy := newRig(t), clocktest.NewSpy(epoch)
 		r.clk = spy.Driven
 		cfg := r.config()
 		cfg.Clock, cfg.IPMI = spy, &IPMI{Address: 0x10, Ask: ask}

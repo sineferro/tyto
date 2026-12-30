@@ -8,10 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 	"github.com/sineferro/tyto/controller/ipmitable"
-	"github.com/sineferro/tyto/internal/rmcp"
-	"github.com/sineferro/tyto/testing/ipmiclient"
 	view "github.com/sineferro/tyto/view/ipmi"
 )
 
@@ -156,11 +155,7 @@ func TestPayloadCommands(t *testing.T) {
 			r.desk.users.Users[1].NoSOL = true
 			s := r.raised(r.console(1), as("root"), administrator)
 			m, err := s.Command(r.ctx, c.netFn, c.command, c.data...)
-			var want error
-			if c.code != 0 {
-				want = code(c.code)
-			}
-			wantErr(t, "the answer", err, want)
+			wantErr(t, "the answer", err, code(c.code))
 			if !slices.Equal(m.Data, c.out) {
 				t.Errorf("the data is %x, want %x", m.Data, c.out)
 			}
@@ -202,11 +197,7 @@ func TestSOLSetInProgress(t *testing.T) {
 	}{{"begin", []byte{1, 0, 1}, 0}, {"begin again", []byte{1, 0, 1}, 0x81}, {"set one", []byte{1, 1, 1}, 0},
 		{"begin once more", []byte{1, 0, 1}, 0x81}, {"complete", []byte{1, 0, 0}, 0}, {"begin anew", []byte{1, 0, 1}, 0}} {
 		_, err := s.Command(r.ctx, transport, setSOLParameter, c.data...)
-		var want error
-		if c.code != 0 {
-			want = code(c.code)
-		}
-		wantErr(t, c.what, err, want)
+		wantErr(t, c.what, err, code(c.code))
 	}
 }
 
@@ -237,11 +228,7 @@ func TestActivateRefused(t *testing.T) {
 			s := r.login(r.console(1), under(c.suite, as(c.login)))
 			c.given(r)
 			_, err := s.Command(r.ctx, app, activatePayload, 1, 1, c.aux, 0, 0, 0)
-			var want error
-			if c.code != 0 {
-				want = code(c.code)
-			}
-			wantErr(t, "Activate Payload", err, want)
+			wantErr(t, "Activate Payload", err, code(c.code))
 		})
 	}
 }
@@ -252,7 +239,7 @@ func TestPayloadActive(t *testing.T) {
 	t.Parallel()
 	r := serialOf(t, view.Config{})
 	r.active(2) // of another session, so that the ids differ
-	s, p := r.raised(r.console(1), as("root"), administrator), (*ipmiclient.SOL)(nil)
+	s, p := r.raised(r.console(1), as("root"), administrator), (*rmcptest.SOL)(nil)
 	if _, err := s.Command(r.ctx, app, deactivatePayload, 1, 1, 0, 0, 0, 0); err != nil {
 		t.Fatal(err)
 	}
@@ -301,16 +288,16 @@ func TestDeactivateAnothers(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		holder, login string
-		level         ipmi.Privilege
+		level         rmcp.Privilege
 		code          uint8
 	}{
 		{"root", "root", user, 0}, {"root", "oper", operator, 0xd4}, {"oper", "root", administrator, 0},
-		{"oper", "root", operator, 0xd4}, {"root", "oper", ipmi.PrivilegeOEM, 0}, {"", "viewer", user, 0x80},
+		{"oper", "root", operator, 0xd4}, {"root", "oper", rmcp.PrivilegeOEM, 0}, {"", "viewer", user, 0x80},
 	} {
 		t.Run(fmt.Sprintf("%q by %s at %d", c.holder, c.login, c.level), func(t *testing.T) {
 			t.Parallel()
-			r := serialOf(t, view.Config{Limit: ipmi.PrivilegeOEM})
-			r.desk.active.Limit = ipmi.PrivilegeOEM
+			r := serialOf(t, view.Config{Limit: rmcp.PrivilegeOEM})
+			r.desk.active.Limit = rmcp.PrivilegeOEM
 			if c.holder != "" {
 				r.desk.sol.Level = operator
 				if _, err := r.raised(r.console(2), as(c.holder), operator).Activate(r.ctx); err != nil {
@@ -319,16 +306,12 @@ func TestDeactivateAnothers(t *testing.T) {
 			}
 			r.desk.sol.Level = administrator
 			l := as(c.login)
-			if c.level == ipmi.PrivilegeOEM {
+			if c.level == rmcp.PrivilegeOEM {
 				r.users.limit(c.login, c.level)
 				l.Role = 0x15
 			}
 			_, err := r.raised(r.console(1), l, c.level).Command(r.ctx, app, deactivatePayload, 1, 1, 0, 0, 0, 0)
-			var want error
-			if c.code != 0 {
-				want = code(c.code)
-			}
-			wantErr(t, "Deactivate Payload", err, want)
+			wantErr(t, "Deactivate Payload", err, code(c.code))
 		})
 	}
 }
@@ -366,7 +349,7 @@ func TestActivateDelayed(t *testing.T) {
 	r := serialOf(t, cfg)
 	s := r.raised(r.console(1), as("root"), administrator)
 	_, err := s.Activate(r.ctx)
-	wantErr(t, "a request held back", err, ipmiclient.ErrSilent)
+	wantErr(t, "a request held back", err, rmcptest.ErrSilent)
 	r.host.writes("0123456789")
 	if next, wakes := r.engine.Stream(); !next.IsZero() || wakes != [2]<-chan struct{}{} {
 		t.Error("it is active before its answer")

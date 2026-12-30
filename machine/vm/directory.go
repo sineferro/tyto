@@ -11,10 +11,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"syscall"
 
-	"github.com/sineferro/tyto/internal/dirlock"
-	"github.com/sineferro/tyto/internal/dirsync"
+	"github.com/sineferro/libhootl/files/dirlock"
+	"github.com/sineferro/libhootl/files/wholefile"
 	"github.com/sineferro/tyto/machine/vm/efivars"
 )
 
@@ -24,10 +23,6 @@ const (
 	diskFmt  = "disk%d.raw"
 )
 
-// partInfix marks a file that replace or makeSparse writes before it takes the place of another. A user may keep their own
-// copies in the directory, so the mark is one no person would pick.
-const partInfix = ".tyto-part-"
-
 // prepare makes the directory if it is not there, locks it, and sees that what the VM needs of it is there and can be read
 // and written: the variables, copied from the template the first time, and each disk, made the first time.
 func (v *VM) prepare() error {
@@ -35,9 +30,9 @@ func (v *VM) prepare() error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return ErrDirectory
 	}
-	lock, err := dirlock.Lock(v.cfg.Clock, dir, true)
+	lock, err := dirlock.Lock(dir)
 	switch {
-	case errors.Is(err, syscall.EWOULDBLOCK):
+	case errors.Is(err, dirlock.ErrHeld):
 		return ErrInUse
 	case err != nil:
 		return ErrDirectory
@@ -52,10 +47,6 @@ func (v *VM) prepare() error {
 	v.lock = lock
 	return nil
 }
-
-// halfWritten is the name of a file that replace or makeSparse writes before it takes the place of another.
-var halfWritten = regexp.MustCompile(`^(` + regexp.QuoteMeta(varsFile) + `|` + regexp.QuoteMeta(noneFile) +
-	`|disk[0-9]+\.raw)` + regexp.QuoteMeta(partInfix) + `[0-9]+$`)
 
 // sweep removes the files of dir that a VM which was killed left behind, by the form of their names.
 func sweep(dir string, names *regexp.Regexp) error {
@@ -74,9 +65,6 @@ func sweep(dir string, names *regexp.Regexp) error {
 }
 
 func (v *VM) fill(dir string) error {
-	if err := sweep(dir, halfWritten); err != nil {
-		return err
-	}
 	if err := sweep(dir, leftover); err != nil {
 		return err
 	}
@@ -127,7 +115,7 @@ type drive struct{ path, serial string }
 
 // makeSparse makes the file at path of size bytes of holes, which appears whole or not at all.
 func makeSparse(path string, size int64) error {
-	return replace(path, func(f *os.File) error { return f.Truncate(size) })
+	return wholefile.Replace(path, func(f *os.File) error { return f.Truncate(size) })
 }
 
 // copyNew writes a copy of from to the path to, which appears whole or not at all.
@@ -137,7 +125,7 @@ func copyNew(from, to string) error {
 		return err
 	}
 	defer src.Close()
-	return replace(to, func(f *os.File) error { return copySparse(f, src) })
+	return wholefile.Replace(to, func(f *os.File) error { return copySparse(f, src) })
 }
 
 // copySparse writes what src has to the empty file f, with holes for its zeros: a flash of 64 MiB may hold a store of one.
@@ -158,28 +146,4 @@ func copySparse(f *os.File, src io.Reader) error {
 			return err
 		}
 	}
-}
-
-// replace has the file at path hold what fill writes to it, whole or not at all: it is written beside and renamed over.
-func replace(path string, fill func(*os.File) error) error {
-	dst, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+partInfix+"*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(dst.Name())
-	err = fill(dst)
-	if err == nil {
-		err = dst.Sync()
-	}
-	if cerr := dst.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		return err
-	}
-	if err := os.Rename(dst.Name(), path); err != nil {
-		return err
-	}
-	_ = dirsync.Sync(filepath.Dir(path)) // the new file stands whatever this says
-	return nil
 }

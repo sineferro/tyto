@@ -10,15 +10,18 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sineferro/libhootl/net/wire"
+	"github.com/sineferro/libhootl/redfish"
+	"github.com/sineferro/libhootl/redfish/dmtf"
 	"github.com/sineferro/roost/platform/profile"
-	"github.com/sineferro/roost/platform/registry"
-	"github.com/sineferro/roost/redfish/rfbody"
-	"github.com/sineferro/roost/wire"
 )
 
-// messages are the Base registry's messages, those a controller answers with among them; their wording is the registry's.
+// message is the Base registry's message id, empty for none; those a controller answers with have its wording.
 // A query's refusal names nothing of the query, so those carry no argument.
-var messages = registry.Base()
+func message(id string) dmtf.Message {
+	m, _ := dmtf.BaseMessage(id)
+	return m
+}
 
 // places is how many arguments text has places for.
 func places(text string) int {
@@ -36,7 +39,7 @@ var said = map[string]string{"property": "property '%1'", "action": "action '%1'
 
 // fills says whether args, the arguments of a refusal, are those the message id takes.
 func fills(id, args string) bool {
-	text, as := messages[id].Text, said[args]
+	text, as := message(id).Text, said[args]
 	return places(text) == 0 || as != "" && strings.Contains(text, as) && places(text) == places(as)
 }
 
@@ -78,18 +81,13 @@ type direct struct {
 // errorBody is the error object for message id with its arguments, in the controller's envelope; arguments past
 // those the message takes are left out.
 func errorBody(e profile.Errors, id string, args ...string) []byte {
-	m := messages[id]
+	m := message(id)
 	args = append([]string{}, args[:min(len(args), places(m.Text))]...)
-	pairs := make([]string, 0, 2*len(args))
-	for i, a := range args {
-		pairs = append(pairs, "%"+strconv.Itoa(i+1), a)
-	}
-	// One pass, so an argument holding a placeholder is not substituted in turn.
-	text := strings.NewReplacer(pairs...).Replace(m.Text)
+	text := m.Fill(args...)
 	var v any
 	if e.Envelope.V == profile.Wrapped {
 		var w wrapped
-		w.Error.Code, w.Error.Message = e.Code.V+"GeneralError", messages["GeneralError"].Text
+		w.Error.Code, w.Error.Message = e.Code.V+"GeneralError", message("GeneralError").Text
 		w.Error.Info = []wrappedInfo{{MessageID: e.MessageID.V + id, Severity: m.Severity, Resolution: m.Resolution,
 			Message: text, MessageArgs: args, RelatedProperties: []string{}}}
 		v = w
@@ -112,7 +110,7 @@ func (s *Sim) notFound(path string) Answer {
 	member := strings.TrimSuffix(path, "/")
 	if i := strings.LastIndexByte(member, '/'); len(s.errs.Members) > 0 && i > 0 && i < len(member)-1 {
 		if res, ok := s.src.Captured(member[:i]); ok && res.Status/100 == 2 {
-			if f := s.errs.Members[rfbody.TypeNamespace(res.Body)].V; f != 0 {
+			if f := s.errs.Members[redfish.ResourceTypeOf(res.Body)].V; f != 0 {
 				form = f
 			}
 		}

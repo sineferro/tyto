@@ -416,7 +416,7 @@ func (s *Set) Act(path string, props []controller.Property, snap machine.Instant
 	return machine.All(acts...)
 }
 
-// Sole implements controller.SoleActor: a value that names an act of the machine is done by itself.
+// Sole implements controller.Behaviour: a value that names an act of the machine is done by itself.
 func (s *Set) Sole(path string, props []controller.Property) (sole, other string) {
 	i := slices.IndexFunc(props, func(p controller.Property) bool {
 		_, names := s.owners[controller.Place{Path: path, Pointer: p.Pointer}].(*named)
@@ -448,7 +448,7 @@ func (s *Set) Shown(path string, _ []byte, snap machine.Instant) []controller.Pr
 	return out
 }
 
-// Form implements controller.FormActor: the form the machine acts state of method at path.
+// Form implements controller.Behaviour: the form the machine acts state of method at path.
 func (s *Set) Form(method, path string, props []controller.Property, _ machine.Instant) controller.ActionOutcome {
 	if s.acts == nil {
 		return controller.ActionOutcome{}

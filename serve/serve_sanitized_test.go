@@ -10,7 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/api/endpoint"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/format/roostdir"
 	"github.com/sineferro/roost/start/admission"
 	"github.com/sineferro/roost/testing/machines"
@@ -61,8 +62,9 @@ func TestInventoryDefect(t *testing.T) {
 		t.Fatalf("Resolve = %v", err)
 	}
 	a := controller.Account{UserName: "admin", Password: "inventory-test-password", RoleID: "Administrator"}
-	nodes, err := node.Bind(res, node.Config{RedfishAddr: testkit.Loopback(), AdminAddr: testkit.Loopback(),
-		IPMIAddr: testkit.Loopback(), AdminToken: strings.Repeat("t", 32), Seed: []byte("inventory"),
+	nodes, err := node.Bind(res, node.Config{RedfishAddr: testkit.Loopback(),
+		Admin:    endpoint.Config{Address: testkit.Loopback(), Token: strings.Repeat("t", 32)},
+		IPMIAddr: testkit.Loopback(), Seed: []byte("inventory"),
 		Accounts: []controller.Account{a}},
 		node.Replicas{Count: 1}, clock.NewDriven(time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)))
 	if err != nil {

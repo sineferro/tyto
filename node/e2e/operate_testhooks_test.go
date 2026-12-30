@@ -174,10 +174,10 @@ func TestReviveCarries(t *testing.T) {
 		machines.Each(t, []string{machines.Platform, "relay", "stored-settings"}, func(t *testing.T, m *machines.M) {
 			relayed, board := m.RelayID(t), m.Relayed(0)
 			r := modelServed(t, modelledCfg(t, m, m.Bundles(t)[0]))
-			if got := r.Fetch(t, "PATCH", board, `{"Name":"x"}`); got.Status/100 == 2 {
+			if got := r.Fetch(t, "PATCH", board, `{"HostName":"x"}`); got.Status/100 == 2 {
 				t.Fatalf("an unclassed relayed PATCH = %d, want refused", got.Status)
 			}
-			want := controller.UnmodelledWrite{Method: "PATCH", Path: board, Property: "Name", Count: 1}
+			want := controller.UnmodelledWrite{Method: "PATCH", Path: board, Property: "HostName", Count: 1}
 			if rows, _ := unmodelledOf(t, r.n); !slices.Contains(rows, want) {
 				t.Fatalf("unmodelled %+v before the panic, want %+v", rows, want)
 			}

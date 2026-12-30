@@ -12,9 +12,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/roost/wire"
 )
 
 const (
@@ -80,7 +80,7 @@ func wantSupplies(t *testing.T, r *replay, token, after string, want ...string) 
 	t.Helper()
 	var got []string
 	for _, at := range []string{supplyA, supplyB, subsystem, theSystem} {
-		a := r.Send(t, &wire.Request{Method: "GET", Target: at, Proto: "HTTP/1.1",
+		a := r.Send(t, &wire.Request{Method: "GET", Target: at,
 			Headers: []wire.Header{{Name: "Host", Value: "bmc"}, {Name: "X-Auth-Token", Value: token}}})
 		if a.Status != 200 {
 			t.Fatalf("after %s, %s = %d, want the session to read it", after, at, a.Status)

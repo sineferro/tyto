@@ -11,12 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
-	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 	"github.com/sineferro/roost/testing/machines"
-	"github.com/sineferro/tyto/internal/rmcp"
 	"github.com/sineferro/tyto/scenario"
-	"github.com/sineferro/tyto/testing/ipmiclient"
 )
 
 // overIPMI is how the scenario of the steps given, which needs IPMI, ends on each machine of the test roost.
@@ -184,8 +183,8 @@ func TestIPMISessionsEnd(t *testing.T) {
 }
 
 func operatorOn(tg scenario.Target) scenario.IPMILogin {
-	suite, _ := ipmi.LookupSuite(17)
-	return scenario.IPMILogin{Login: tg.Admin, Level: ipmi.PrivilegeOperator, Suite: suite}
+	suite, _ := rmcp.LookupSuite(17)
+	return scenario.IPMILogin{Login: tg.Admin, Level: rmcp.PrivilegeOperator, Suite: suite}
 }
 
 // A console reaches its node after a move to another bundle, as a bundle step makes.
@@ -220,7 +219,7 @@ func TestIPMISilence(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second) // which a wait on the clock ends with
 	defer cancel()
 	login := operatorOn(tg)
-	login.Level = ipmi.PrivilegeAdministrator
+	login.Level = rmcp.PrivilegeAdministrator
 	s, err := tg.IPMI.Open(ctx, login)
 	if err != nil {
 		t.Fatal(err)
@@ -229,8 +228,8 @@ func TestIPMISilence(t *testing.T) {
 	if err != nil || code != 200 {
 		t.Fatalf("the fault was answered %d, %v", code, err)
 	}
-	if _, _, err := s.Command(ctx, 0x06, 0x01, nil); !errors.Is(err, ipmiclient.ErrSilent) {
-		t.Errorf("a command dropped = %v, want %v", err, ipmiclient.ErrSilent)
+	if _, _, err := s.Command(ctx, 0x06, 0x01, nil); !errors.Is(err, rmcptest.ErrSilent) {
+		t.Errorf("a command dropped = %v, want %v", err, rmcptest.ErrSilent)
 	}
 	const coldReset = 0x02
 	if code, _, err := s.Command(ctx, 0x06, coldReset, nil); err != nil || code != 0 {
@@ -336,12 +335,12 @@ func TestIPMICancelled(t *testing.T) {
 func TestIPMIJudged(t *testing.T) {
 	var statuses, codes []int
 	for i := 1; i <= 0xff; i++ {
-		if errors.Is(judged(ipmiclient.StatusError{Status: rmcp.Status(i)}), scenario.ErrRefused) {
+		if errors.Is(judged(rmcptest.StatusError{Status: rmcp.Status(i)}), scenario.ErrRefused) {
 			statuses = append(statuses, i)
-		} else if err := judged(ipmiclient.StatusError{Status: rmcp.Status(i)}); !errors.Is(err, scenario.ErrUnopened) {
+		} else if err := judged(rmcptest.StatusError{Status: rmcp.Status(i)}); !errors.Is(err, scenario.ErrUnopened) {
 			t.Errorf("status %#02x = %v, want %v", i, err, scenario.ErrUnopened)
 		}
-		if errors.Is(judged(ipmiclient.CompletionError(i)), scenario.ErrRefused) {
+		if errors.Is(judged(rmcptest.CompletionError(i)), scenario.ErrRefused) {
 			codes = append(codes, i)
 		}
 	}
@@ -351,7 +350,7 @@ func TestIPMIJudged(t *testing.T) {
 	if want := []int{0x80, 0x81}; !slices.Equal(codes, want) {
 		t.Errorf("the codes %#02x refuse a level, want %#02x", codes, want)
 	}
-	if err := judged(ipmiclient.ErrSilent); !errors.Is(err, ipmiclient.ErrSilent) {
+	if err := judged(rmcptest.ErrSilent); !errors.Is(err, rmcptest.ErrSilent) {
 		t.Errorf("silence = %v, want it told as it is", err)
 	}
 }

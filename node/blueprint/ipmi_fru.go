@@ -10,12 +10,12 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sineferro/libhootl/files/jsondoc"
 	"github.com/sineferro/roost/ipmi/records"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/platform/statekey"
-	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/roost/start/quantity"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
@@ -123,7 +123,7 @@ func textAt(own controller.Recorded, at controller.Place) (text string, err erro
 
 // textIn is the text at a pointer of a body, not held where that is none.
 func textIn(body []byte, pointer string) (text string, held bool) {
-	span, err := rfbody.Locate(body, pointer)
+	span, err := jsondoc.Locate(body, pointer)
 	if err != nil || body[span.Start] != '"' || json.Unmarshal(body[span.Start:span.End], &text) != nil {
 		return "", false
 	}

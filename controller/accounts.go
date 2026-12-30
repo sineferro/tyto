@@ -16,11 +16,11 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/libhootl/files/jsondoc"
+	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/net/wire"
+	"github.com/sineferro/libhootl/redfish"
 	"github.com/sineferro/roost/platform/profile"
-	"github.com/sineferro/roost/redfish"
-	"github.com/sineferro/roost/redfish/rfbody"
-	"github.com/sineferro/roost/wire"
 )
 
 const (
@@ -184,7 +184,7 @@ func (t *table) validPassword(s string) bool {
 // topOf is the property a write's pointer names at the top of the body, unescaped, and whether the pointer goes
 // deeper: any token after the first does, an empty one included.
 func topOf(pointer string) (top string, deeper bool) {
-	tokens, _ := redfish.Tokens(pointer)
+	tokens, _ := jsondoc.Tokens(pointer)
 	if len(tokens) == 0 {
 		return "", false
 	}
@@ -195,7 +195,7 @@ func topOf(pointer string) (top string, deeper bool) {
 // to U+FFFD.
 func text(v json.RawMessage) (string, bool) {
 	var s string
-	if len(v) == 0 || v[0] != '"' || !rfbody.Settable(v) || redfish.Strict(v, len(v), &s) != nil {
+	if len(v) == 0 || v[0] != '"' || !redfish.Patchable(v) || jsondoc.Decode(v, &s) != nil {
 		return "", false
 	}
 	return s, true
@@ -654,7 +654,7 @@ func (s *Sim) ranked(t *table, c SavedAccount) bool {
 	if t == s.table {
 		return c.Level == 0 && s.knownRole(c.RoleID)
 	}
-	return c.RoleID == "" && c.Level <= ipmi.PrivilegeOEM
+	return c.RoleID == "" && c.Level <= rmcp.PrivilegeOEM
 }
 
 // shifted is t by d, or none where t is none.

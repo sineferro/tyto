@@ -12,9 +12,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sineferro/roost/clock"
-	"github.com/sineferro/roost/redfish/rfbody"
-	"github.com/sineferro/roost/wire"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/files/bounded"
+	"github.com/sineferro/libhootl/net/wire"
+	"github.com/sineferro/libhootl/redfish"
 	"github.com/sineferro/tyto/controller"
 )
 
@@ -31,8 +32,8 @@ func ServeStream(ctx context.Context, clk clock.Clock, conn net.Conn,
 		if err != nil || req.Length > maxBody {
 			return
 		}
-		body, err := io.ReadAll(io.LimitReader(req.Body, maxBody+1))
-		if err != nil || len(body) > maxBody {
+		body, err := bounded.Read(req.Body, maxBody)
+		if err != nil {
 			return
 		}
 		r := request(req, body, true)
@@ -49,12 +50,12 @@ func ServeStream(ctx context.Context, clk clock.Clock, conn net.Conn,
 
 // request is req as the controller is asked it, with body what was read of it. What a write sets is read from a whole
 // body alone: one left unread or streamed sets nothing known here.
-func request(req *wire.Request, body []byte, whole bool) *controller.Request {
+func request(req *wire.IncomingRequest, body []byte, whole bool) *controller.Request {
 	path, query, _ := strings.Cut(req.Target, "?")
 	r := &controller.Request{Method: req.Method, Path: path, RawQuery: query, Header: req.Headers, Body: body}
 	switch req.Method {
 	case http.MethodPatch, http.MethodPut, http.MethodPost, http.MethodDelete:
-		if sets, ok := rfbody.Sets(body); ok && whole {
+		if sets, ok := redfish.ReadPatch(body); ok && whole {
 			r.Write = &controller.Write{Props: sets}
 		}
 	}

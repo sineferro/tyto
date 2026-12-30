@@ -12,7 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/testing/await"
 	"github.com/sineferro/roost/testing/testkit"
 )
 
@@ -67,16 +68,6 @@ func TestDialBacklog(t *testing.T) {
 		}()
 		return done
 	}
-	await := func(t *testing.T, done <-chan dialed) dialed {
-		t.Helper()
-		select {
-		case d := <-done:
-			return d
-		case <-time.After(10 * time.Second):
-			t.Fatal("the dial never returned")
-			return dialed{}
-		}
-	}
 	t.Run("a dial that finds the backlog full is made again on the clock, and connects once it has room", func(t *testing.T) {
 		path, ln := fullBacklog(t)
 		clk := clock.NewDriven(start)
@@ -90,7 +81,7 @@ func TestDialBacklog(t *testing.T) {
 		}
 		defer conn.Close()
 		clk.Advance(backlogStep)
-		d := await(t, done)
+		d := await.Within(t, done, "the dial to return")
 		if d.err != nil {
 			t.Fatalf("the dial: %v", d.err)
 		}
@@ -106,7 +97,7 @@ func TestDialBacklog(t *testing.T) {
 			}
 			clk.Advance(backlogStep)
 		}
-		d := await(t, done)
+		d := await.Within(t, done, "the dial to return")
 		if !errors.Is(d.err, syscall.EAGAIN) || d.conn != nil {
 			t.Errorf("the dial gave %v, %v", d.conn, d.err)
 		}

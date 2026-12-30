@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/testing/await"
 	"github.com/sineferro/roost/testing/testkit"
 )
 
@@ -131,24 +132,10 @@ func WantReset(t *testing.T, err error, what string) {
 	}
 }
 
-// Within is what ch gives, failing the test where nothing comes within the failsafe, so that a hang is a failure. It
-// logs every goroutine's stack as it fails.
+// Within is what ch gives, failing the test where nothing comes, so that a hang is a failure.
 func Within[T any](t testing.TB, ch <-chan T) T {
 	t.Helper()
-	return within(t, ch, Failsafe)
-}
-
-func within[T any](t testing.TB, ch <-chan T, bound time.Duration) T {
-	t.Helper()
-	select {
-	case v := <-ch:
-		return v
-	case <-time.After(bound):
-		logStacks(t)
-		t.Fatal("nothing came within the failsafe: the node hangs")
-	}
-	var zero T
-	return zero
+	return await.Within(t, ch, "the node")
 }
 
 // logStacks logs every goroutine's stack: a hang too rare to bring back shows where it is only as it happens.

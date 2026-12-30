@@ -6,7 +6,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
 )
 
 // settler is a node as the wait for it to come to rest sees it: whether it has, and a channel closed at its next change.

@@ -3,17 +3,19 @@
 package controller
 
 import (
+	"fmt"
 	"slices"
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/clock/clocktest"
+	"github.com/sineferro/libhootl/testing/await"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/null"
-	"github.com/sineferro/tyto/testing/stepclock"
 )
 
 // history is a machine whose events are fixed, and which may have dropped those before them.
@@ -204,7 +206,7 @@ func TestRebootEndsBetweenLooks(t *testing.T) {
 
 // ran is a clock that tells of each function armed at an instant, or after a time, once it has run.
 type ran struct {
-	*stepclock.Clock
+	*clocktest.Stepping
 	done chan struct{}
 }
 
@@ -216,11 +218,11 @@ func (c ran) tells(f func()) func() {
 }
 
 func (c ran) AfterFunc(d time.Duration, f func()) clock.Timer {
-	return c.Clock.AfterFunc(d, c.tells(f))
+	return c.Stepping.AfterFunc(d, c.tells(f))
 }
 
 func (c ran) AfterFuncAt(at time.Time, f func()) clock.Timer {
-	return c.Clock.AfterFuncAt(at, c.tells(f))
+	return c.Stepping.AfterFuncAt(at, c.tells(f))
 }
 
 // woke waits for the function of the timer armed as during went by, having advanced the clock the rest of the way to after.
@@ -230,17 +232,13 @@ func (c ran) woke(t *testing.T, after, during time.Duration) {
 		t.Fatalf("no timer was armed to advance %v in", during)
 	}
 	c.Advance(after - during)
-	select {
-	case <-c.done:
-	case <-time.After(30 * time.Second):
-		t.Errorf("advanced by %v as it was armed, and to %v, nothing was run", during, after)
-	}
+	await.Within(t, c.done, fmt.Sprintf("what the timer runs, advanced by %v as it was armed, and to %v", during, after))
 }
 
 // The logs look at the machine at the instant a boot ends, whatever the clock is advanced by while the timer of it is armed.
 func TestLogsWakeArmedAsTheClockMoves(t *testing.T) {
 	for _, during := range []time.Duration{time.Minute, 20 * time.Second} {
-		clk := ran{stepclock.New(time.Unix(0, 0)), make(chan struct{}, 1)}
+		clk := ran{clocktest.NewStepping(time.Unix(0, 0)), make(chan struct{}, 1)}
 		b := &logbook{m: &history{whole: true}, clk: clk, booting: true, until: time.Unix(60, 0)}
 		clk.Next(during)
 		b.mu.Lock()

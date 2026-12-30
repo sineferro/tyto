@@ -4,7 +4,7 @@ The terms of a simulated node, its operator and its tests, in alphabetical order
 sanitizer, such as family, bundle, controller set and the `from` words (`capture`, `manual`, `emulated`, `provisional`), are
 in [roost's glossary][roost: glossary.md].
 
-**Act.** A write of the operator API, any but the restore, named by its operation id (`machine-button`,
+**Act.** A write of the operator API, any but the restore and its check, named by its operation id (`machine-button`,
 `clock-advance`): what a scenario's operator step makes of the node rather than send it a Redfish request, such as
 pressing the power button, staging firmware, adding a protocol fault, pinning a value or advancing the clock.
 

@@ -17,10 +17,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/profile"
-	"github.com/sineferro/roost/wire"
 )
 
 // Events is the event service that sends what the logs append: its subscriptions and its server-sent event stream, ""
@@ -172,7 +172,7 @@ func (snd *sender) halt() {
 }
 
 // dropped ends every subscription and stream, and has the controller hold the subscriptions captured again, as a
-// restore does. It requires the logbook's mutex held.
+// restore and a factory default do. It requires the logbook's mutex held.
 func (snd *sender) dropped() {
 	snd.halt()
 	snd.subs, snd.captured, snd.gone = nil, snd.made(), nil

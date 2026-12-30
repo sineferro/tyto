@@ -79,3 +79,6 @@ type Batch struct {
 	At     time.Time
 	Events []Event
 }
+
+// Last is the sequence number of the batch's last event.
+func (b Batch) Last() uint64 { return b.Events[len(b.Events)-1].Seq }

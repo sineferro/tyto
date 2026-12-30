@@ -14,10 +14,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/sineferro/libhootl/files/jsondoc"
 	"github.com/sineferro/roost/format/roostdir"
 	"github.com/sineferro/roost/format/scenariofile"
-	"github.com/sineferro/roost/redfish"
-	"github.com/sineferro/roost/redfish/rfbody"
 )
 
 // What a comparison of JSON holds: values, and bytes of pointers and text, as redfish.Walk bounds them; and the
@@ -147,7 +146,7 @@ func valueAt(body []byte, pointer string) ([]byte, bool) {
 		b := bytes.TrimSpace(body)
 		return b, len(b) > 0
 	}
-	sp, err := rfbody.Locate(body, pointer)
+	sp, err := jsondoc.Locate(body, pointer)
 	if err != nil {
 		return nil, false
 	}
@@ -162,16 +161,16 @@ func compare(a, b []byte) (same, comparable bool) {
 }
 
 // differ lists the changes from a to b, at most most, whether there were more, and whether both could be walked.
-func differ(a, b []byte, most int) (changes []redfish.Change, more, ok bool) {
-	ta, err := redfish.Walk(a, walkValues, walkRoom)
+func differ(a, b []byte, most int) (changes []jsondoc.Change, more, ok bool) {
+	ta, err := jsondoc.ReadTree(a, walkValues, walkRoom)
 	if err != nil {
 		return nil, false, false
 	}
-	tb, err := redfish.Walk(b, walkValues, walkRoom)
+	tb, err := jsondoc.ReadTree(b, walkValues, walkRoom)
 	if err != nil {
 		return nil, false, false
 	}
-	changes, more = redfish.Compare(ta, tb, most)
+	changes, more = jsondoc.Compare(ta, tb, most)
 	return changes, more, true
 }
 
@@ -256,8 +255,8 @@ func (r *play) test(ctx context.Context, a reply, pointer string, t scenariofile
 	case "oneOf":
 		if t.Value.Row != "" {
 			list, ok := r.operand(ctx, t.Value)
-			spans, err := rfbody.Elements(list)
-			return ok && err == nil && slices.ContainsFunc(spans, func(sp redfish.Span) bool {
+			spans, err := jsondoc.Elements(list)
+			return ok && err == nil && slices.ContainsFunc(spans, func(sp jsondoc.Span) bool {
 				return r.equal(got, list[sp.Start:sp.End])
 			})
 		}
@@ -281,20 +280,20 @@ func (r *play) test(ctx context.Context, a reply, pointer string, t scenariofile
 		same, comparable := compare(got, want)
 		return comparable && !same
 	case "has":
-		spans, err := rfbody.Elements(got)
+		spans, err := jsondoc.Elements(got)
 		if err != nil || len(spans) > maxHas || !r.charge(len(got)+len(want)) {
 			return false
 		}
-		wanted, err := redfish.Walk(want, walkValues, walkRoom) // once, not once for each element
+		wanted, err := jsondoc.ReadTree(want, walkValues, walkRoom) // once, not once for each element
 		if err != nil {
 			return false
 		}
-		return slices.ContainsFunc(spans, func(sp redfish.Span) bool {
-			el, err := redfish.Walk(got[sp.Start:sp.End], walkValues, walkRoom)
+		return slices.ContainsFunc(spans, func(sp jsondoc.Span) bool {
+			el, err := jsondoc.ReadTree(got[sp.Start:sp.End], walkValues, walkRoom)
 			if err != nil {
 				return false
 			}
-			d, _ := redfish.Compare(el, wanted, 1)
+			d, _ := jsondoc.Compare(el, wanted, 1)
 			return len(d) == 0
 		})
 	}
@@ -343,7 +342,7 @@ func (r *play) captured(k *scenariofile.Captured, a reply, own string) bool {
 	}
 	bare, _, _ := strings.Cut(path, "?")
 	skip := append(append([]string{"/@odata.etag"}, k.Except...), r.t.Bench.BoundTo(bare)...)
-	return !slices.ContainsFunc(changes, func(c redfish.Change) bool {
+	return !slices.ContainsFunc(changes, func(c jsondoc.Change) bool {
 		return !slices.ContainsFunc(skip, func(p string) bool { return c.Pointer == p || strings.HasPrefix(c.Pointer, p+"/") })
 	})
 }

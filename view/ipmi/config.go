@@ -6,10 +6,9 @@ import (
 	"errors"
 	"time"
 
-	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/libhootl/net/rmcp"
 	"github.com/sineferro/roost/ipmi/records"
 	"github.com/sineferro/tyto/controller/ipmitable"
-	"github.com/sineferro/tyto/internal/rmcp"
 )
 
 // ErrConfig refuses a Config that no engine can serve. It names the rule broken in fixed words.
@@ -27,8 +26,8 @@ type Config struct {
 	GUID [16]byte
 	// Channel is the number of the LAN channel served, 1 to 11. The default is 1.
 	Channel uint8
-	// Limit is the highest level the channel allows. The default is ipmi.PrivilegeAdministrator.
-	Limit ipmi.Privilege
+	// Limit is the highest level the channel allows. The default is rmcp.PrivilegeAdministrator.
+	Limit rmcp.Privilege
 	// Suites are the cipher suites offered, in order. The default is 3 and 17, each at every level. A suite without integrity,
 	// 0, 1, 6 or 15, lets anyone who knows a session's id send in it.
 	Suites []Suite
@@ -48,7 +47,7 @@ type Config struct {
 	Statuses  Statuses
 	Codes     Codes
 	// Levels overrides the level that commands need. One whose command is not served changes nothing.
-	Levels map[Command]ipmi.Privilege
+	Levels map[Command]rmcp.Privilege
 	// Device is what Get Device ID tells, beside the revision that Table gives. The default is of no number, maker or product,
 	// and supports nothing.
 	Device ipmitable.Device
@@ -111,7 +110,7 @@ type Config struct {
 type Ran struct {
 	Channel uint8
 	Session uint32         // 0 outside a session
-	Level   ipmi.Privilege // the session's as the request came, 0 outside one
+	Level   rmcp.Privilege // the session's as the request came, 0 outside one
 	Command Command
 	Code    uint8     // the completion code
 	Length  int       // how many bytes of data came
@@ -120,12 +119,12 @@ type Ran struct {
 	Lost    bool      // it was not carried out, as the fault had no session left for it, and has no code
 }
 
-// Suite is a cipher suite offered, by the id ipmi.LookupSuite knows it by. It is one that rmcp.Serves.
+// Suite is a cipher suite offered, by the id rmcp.LookupSuite knows it by. It is one that rmcp.Serves.
 type Suite struct {
 	ID uint8
 	// Limit is the highest level the suite may be used at, zero being every level, which is told as that of an administrator.
 	// It is held to only under Config.SuiteLimits.
-	Limit ipmi.Privilege
+	Limit rmcp.Privilege
 }
 
 // Capabilities is what Get Channel Authentication Capabilities reports beside the support of RMCP+. Neither field changes
@@ -190,7 +189,7 @@ const (
 type User struct {
 	ID    uint8 // the user id, up to 63
 	Key   rmcp.Key
-	Limit ipmi.Privilege // the highest level it may have, zero being no access
+	Limit rmcp.Privilege // the highest level it may have, zero being no access
 	// Login is told of the login that the user was looked up for, once: whether the console proved that it holds the
 	// password. What it returns is whether the user is let in. Where it is not though the password was right, since its
 	// account was locked, disabled or changed meanwhile, the login is refused with Statuses.Disabled. Under cipher suite 0,
@@ -199,5 +198,5 @@ type User struct {
 	// Standing is the highest level that a session this user opened may have now, zero where it is to end: the account is
 	// gone, disabled, of another password or of no access. It is asked of every open session as each datagram comes, before
 	// the datagram is read. A session whose limit it lowered keeps the lower one.
-	Standing func() ipmi.Privilege
+	Standing func() rmcp.Privilege
 }

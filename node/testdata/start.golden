@@ -263,7 +263,7 @@ run-validity: {
   {"controller":"bmc","name":"IPMI SOL send threshold","value":"96","from":"manual"}
   {"controller":"bmc","name":"IPMI SOL retries","value":"3","from":"manual"}
   {"controller":"bmc","name":"IPMI SOL retry interval","value":"200ms","from":"manual"}
-  {"controller":"bmc","name":"BMC settings stored","value":"1: every property but annotations and identity, stored as written","from":"provisional"}
+  {"controller":"bmc","name":"BMC settings stored","value":"1: every property but annotations, identity and what the DMTF has read-only, stored as written","from":"provisional"}
   {"controller":"bmc","name":"IPMI boot store","value":"none, as the controller writes no boot override","from":"provisional"}
   {"controller":"bmc","name":"IPMI LAN address","value":"/redfish/v1/Managers/1/EthernetInterfaces/1#/IPv4Addresses/0/Address","from":"provisional"}
   {"controller":"bmc","name":"IPMI LAN source","value":"/redfish/v1/Managers/1/EthernetInterfaces/1#/IPv4Addresses/0/AddressOrigin","from":"provisional"}
@@ -1223,7 +1223,7 @@ run-validity: {
   {"controller":"bmc","name":"create past the limit","value":"400 CreateLimitReachedForResource","from":"provisional"}
   {"controller":"bmc","name":"write under a stale tag","value":"412 PreconditionFailed","from":"manual"}
   {"controller":"bmc","name":"etag form","value":"16 digits","from":"manual"}
-  {"controller":"near","name":"NEAR settings stored","value":"Dimm_0: every property but annotations and identity, stored as written","from":"provisional"}
+  {"controller":"near","name":"NEAR settings stored","value":"Dimm_0: every property but annotations, identity and what the DMTF has read-only, stored as written","from":"provisional"}
  ]
  "warnings": []
  "unknown": 0
@@ -1307,7 +1307,7 @@ run-validity: {
   {"controller":"bmc","name":"create past the limit","value":"400 CreateLimitReachedForResource","from":"provisional"}
   {"controller":"bmc","name":"write under a stale tag","value":"412 PreconditionFailed","from":"manual"}
   {"controller":"bmc","name":"etag form","value":"16 digits","from":"manual"}
-  {"controller":"near","name":"NEAR settings stored","value":"Dimm_0: every property but annotations and identity, stored as written","from":"provisional"}
+  {"controller":"near","name":"NEAR settings stored","value":"Dimm_0: every property but annotations, identity and what the DMTF has read-only, stored as written","from":"provisional"}
  ]
  "warnings": []
  "unknown": 0
@@ -1501,7 +1501,7 @@ run-validity: {
   {"controller":"bmc","name":"BIOS enumeration of BootMode","value":"none captured: any value of the attribute's type","from":"provisional"}
   {"controller":"bmc","name":"post code while off","value":"00","from":"provisional"}
   {"controller":"bmc","name":"post codes through POST","value":["01","02"],"from":"provisional"}
-  {"controller":"satellite","name":"SATELLITE settings stored","value":"Dimm_0: every property but annotations and identity, stored as written","from":"provisional"}
+  {"controller":"satellite","name":"SATELLITE settings stored","value":"Dimm_0: every property but annotations, identity and what the DMTF has read-only, stored as written","from":"provisional"}
  ]
  "warnings": []
  "unknown": 0
@@ -2040,7 +2040,7 @@ run-validity: {
   {"controller":"bmc","name":"IPMI SOL send threshold","value":"1","from":"provisional"}
   {"controller":"bmc","name":"IPMI SOL retries","value":"7","from":"provisional"}
   {"controller":"bmc","name":"IPMI SOL retry interval","value":"100ms","from":"provisional"}
-  {"controller":"bmc","name":"BMC settings stored","value":"NetworkProtocol: every property but annotations and identity, stored as written","from":"provisional"}
+  {"controller":"bmc","name":"BMC settings stored","value":"NetworkProtocol: every property but annotations, identity and what the DMTF has read-only, stored as written","from":"provisional"}
   {"controller":"bmc","name":"IPMI boot store","value":"none, as the controller writes no boot override","from":"provisional"}
   {"controller":"bmc","name":"IPMI LAN constants","value":"address, source, mac, mask, header, arpControl, arpInterval, gateway, gatewayMAC, backupGateway, backupGatewayMAC, community, vlan, vlanPriority","from":"provisional"}
   {"controller":"bmc","name":"IPMI event log","value":"system","from":"manual"}

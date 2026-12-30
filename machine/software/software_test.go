@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/testing/await"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/backend"
 )
@@ -112,25 +113,14 @@ func line(t *testing.T, r *bufio.Reader) string {
 		s, _ := r.ReadString('\n')
 		got <- strings.TrimSuffix(s, "\n")
 	}()
-	return within(t, got, "a line of the console")
-}
-
-func within[T any](t *testing.T, c <-chan T, what string) T {
-	t.Helper()
-	select {
-	case v := <-c:
-		return v
-	case <-time.After(prompt):
-		t.Fatalf("%s did not come", what)
-		panic("unreachable")
-	}
+	return await.Within(t, got, "a line of the console")
 }
 
 // wantOff requires the next word to be the host turning itself off, of the start and the resets the program began at.
 func (h *host) wantOff() {
 	h.t.Helper()
 	want := machine.GuestOff{Computer: "host", Start: 2, Resets: 1}
-	if got := within(h.t, h.acts, "the off"); got != want {
+	if got := await.Within(h.t, h.acts, "the off"); got != want {
 		h.t.Errorf("the word is %+v, want %+v", got, want)
 	}
 	h.wantNothing()
@@ -238,7 +228,7 @@ func TestProgramEnds(t *testing.T) {
 	for how, body := range map[string]string{"status 3": "exit 3", "signal 9": "kill -9 $$"} {
 		t.Run("one that ends with "+how+" has crashed, and the computer stays on", func(t *testing.T) {
 			h := begun(t, body)
-			if got := within(t, h.crashes, "the crash"); got != how {
+			if got := await.Within(t, h.crashes, "the crash"); got != how {
 				t.Errorf("it ended with %q, want %q", got, how)
 			}
 			h.wantNothing()
@@ -256,7 +246,7 @@ func TestProgramEnds(t *testing.T) {
 				t.Fatal(err)
 			}
 			h.order(backend.Handover)
-			if got, want := within(t, h.crashes, "the crash"), "it could not be run: "+why; got != want {
+			if got, want := await.Within(t, h.crashes, "the crash"), "it could not be run: "+why; got != want {
 				t.Errorf("it ended with %q, want %q", got, want)
 			}
 		})
@@ -284,7 +274,7 @@ func TestProgramEnds(t *testing.T) {
 		p.Do(backend.Order{Op: backend.Handover})
 		wantUnread(t, p.running().out)
 		release()
-		if got := within(t, told, "the off"); got != wrote {
+		if got := await.Within(t, told, "the off"); got != wrote {
 			t.Errorf("%d bytes were told before the off, want %d", got, wrote)
 		}
 	})
@@ -346,7 +336,7 @@ func TestProgramLeavesNothing(t *testing.T) {
 		h := begun(t, child+aside()+"; read line")
 		first, second := line(t, h.console), line(t, h.console)
 		h.Do(backend.Order{Op: backend.Type, Start: 2, Resets: 1, Data: "\n"})
-		within(t, h.acts, "the off")
+		await.Within(t, h.acts, "the off")
 		wantGone(t, first)
 		wantGone(t, second)
 	})
@@ -357,23 +347,29 @@ func TestProgramLeavesNothing(t *testing.T) {
 		wantGone(t, first)
 		wantGone(t, second)
 	})
-	t.Run("as its reaper is killed, which is a crash", func(t *testing.T) {
-		h := begun(t, "trap 'echo asked' TERM; "+child+"while :; do wait; done")
-		pid := line(t, h.console)
-		// The reaper passes this on only once it has told the program's group, which a program may write ahead of.
+	// guarded is a program whose reaper has told its group, and the process that it started. A program may write ahead of that,
+	// but the reaper passes a request to end on only after it.
+	guarded := func(t *testing.T) (h *host, pid string) {
+		t.Helper()
+		h = begun(t, "trap 'echo asked' TERM; "+child+"while :; do wait; done")
+		pid = line(t, h.console)
 		offer(h.running().guard, askEnd)
 		h.wantLine("asked")
+		return h, pid
+	}
+	t.Run("as its reaper is killed, which is a crash", func(t *testing.T) {
+		h, pid := guarded(t)
 		if err := h.running().reaper.Process.Kill(); err != nil {
 			t.Fatal(err)
 		}
-		within(t, h.crashes, "the crash")
+		await.Within(t, h.crashes, "the crash")
 		wantGone(t, pid)
 	})
 	t.Run("as it kills its whole group, which does not reach the reaper", func(t *testing.T) {
 		h := begun(t, aside()+"; read line; kill -KILL 0")
 		pid := line(t, h.console)
 		h.Do(backend.Order{Op: backend.Type, Start: 2, Resets: 1, Data: "\n"})
-		if got := within(t, h.crashes, "the crash"); got != "signal 9" {
+		if got := await.Within(t, h.crashes, "the crash"); got != "signal 9" {
 			t.Errorf("it ended with %q, want signal 9", got)
 		}
 		wantGone(t, pid)
@@ -394,6 +390,17 @@ func TestProgramLeavesNothing(t *testing.T) {
 		h.order(backend.Kill)
 		wantGone(t, pid)
 		wantGone(t, second)
+	})
+	t.Run("as an order ends it, its reaper stopped, which is killed for it", func(t *testing.T) {
+		h, pid := guarded(t)
+		r := h.running()
+		r.within = time.Millisecond
+		if err := r.reaper.Process.Signal(syscall.SIGSTOP); err != nil {
+			t.Fatal(err)
+		}
+		h.order(backend.Kill)
+		wantGone(t, pid)
+		h.wantNothing()
 	})
 	t.Run("a SIGTERM to every process of this name leaves the reaper to its parent", func(t *testing.T) {
 		h := begun(t, "echo up; read line")

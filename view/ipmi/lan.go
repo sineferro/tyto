@@ -5,6 +5,7 @@ package ipmi
 import (
 	"bytes"
 
+	"github.com/sineferro/libhootl/net/rmcp"
 	"github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/tyto/controller/ipmitable"
 )
@@ -22,8 +23,8 @@ type LAN interface {
 const parameterReadOnly = 0x82
 
 var lanCommands = map[Command]entry{
-	{ipmitable.NetFnTransport, 0x01}: {ipmi.PrivilegeAdministrator, (*call).setLANParameter},
-	{ipmitable.NetFnTransport, 0x02}: {ipmi.PrivilegeOperator, (*call).lanParameter},
+	{ipmitable.NetFnTransport, 0x01}: {rmcp.PrivilegeAdministrator, (*call).setLANParameter},
+	{ipmitable.NetFnTransport, 0x02}: {rmcp.PrivilegeOperator, (*call).lanParameter},
 }
 
 // ownLAN is the data of a parameter that says what the engine offers a login, nil for any other. The levels of the suites are in
@@ -37,14 +38,14 @@ func (s *settings) ownLAN(number uint8) []byte {
 	case ipmi.LANAuthEnables:
 		return bytes.Repeat([]byte{s.types}, levels)
 	case ipmi.LANSuiteCount:
-		return []byte{byte(len(s.suites))} //nolint:gosec // ipmi.MostSuites at most
+		return []byte{byte(len(s.suites))} //nolint:gosec // rmcp.MostSuites at most
 	case ipmi.LANSuites:
 		for _, o := range s.suites {
 			out = append(out, o.ID)
 		}
 		return out
 	case ipmi.LANSuiteLevels:
-		out = append(out, make([]byte, ipmi.MostSuites/2)...)
+		out = append(out, make([]byte, rmcp.MostSuites/2)...)
 		for i, o := range s.suites {
 			out[1+i/2] |= byte(o.told()) << (i % 2 * 4)
 		}

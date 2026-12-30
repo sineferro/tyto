@@ -16,10 +16,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/node/nodetest"
 )
@@ -218,23 +218,21 @@ func TestSurfaceStuckEnds(t *testing.T) {
 func TestSurfaceCrashedKeeps(t *testing.T) {
 	t.Parallel()
 	rigs := surfaceRigs(t)
-	t.Run("a crash at the node", func(t *testing.T) {
-		t.Run("a crash ends the sessions, changes neither the machine nor the controller, lists no failure", func(t *testing.T) {
-			r := modelServed(t, rigs(plainLife))
-			token := tokenOf(t, r)
-			before := snapshotOf(t, r.n)
-			wantSet(t, r.n, "crashed", "")
-			wantSet(t, r.n, "up", "")
-			if got := readWith(t, r, levelsHost, token); got != 401 {
-				t.Errorf("the session made before the crash reads %d after it, want 401", got)
-			}
-			if after := snapshotOf(t, r.n); after != before {
-				t.Error("the snapshot changed across a crash that took no time")
-			}
-			if f := r.n.Validity().Failures; len(f) != 0 {
-				t.Errorf("a modelled crash listed the failures %+v", f)
-			}
-		})
+	t.Run("a crash ends the sessions, changes neither the machine nor the controller, lists no failure", func(t *testing.T) {
+		r := modelServed(t, rigs(plainLife))
+		token := tokenOf(t, r)
+		before := snapshotOf(t, r.n)
+		wantSet(t, r.n, "crashed", "")
+		wantSet(t, r.n, "up", "")
+		if got := readWith(t, r, levelsHost, token); got != 401 {
+			t.Errorf("the session made before the crash reads %d after it, want 401", got)
+		}
+		if after := snapshotOf(t, r.n); after != before {
+			t.Error("the snapshot changed across a crash that took no time")
+		}
+		if f := r.n.Validity().Failures; len(f) != 0 {
+			t.Errorf("a modelled crash listed the failures %+v", f)
+		}
 	})
 	t.Run("one advance crosses what the schedule begins", func(t *testing.T) {
 		for state, want := range map[string]int{`"crashed","for":"1m"`: 401, `"stuck","for":"1m"`: 401, `"restarting"`: 200} {
@@ -379,6 +377,7 @@ func TestSurfaceAct(t *testing.T) {
 
 // It binds a port another node let go, which a case running beside it could take: it runs alone.
 func TestSurfacePort(t *testing.T) {
+	t.Parallel()
 	rigs := surfaceRigs(t)
 	t.Run("a crashed surface keeps its port, whatever the address the node is bound to", func(t *testing.T) {
 		own := testkit.Loopback()

@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
 )
@@ -216,6 +216,7 @@ func TestComputerSystemReset(t *testing.T) {
 			}
 			for what, body := range map[string]string{
 				"no ResetType": `{}`, "a parameter Reset does not take": `{"ResetType":"On","Delay":5}`, "an empty body": ``,
+				"a link Reset does not take":   `{"ResetType":"On","Target":{"@odata.id":"` + sys1 + `"}}`,
 				"a ResetType within an object": `{"ResetType":{"Type":"On"}}`,
 			} {
 				w := writeRig(t, f)

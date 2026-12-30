@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/libhootl/redfish/dmtf"
 	"github.com/sineferro/roost/platform"
-	dmtf "github.com/sineferro/roost/platform/registry"
 	"github.com/sineferro/tyto/controller/update"
 )
 
@@ -33,7 +33,7 @@ const two = `"Two":{"Message":"Sent '%1' to '%2'.","NumberOfArgs":2}`
 
 func TestSaying(t *testing.T) {
 	args := func(as ...string) platform.TaskMessage { return platform.TaskMessage{MessageArgs: as} }
-	success, _ := dmtf.Lookup("Success")
+	success, _ := dmtf.BaseMessage("Success")
 	for name, c := range map[string]struct {
 		id     string
 		stated platform.TaskMessage
@@ -54,6 +54,8 @@ func TestSaying(t *testing.T) {
 		"an id of no registry":               {"Plain", platform.TaskMessage{}, update.Said{}},
 		"a Base message of a capture with no such registry": {"Base.1.8.Success", platform.TaskMessage{},
 			update.Said{Text: success.Text, Args: []string{}}},
+		"a message named as a Base one is, of another registry": {"Other.1.8.Success", platform.TaskMessage{}, update.Said{}},
+		"a Base message of another major version":               {"Base.2.0.Success", platform.TaskMessage{}, update.Said{}},
 		"a text the data gives over the registry's": {"V.1.0.Plain", platform.TaskMessage{Message: "Done with %1.",
 			MessageArgs: []string{"a"}}, update.Said{Text: "Done with a.", Args: []string{"a"}}},
 	} {

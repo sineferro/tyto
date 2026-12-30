@@ -14,15 +14,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
+	"github.com/sineferro/libhootl/net/wire"
 	proto "github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/testing/ipmiclient"
 )
 
 // slow is a machine's hook that holds up each command until free is closed.
@@ -91,7 +92,7 @@ func waitingWrite(t *testing.T) (r *replay, free chan struct{}, wrote chan error
 	t.Helper()
 	q := turnsOn(t)
 	l := lanOf(t, q.replay)
-	s := l.As(replayAccount, proto.PrivilegeAdministrator)
+	s := l.As(replayAccount, rmcp.PrivilegeAdministrator)
 	q.hold()
 	return q.replay, q.free, q.behind(func() error {
 		_, err := s.Command(l.Ctx, proto.NetFnApp, setChannelAccess, 1, 0, 0x43)
@@ -115,8 +116,8 @@ func TestIPMIWriteJudgedInTurn(t *testing.T) {
 	table := func(q *turns) controller.IPMITable {
 		return q.held.IPMITable(context.Background(), func() error { return nil })
 	}
-	lowers := func(q *turns) error { return table(q).SetAccess(secondID, nil, proto.PrivilegeOperator) }
-	low := ipmiclient.CompletionError(0xd4)
+	lowers := func(q *turns) error { return table(q).SetAccess(secondID, nil, rmcp.PrivilegeOperator) }
+	low := rmcptest.CompletionError(0xd4)
 	for _, c := range []struct {
 		what    string
 		first   func(q *turns) error // what waits before it
@@ -124,18 +125,18 @@ func TestIPMIWriteJudgedInTurn(t *testing.T) {
 		data    []byte
 		want    error
 	}{
-		{"its account deleted", over("DELETE", ""), setUserAccess, []byte{0x81, 2, 4}, ipmiclient.ErrSilent},
+		{"its account deleted", over("DELETE", ""), setUserAccess, []byte{0x81, 2, 4}, rmcptest.ErrSilent},
 		{"its account deleted, and the channel's access", over("DELETE", ""), setChannelAccess, []byte{1, 0, 0x43},
-			ipmiclient.ErrSilent},
+			rmcptest.ErrSilent},
 		{"another password", over("PATCH", `{"Password":"other-pw-0123"}`), setUserAccess, []byte{0x81, 2, 4},
-			ipmiclient.ErrSilent},
+			rmcptest.ErrSilent},
 		{"its account disabled", func(q *turns) error { return table(q).Enable(secondID, false) }, setUserAccess,
-			[]byte{0x81, 2, 4}, ipmiclient.ErrSilent},
+			[]byte{0x81, 2, 4}, rmcptest.ErrSilent},
 		{"its account at a lower level", lowers, setUserAccess, []byte{0x81, 2, 4}, low},
 		{"its own account at a lower level, which it raises", lowers, setUserAccess, []byte{0x01, secondID, 4}, low},
 		{"the channel's limit lowered", func(q *turns) error {
 			return table(q).SetChannel(func(active, _ *ipmitable.ChannelAccess) bool {
-				active.Limit = proto.PrivilegeOperator
+				active.Limit = rmcp.PrivilegeOperator
 				return false
 			})
 		}, setUserAccess, []byte{0x81, 2, 4}, low},
@@ -146,7 +147,7 @@ func TestIPMIWriteJudgedInTurn(t *testing.T) {
 			q := turnsOn(t)
 			q.Enrolled(t, second)
 			l := lanOf(t, q.replay)
-			s := l.As(second, proto.PrivilegeAdministrator)
+			s := l.As(second, rmcp.PrivilegeAdministrator)
 			q.hold()
 			first := q.behind(func() error { return c.first(q) })
 			wrote := q.behind(func() error {
@@ -161,10 +162,10 @@ func TestIPMIWriteJudgedInTurn(t *testing.T) {
 			changed := false
 			users := table(q).Users().Users
 			for _, u := range users {
-				changed = changed || u.ID == 2 && u.Access == 0 || u.ID == secondID && u.Limit == proto.PrivilegeAdministrator &&
+				changed = changed || u.ID == 2 && u.Access == 0 || u.ID == secondID && u.Limit == rmcp.PrivilegeAdministrator &&
 					c.data[1] == secondID
 			}
-			if _, kept := table(q).Channel(); kept.Limit != proto.PrivilegeAdministrator {
+			if _, kept := table(q).Channel(); kept.Limit != rmcp.PrivilegeAdministrator {
 				changed = true
 			}
 			if changed != (c.want == nil) {
@@ -178,7 +179,7 @@ func TestIPMIWriteJudgedInTurn(t *testing.T) {
 func TestIPMIChannelCrash(t *testing.T) {
 	r := surfaceAccounts(t)
 	l := lanOf(t, r)
-	s := l.As(replayAccount, proto.PrivilegeAdministrator)
+	s := l.As(replayAccount, rmcp.PrivilegeAdministrator)
 	l.Runs("disabled", s, 0, setChannelAccess, 1, 0x80, 0)
 	l.Runs("a limit kept", s, 0, setChannelAccess, 1, 0, 0x43)
 	panicsOnce(t, 1, "redfish")
@@ -209,7 +210,7 @@ func TestIPMIWriteMoves(t *testing.T) {
 	if code := nodetest.Within(t, moved); code != 204 {
 		t.Errorf("the move = %d, want 204", code)
 	}
-	if got, _ := r.n.Sim().IPMITable(t.Context(), nil).Channel(); got.Limit != proto.PrivilegeOperator {
+	if got, _ := r.n.Sim().IPMITable(t.Context(), nil).Channel(); got.Limit != rmcp.PrivilegeOperator {
 		t.Errorf("at the other level the channel's limit is %d, want what was written", got.Limit)
 	}
 }
@@ -222,11 +223,11 @@ func TestIPMIWriteCrashes(t *testing.T) {
 	addr := r.n.RedfishAddr().String()
 	tried(t, addr, "/redfish/v1")
 	servingAgain(t, addr)
-	if err := nodetest.Within(t, wrote); !errors.Is(err, ipmiclient.ErrSilent) {
+	if err := nodetest.Within(t, wrote); !errors.Is(err, rmcptest.ErrSilent) {
 		t.Errorf("the write: %v, want no answer", err)
 	}
 	lanOf(t, r).In(replayAccount)
-	if _, kept := r.n.Sim().IPMITable(t.Context(), nil).Channel(); kept.Limit != proto.PrivilegeAdministrator {
+	if _, kept := r.n.Sim().IPMITable(t.Context(), nil).Channel(); kept.Limit != rmcp.PrivilegeAdministrator {
 		t.Errorf("after the crash the channel's limit is %d, though the write was not taken", kept.Limit)
 	}
 }
@@ -238,7 +239,7 @@ func TestIPMIChannelAccess(t *testing.T) {
 	disabled, limited := []byte{1, 0x80, 0}, []byte{1, 0, 0x43}
 	silent := func(t *testing.T, what string, l *lan) {
 		t.Helper()
-		if _, err := l.Login(replayAccount); !errors.Is(err, ipmiclient.ErrSilent) {
+		if _, err := l.Login(replayAccount); !errors.Is(err, rmcptest.ErrSilent) {
 			t.Errorf("%s: a login: %v, want no answer", what, err)
 		}
 	}
@@ -253,7 +254,7 @@ func TestIPMIChannelAccess(t *testing.T) {
 		r := surfaceAccounts(t)
 		l := lanOf(t, r)
 		shows(t, "as stated", l, 4)
-		s := l.As(replayAccount, proto.PrivilegeAdministrator)
+		s := l.As(replayAccount, rmcp.PrivilegeAdministrator)
 		l.Runs("disabled", s, 0, setChannelAccess, disabled...)
 		silent(t, "disabled", l)
 		l.Works("the session that is open", s)
@@ -303,7 +304,7 @@ func TestIPMIChannelAccess(t *testing.T) {
 			t.Parallel()
 			r := surfaceAccounts(t)
 			l := lanOf(t, r)
-			s := l.As(replayAccount, proto.PrivilegeAdministrator)
+			s := l.As(replayAccount, rmcp.PrivilegeAdministrator)
 			l.Runs("disabled", s, 0, setChannelAccess, disabled...)
 			l.Runs("a limit kept", s, 0, setChannelAccess, limited...)
 			silent(t, "before it", l)
@@ -319,12 +320,12 @@ func TestIPMIChannelAccess(t *testing.T) {
 		t.Parallel()
 		r := surfaceAccounts(t)
 		l := lanOf(t, r)
-		s := l.As(replayAccount, proto.PrivilegeAdministrator)
+		s := l.As(replayAccount, rmcp.PrivilegeAdministrator)
 		l.C.Fence = false // whose ping would be a datagram before the limit is put back
 		l.Runs("a limit in force", s, 0, setChannelAccess, 1, 0, 0x83)
 		resets("PowerCycle")(t, r)
-		if got := l.Level(s); got != proto.PrivilegeOperator {
-			t.Errorf("the session is at level %d, want %d", got, proto.PrivilegeOperator)
+		if got := l.Level(s); got != rmcp.PrivilegeOperator {
+			t.Errorf("the session is at level %d, want %d", got, rmcp.PrivilegeOperator)
 		}
 		shows(t, "put back", l, 4)
 	})
@@ -334,7 +335,7 @@ func TestIPMIChannelAccess(t *testing.T) {
 		l := lanOf(t, r)
 		resets("ForceOff")(t, r)
 		minute(t, r)
-		l.Runs("disabled", l.As(replayAccount, proto.PrivilegeAdministrator), 0, setChannelAccess, disabled...)
+		l.Runs("disabled", l.As(replayAccount, rmcp.PrivilegeAdministrator), 0, setChannelAccess, disabled...)
 		resets("On")(t, r)
 		minute(t, r)
 		silent(t, "once it is on", l)
@@ -346,7 +347,7 @@ func TestIPMIChannelAccess(t *testing.T) {
 		if snap := snapshotOf(t, r.n); strings.Contains(snap, "ipmiChannel") {
 			t.Error("nothing set, the snapshot holds a channel")
 		}
-		l.Runs("a limit kept", l.As(replayAccount, proto.PrivilegeAdministrator), 0, setChannelAccess, limited...)
+		l.Runs("a limit kept", l.As(replayAccount, rmcp.PrivilegeAdministrator), 0, setChannelAccess, limited...)
 		adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"b2"}`)
 		adminWant(t, r.n, 204, "POST", "/admin/v1/restore", snapshotOf(t, r.n))
 		adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"b1"}`)
@@ -362,7 +363,7 @@ func TestIPMIChannelAccess(t *testing.T) {
 		t.Parallel()
 		r := modelServed(t, levelRig(t, "counted"))
 		active, kept := r.n.Sim().IPMITable(t.Context(), nil).Channel()
-		if want := (ipmitable.ChannelAccess{Mode: 0x32, Limit: proto.PrivilegeOperator}); active != want || kept != want {
+		if want := (ipmitable.ChannelAccess{Mode: 0x32, Limit: rmcp.PrivilegeOperator}); active != want || kept != want {
 			t.Errorf("the channel is %+v and %+v, want %+v", active, kept, want)
 		}
 	})

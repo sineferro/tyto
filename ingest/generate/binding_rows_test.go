@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/binding"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/start/quantity"
@@ -178,8 +179,8 @@ func TestStatedKeys(t *testing.T) {
 	t.Run("a source that names no key is refused", func(t *testing.T) {
 		for _, src := range []string{"c:", "power", "host.Power", ".power", "host.", "c:gpu{n}x{m}", "q:"} {
 			_, err := generate.Generate(resources(stateCapture, nil), []platform.StatedRow{stated(sys+"#/PowerState", src)}, nums)
-			if !errors.Is(err, quantity.ErrRow) {
-				t.Errorf("source %q: %v, want %v", src, err, quantity.ErrRow)
+			if !errors.Is(err, binding.ErrRow) {
+				t.Errorf("source %q: %v, want %v", src, err, binding.ErrRow)
 			}
 		}
 	})

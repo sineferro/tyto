@@ -46,7 +46,7 @@ func (s *Sim) Recover() {
 }
 
 // FactoryDefault is a reset that also clears the lockdown, empties the configuration store but for the certificates that clients
-// posted, and takes a boot override away.
+// posted, drops the event subscriptions that clients made, and takes a boot override away. The logs keep their entries.
 // The unmodelled writes stay listed: they describe the run, not the controller. It must not be called from within a
 // request, which resets by reboot.
 func (s *Sim) FactoryDefault() {
@@ -140,8 +140,9 @@ func (s *Sim) reboot(factory, clean bool, by string) {
 	s.lives.Add(1)
 	until := s.clk.Now().Add(s.boot)
 	s.reports.pause(until)
-	if factory { // before the boot's own entries are dated
+	if factory { // before the boot's own entries are dated, and sent
 		s.ntpClock(nil, s.m.View())
+		s.book.unsubscribe()
 	}
 	s.book.rebooted(until)
 	if factory {
@@ -202,7 +203,7 @@ func (s *Sim) resetTarget(r *Request) (string, bool) {
 // advertised. A resource that advertises none takes those of fallback.
 func (s *Sim) resetType(r *Request, owner, action string, fallback []string, now time.Time) (string, *Answer) {
 	f := s.writeRules.Forms
-	props := setProps(r.Write)
+	props := parameters(r.Write)
 	if !wellFormed(props) || len(props) != 1 || props[0].Pointer != "/ResetType" {
 		a := s.reply(f.Malformed.V, now, "")
 		return "", &a

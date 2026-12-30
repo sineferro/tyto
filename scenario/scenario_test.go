@@ -88,6 +88,18 @@ func TestScenarioCaptured(t *testing.T) {
 		scPassed(t, scGo(t, scn(t, "", ses(req("json: true"))), tg(b, n)))
 		n.bound[sysPath] = []string{"/Other"}
 		scFailed(t, scGo(t, scn(t, "", ses(req("json: true"))), tg(b, n)), 0, 0, 0, "captured")
+		scFailed(t, scGo(t, scn(t, "", ses(req("json: true, except: [/Power]"))), tg(b, n)), 0, 0, 0, "captured")
+	})
+	t.Run("more differences than are looked at, all of them in except", func(t *testing.T) {
+		b, n := newSCBMC(t), newSCNode()
+		for places, passes := range map[int]bool{1 << 12: true, 1<<12 + 1: false} {
+			list := func(v string) string { return `{"L":[` + strings.Repeat(v+",", places-1) + v + `]}` }
+			b.res[sysPath], n.captured[sysPath] = list("1"), []byte(list("2"))
+			rep := scGo(t, scn(t, "", ses(req("json: true, except: [/L]"))), tg(b, n))
+			if (rep.Status == scenario.Passed) != passes {
+				t.Errorf("%d differences: %s", places, rep)
+			}
+		}
 	})
 	t.Run("json at another path", func(t *testing.T) {
 		b, n := newSCBMC(t), newSCNode()
@@ -112,7 +124,8 @@ func TestScenarioCaptured(t *testing.T) {
 func TestScenarioSource(t *testing.T) {
 	n := newSCNode()
 	n.status = `{"runValidity":{"source":[{"name":"post codes","value":["a","b","c"],"from":"x"},` +
-		`{"name":"single","value":"b","from":"x"},{"name":"none","value":[],"from":"x"}]}}`
+		`{"name":"single","value":"b","from":"x"},{"name":"single","value":"z","from":"y"},` +
+		`{"name":"none","value":[],"from":"x"}]}}`
 	b := newSCBMC(t)
 	b.res[sysPath] = `{"Code":"b","Other":"z","List":["a","b","c"],"Text":"a, b, c","Empty":[]}`
 	tg := b.target()
@@ -984,6 +997,12 @@ func TestScenarioNotNeedsComparable(t *testing.T) {
 		scFailed(t, run("/A: {not: [1]}"), 0, 1, 0, "not")
 		scFailed(t, run("/A: {equal: [1]}"), 0, 1, 0, "equals")
 		scFailed(t, run("/A: {not: x}"), 0, 1, 0, "not")
+		many := []byte(`{"A":[1` + strings.Repeat(",1", 1<<18) + `]}`)
+		for op, why := range map[string]string{"not": "not", "equal": "equals"} {
+			if got, _ := scenario.Judge(expectOf(t, "/A: {"+op+": [1]}"), 200, 0, many, nil); got != why {
+				t.Errorf("%s of a value of too many parts is judged %q, want %q", op, got, why)
+			}
+		}
 	})
 }
 

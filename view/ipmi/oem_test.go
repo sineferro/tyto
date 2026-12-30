@@ -8,9 +8,10 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 	"github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/tyto/controller/ipmitable"
-	"github.com/sineferro/tyto/testing/ipmiclient"
 	view "github.com/sineferro/tyto/view/ipmi"
 )
 
@@ -42,10 +43,10 @@ func TestOEM(t *testing.T) {
 			Run: func(view.Request) (uint8, []byte) { return 0, []byte{0x77} }},
 			{NetFn: ipmi.NetFnGroup, Number: 4}: {Run: func(view.Request) (uint8, []byte) { return 0, []byte{0x77} }},
 			{NetFn: ipmi.NetFnGroup, Number: 5}: {Run: func(view.Request) (uint8, []byte) { return 0, make([]byte, 247) }}}})
-	sessions := map[string]*ipmiclient.Session{}
+	sessions := map[string]*rmcptest.Session{}
 	for n, u := range []struct {
 		name  string
-		level ipmi.Privilege
+		level rmcp.Privilege
 	}{{"root", administrator}, {"oper", operator}, {"viewer", user}} {
 		s := r.login(r.console(uint16(n&3)+1), as(u.name))
 		if _, err := s.SetPrivilege(r.ctx, u.level); err != nil {
@@ -87,10 +88,7 @@ func TestOEM(t *testing.T) {
 	} {
 		d.asked, d.err = nil, c.err
 		got, err := sessions[c.by].Command(r.ctx, c.netFn, c.command, c.data...)
-		var want error
-		if c.code != 0 {
-			want = code(c.code)
-		}
+		want := code(c.code)
 		if !errors.Is(err, want) || !bytes.Equal(got.Data, c.out) {
 			t.Errorf("%s: % x, %v, want % x, %v", c.name, got.Data, err, c.out, want)
 		}

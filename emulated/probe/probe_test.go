@@ -18,12 +18,13 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/clock/clocktest"
+	"github.com/sineferro/libhootl/testing/await"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/emulated/emutest"
@@ -42,47 +43,14 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// seenConsole is the console file as the probe writes it, which a test waits on: the probe has parsed text once it holds it.
-type seenConsole struct {
-	mu  sync.Mutex
-	b   bytes.Buffer
-	sig chan struct{}
-}
-
-func (s *seenConsole) Write(p []byte) (int, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.b.Write(p)
-	close(s.sig)
-	s.sig = make(chan struct{})
-	return len(p), nil
-}
-
-func (s *seenConsole) await(t *testing.T, text string) {
-	t.Helper()
-	for {
-		s.mu.Lock()
-		have, sig := strings.Contains(s.b.String(), text), s.sig
-		s.mu.Unlock()
-		if have {
-			return
-		}
-		select {
-		case <-sig:
-		case <-time.After(qemutest.Failsafe):
-			t.Fatalf("the console never held %q", text)
-		}
-	}
-}
-
 // bench is a probe's surroundings, and the probe running on them.
 type bench struct {
 	t      *testing.T
 	prog   *qemutest.Program
-	clk    *emutest.Spy
+	clk    *clocktest.Spy
 	status atomic.Int32
 	svc    *httptest.Server
-	seen   *seenConsole
+	seen   *await.Output // the console file as the probe writes it, which has parsed text once it is here
 	cfg    Config
 	proc   *qemutest.Proc
 	done   chan struct{}
@@ -95,7 +63,7 @@ type bench struct {
 func newBench(t *testing.T) *bench {
 	t.Helper()
 	p := qemutest.NewProgram(t)
-	b := &bench{t: t, prog: p, clk: emutest.NewSpy(epoch), seen: &seenConsole{sig: make(chan struct{})},
+	b := &bench{t: t, prog: p, clk: clocktest.NewSpy(epoch), seen: &await.Output{},
 		done: make(chan struct{})}
 	b.status.Store(http.StatusServiceUnavailable)
 	b.svc = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -173,7 +141,7 @@ func (b *bench) sweep() {
 func (b *bench) write(text string) {
 	b.t.Helper()
 	b.proc.Write(text)
-	b.seen.await(b.t, text)
+	b.seen.Await(b.t, text)
 }
 
 // finish ends the probe as an interrupt does and returns its report. It moves no clock: a sweep under way while the clock
@@ -203,11 +171,7 @@ func (b *bench) noPins() {
 
 func (b *bench) wait() *Report {
 	b.t.Helper()
-	select {
-	case <-b.done:
-	case <-time.After(qemutest.Failsafe):
-		b.t.Fatal("the probe did not end")
-	}
+	await.Within(b.t, b.done, "the end of the probe")
 	if b.err != nil {
 		b.t.Fatalf("Run: %v", b.err)
 	}
@@ -222,7 +186,7 @@ func text(r *Report) string {
 
 // A firmware started over on its environment answers a second time, which puts the end of the run off no further.
 func TestFollowLingersOnce(t *testing.T) {
-	clk, words := emutest.NewSpy(epoch), make(chan emulated.Word)
+	clk, words := clocktest.NewSpy(epoch), make(chan emulated.Word)
 	type end struct {
 		why      string
 		lost     bool
@@ -243,13 +207,9 @@ func TestFollowLingersOnce(t *testing.T) {
 		t.Fatalf("%d waits of %v were begun, want the first answer's alone", n, linger)
 	}
 	clk.Advance(linger / 2)
-	select {
-	case got := <-ended:
-		if want := (end{"1m0s after the service root first answered", false, 1}); got != want {
-			t.Errorf("ended %+v, want %+v", got, want)
-		}
-	case <-time.After(qemutest.Failsafe):
-		t.Fatal("the run did not end")
+	if got, want := await.Within(t, ended, "the end of the run"),
+		(end{"1m0s after the service root first answered", false, 1}); got != want {
+		t.Errorf("ended %+v, want %+v", got, want)
 	}
 }
 
@@ -488,7 +448,7 @@ func TestRun(t *testing.T) {
 
 func TestConsoleFileCap(t *testing.T) {
 	var kept bytes.Buffer
-	s := &sink{to: &kept, left: consoleCap, clk: emutest.NewSpy(epoch), start: epoch}
+	s := &sink{to: &kept, left: consoleCap, clk: clocktest.NewSpy(epoch), start: epoch}
 	for range 3 {
 		if n, err := s.Write(make([]byte, consoleCap/2+1)); n != consoleCap/2+1 || err != nil {
 			t.Fatalf("Write: %d, %v", n, err)
@@ -497,7 +457,7 @@ func TestConsoleFileCap(t *testing.T) {
 	if kept.Len() != consoleCap {
 		t.Errorf("the file holds %d bytes, not %d", kept.Len(), consoleCap)
 	}
-	none := &sink{left: consoleCap, clk: emutest.NewSpy(epoch), start: epoch}
+	none := &sink{left: consoleCap, clk: clocktest.NewSpy(epoch), start: epoch}
 	if n, err := none.Write([]byte("x")); n != 1 || err != nil {
 		t.Errorf("Write with no file: %d, %v", n, err)
 	}
@@ -574,9 +534,10 @@ func TestPins(t *testing.T) {
 			b := newBench(t)
 			b.prog.Configure(b.prog.Path, qemutest.Conf{Hang: "qom-get"})
 			b.start()
-			timeouts := b.clk.Armed(10 * time.Second)
+			const arm = 10*time.Second - 200*time.Millisecond // the client looks once more in the rest
+			timeouts := b.clk.Armed(arm)
 			b.clk.Advance(pinsEvery)
-			b.clk.AwaitArms(t, 10*time.Second, timeouts+1)
+			b.clk.AwaitArms(t, arm, timeouts+1)
 			b.clk.Advance(10 * time.Second)
 			r := b.wait()
 			if len(r.pins) != 0 || !strings.Contains(text(r), "drove: not known: the monitor stopped answering\n") {

@@ -6,7 +6,6 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/json"
 	"encoding/pem"
 	"io"
 	"log"
@@ -18,9 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/program/exit"
+	"github.com/sineferro/libhootl/net/tlscert"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/tyto/internal/tlscert"
 )
 
 const (
@@ -114,16 +112,19 @@ func TestTokenFile(t *testing.T) {
 		good("once replaced", secondToken, firstToken)
 		started := stderr.String()
 
-		const kept = "; the last good one stays in use\n"
-		const short = "tyto serve: --admin-token-file holds no token of at least 16 bytes on one line" + kept
-		const gone = "tyto serve: --admin-token-file names no regular file of at most 64 KiB that can be read" + kept
+		// told is how often stderr told since the start of a token that stays, and whether it said why last.
+		told := func(times int, why string) {
+			t.Helper()
+			got := strings.TrimPrefix(stderr.String(), started)
+			if strings.Count(got, "the operator API's token stays as it was") != times || !strings.Contains(got, why) {
+				t.Errorf("stderr tells %q, want it %d times and %q", got, times, why)
+			}
+		}
 		m.put(t, map[string]string{"token": "MARKED-short\n"})
 		good("while too short", secondToken, "MARKED-short")
 		m.put(t, nil)
 		good("while gone after that", secondToken, firstToken)
-		if got := strings.TrimPrefix(stderr.String(), started); got != short {
-			t.Errorf("stderr tells %q of a file that went bad and stayed so, want %q", got, short)
-		}
+		told(2, "at least 16 characters")
 		m.put(t, map[string]string{"token": firstToken})
 		good("once good again", firstToken, secondToken)
 		m.put(t, nil)
@@ -133,11 +134,7 @@ func TestTokenFile(t *testing.T) {
 		m.mode = 0o644
 		m.put(t, map[string]string{"token": secondToken})
 		good("while open to others", firstToken, secondToken)
-		want := short + gone + "tyto serve: --admin-token-file names " + m.at("token") + ", which is open to its group or " +
-			"others: chmod 600, or give --insecure-files" + kept
-		if got := strings.TrimPrefix(stderr.String(), started); got != want {
-			t.Errorf("stderr tells %q of a file that went bad three times, want %q", got, want)
-		}
+		told(4, m.at("token")+" is open to its group or others: chmod 600")
 		if all := stderr.String(); strings.Contains(all, firstToken) || strings.Contains(all, secondToken) {
 			t.Error("stderr holds a token")
 		}
@@ -147,13 +144,6 @@ func TestTokenFile(t *testing.T) {
 			replayedAt()...)
 		if got := answered(t, http.DefaultClient, "http://"+adminOf(t, lines[1]), firstToken); got != 200 {
 			t.Errorf("the token without it is answered %d, want 200", got)
-		}
-	})
-	t.Run("a token that is given is not told", func(t *testing.T) {
-		m := volume(t, map[string]string{"token": firstToken})
-		_, _, _, many, err := settings(Env{}, map[string]string{"replay": t.TempDir(), "admin-token-file": m.at("token")})
-		if err != nil || many.drawn {
-			t.Errorf("drawn %v, %v; want the file's token taken as one given", many.drawn, err)
 		}
 	})
 }
@@ -234,6 +224,12 @@ func TestAdminCertificate(t *testing.T) {
 				c.Close()
 				t.Error("a client that speaks no TLS past 1.1 is taken")
 			}
+			c, err := tls.Dial("tcp", nodes[0], &tls.Config{InsecureSkipVerify: true, NextProtos: []string{"h2", "http/1.1"}})
+			testkit.Must(t, err)
+			if got := c.ConnectionState().NegotiatedProtocol; got == "h2" {
+				t.Error("a client that offers HTTP/2 is given it")
+			}
+			c.Close()
 			m.put(t, map[string]string{"cert": secondCert, "key": secondKey, "token": firstToken})
 			shows("once replaced", second, first)
 			if strings.Contains(stderr.String(), "stays in use") {
@@ -243,59 +239,32 @@ func TestAdminCertificate(t *testing.T) {
 			started := stderr.String()
 			m.put(t, map[string]string{"cert": firstCert, "key": secondKey, "token": firstToken})
 			shows("while half written", second, first)
-			const told = "tyto serve: --admin-cert and --admin-key hold no certificate and its key, in PEM; the last good one " +
-				"stays in use\n"
-			if got := strings.TrimPrefix(stderr.String(), started); got != told {
-				t.Errorf("stderr tells %q of a pair that does not match, want %q", got, told)
+			if got := strings.TrimPrefix(stderr.String(), started); strings.Count(got, "certificate stays as it was") != 1 ||
+				!strings.Contains(got, "private key does not match") {
+				t.Errorf("stderr tells %q of a pair that does not match", got)
 			}
 			said(t, nodes[0], "no handshake at all")
 			if got := logged.String(); got != "" {
 				t.Errorf("the handshakes that failed are logged: %q", got)
 			}
 		})
-	t.Run("a socket speaks TLS too", func(t *testing.T) {
-		sock := filepath.Join(t.TempDir(), "a")
-		cert, key, client := pair(t, "unix", sock)
-		m := volume(t, map[string]string{"cert": cert, "key": key, "token": firstToken})
-		lines, _ := untokened(t, 1, false, "--addr", testkit.Loopback(), "--ipmi-addr", testkit.Loopback(), "--admin-addr",
-			"unix:"+sock, "--admin-token-file", m.at("token"), "--admin-cert", m.at("cert"), "--admin-key", m.at("key"),
-			"--inventory", m.at("records"))
-		if lines[1] != "admin unix:"+sock {
-			t.Errorf("serve printed %q, want the address as --admin-addr took it", lines[1])
-		}
-		b, err := os.ReadFile(m.at("records"))
-		testkit.Must(t, err)
-		var got []record
-		if err := json.Unmarshal(b, &got); err != nil || len(got) != 1 || got[0].API != "unix:"+sock || !got[0].APITLS {
-			t.Errorf("the inventory is %s (%v), want the operator API at unix:%s, over TLS", b, err, sock)
-		}
-		if got := answered(t, client, "https://"+listenerName, firstToken); got != 200 {
-			t.Errorf("the status over TLS is %d, want 200", got)
-		}
-	})
 	t.Run("a key or a token that is open to others is refused, and a certificate is not", func(t *testing.T) {
 		cert, key, _ := pair(t, "tcp", "")
 		for _, c := range []struct {
-			file, flag string
-			mode       os.FileMode
-		}{{"key", "", 0o600}, {"cert", "", 0o644}, {"key", "--admin-key", 0o640}, {"key", "--admin-key", 0o604},
-			{"token", "--admin-token-file", 0o640}} {
+			file string
+			mode os.FileMode
+		}{{"key", 0o640}, {"key", 0o604}, {"token", 0o640}} {
 			m := volume(t, map[string]string{"cert": cert, "key": key, "token": firstToken})
+			testkit.Must(t, os.Chmod(m.at("cert"), 0o644))
 			testkit.Must(t, os.Chmod(m.at(c.file), c.mode))
-			set := map[string]string{"replay": t.TempDir(), "accounts": accountsFile(t, replayAccount),
-				"admin-token-file": m.at("token"), "admin-cert": m.at("cert"), "admin-key": m.at("key")}
-			_, _, _, _, err := settings(Env{Stderr: io.Discard}, set)
-			switch want := c.flag + " names " + m.at(c.file) + ", which is open to its group or others: " +
-				"chmod 600, or give --insecure-files"; {
-			case c.flag == "":
-				testkit.Must(t, err)
-			case exit.Code(err) != 2 || err.Error() != want:
-				t.Errorf("a %s at %o: exit %d, %v; want 2 and %q", c.file, c.mode, exit.Code(err), err, want)
+			args := replayedAt("--admin-token-file", m.at("token"), "--admin-cert", m.at("cert"), "--admin-key", m.at("key"))
+			code, stdout, stderr := ranServe(t, rootDump(t), append([]string{"--replay", "x"}, args...)...)
+			want := "tyto serve: the operator API: " + m.at(c.file) + " is open to its group or others: chmod 600, or give " +
+				"--insecure-files\n"
+			if code != 4 || stdout != "" || !strings.HasSuffix(stderr, want) {
+				t.Errorf("a %s at %o: exit %d, %q, %q; want 4 and %q", c.file, c.mode, code, stdout, stderr, want)
 			}
-			set["insecure-files"] = "true"
-			if _, _, _, _, err := settings(Env{Stderr: io.Discard}, set); err != nil {
-				t.Errorf("a %s at %o with --insecure-files: %v", c.file, c.mode, err)
-			}
+			untokened(t, 1, false, append(args, "--insecure-files")...)
 		}
 	})
 }
@@ -306,41 +275,27 @@ func TestAdminFileRefusals(t *testing.T) {
 	_, other, _ := pair(t, "tcp", "")
 	m := volume(t, map[string]string{"token": firstToken, "lines": firstToken + "\n" + secondToken, "short": fifteen + " \n",
 		"long": strings.Repeat("M", 64<<10+1), "cert": cert, "key": key, "other": other})
+	const short = "at least 16 characters"
 	for name, c := range map[string]struct {
 		env  string
 		args []string
 		want string
 	}{
-		"a token file that is not there": {"", []string{"--admin-token-file", m.at("none")},
-			"--admin-token-file names no regular file of at most 64 KiB that can be read"},
-		"a token file that is a directory": {"", []string{"--admin-token-file", m.dir},
-			"--admin-token-file names no regular file of at most 64 KiB that can be read"},
+		"a token file that is a directory": {"", []string{"--admin-token-file", m.dir}, "not a regular file"},
 		"a token file that names nothing": {"", []string{"--admin-token-file", ""},
-			"--admin-token-file names no regular file of at most 64 KiB that can be read"},
-		"a token file that is too large": {"", []string{"--admin-token-file", m.at("long")},
-			"--admin-token-file names no regular file of at most 64 KiB that can be read"},
-		"a token file whose token is short but for its end": {"", []string{"--admin-token-file", m.at("short")},
-			"--admin-token-file holds no token of at least 16 bytes on one line"},
-		"a token file of two lines": {"", []string{"--admin-token-file", m.at("lines")},
-			"--admin-token-file holds no token of at least 16 bytes on one line"},
-		"a token file beside the environment's token": {secondToken, []string{"--admin-token-file", m.at("token")},
-			"--admin-token-file and TYTO_ADMIN_TOKEN each give the operator API's token: give one of the two"},
-		"an environment's token that is short but for its end": {fifteen + " \n", nil,
-			"set TYTO_ADMIN_TOKEN to the operator API's token, of at least 16 bytes on one line, or name its file with " +
-				"--admin-token-file"},
-		"an environment's token of two lines": {firstToken + "\n" + secondToken, nil,
-			"set TYTO_ADMIN_TOKEN to the operator API's token, of at least 16 bytes on one line, or name its file with " +
-				"--admin-token-file"},
-		"a certificate without its key": {secondToken, []string{"--admin-cert", m.at("cert")},
-			"--admin-cert and --admin-key are a certificate and its key: give both or neither"},
-		"a key without its certificate": {secondToken, []string{"--admin-key", m.at("key")},
-			"--admin-cert and --admin-key are a certificate and its key: give both or neither"},
-		"a certificate that is not there": {secondToken, []string{"--admin-cert", m.at("none"), "--admin-key", m.at("key")},
-			"--admin-cert names no regular file of at most 64 KiB that can be read"},
-		"a key that is not there": {secondToken, []string{"--admin-cert", m.at("cert"), "--admin-key", ""},
-			"--admin-key names no regular file of at most 64 KiB that can be read"},
+			"--admin-token-file is given, and is empty"},
+		"a token file that is too large":        {"", []string{"--admin-token-file", m.at("long")}, "too long"},
+		"a token file that is short":            {"", []string{"--admin-token-file", m.at("short")}, short},
+		"a token file of two lines":             {"", []string{"--admin-token-file", m.at("lines")}, short},
+		"a token file beside the environment's": {secondToken, []string{"--admin-token-file", m.at("token")}, "given twice"},
+		"an environment's token that is short":  {fifteen + " \n", nil, short},
+		"an environment's token of two lines":   {firstToken + "\n" + secondToken, nil, short},
+		"a certificate without its key":         {secondToken, []string{"--admin-cert", m.at("cert")}, "go together"},
+		"a key without its certificate":         {secondToken, []string{"--admin-key", m.at("key")}, "go together"},
+		"a certificate at a socket": {secondToken, []string{"--admin-cert", m.at("cert"), "--admin-key", m.at("key"),
+			"--admin-addr", "unix:" + m.at("s")}, "a unix socket takes no certificate"},
 		"another certificate's key": {secondToken, []string{"--admin-cert", m.at("cert"), "--admin-key", m.at("other")},
-			"--admin-cert and --admin-key hold no certificate and its key, in PEM"},
+			"does not match"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("TYTO_ADMIN_TOKEN", c.env)
@@ -348,8 +303,8 @@ func TestAdminFileRefusals(t *testing.T) {
 				testkit.Must(t, os.Unsetenv("TYTO_ADMIN_TOKEN"))
 			}
 			code, stdout, stderr := ranServe(t, rootDump(t), append([]string{"--replay", "x"}, replayedAt(c.args...)...)...)
-			if want := "tyto serve: " + c.want + "\n"; code != 2 || stdout != "" || stderr != want {
-				t.Errorf("exit %d, stdout %q, stderr %q; want 2 and %q", code, stdout, stderr, want)
+			if code != 2 || stdout != "" || !strings.Contains(stderr, c.want) || strings.Contains(stderr, "MARKED") {
+				t.Errorf("exit %d, stdout %q, stderr %q; want 2 and %q", code, stdout, stderr, c.want)
 			}
 		})
 	}

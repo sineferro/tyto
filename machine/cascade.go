@@ -56,6 +56,9 @@ func (m *Core) effect(tx *txn, part, ev string) {
 		m.interrupt(tx, []string{part})
 		tx.lost = m.riders(append(tx.lost, part), part)
 		if _, computer := m.hw.Computers[part]; computer {
+			if tx.text(pk) != statekey.PowerOff {
+				tx.cut = append(tx.cut, part)
+			}
 			m.told(tx, part, backend.Kill)
 		}
 	}

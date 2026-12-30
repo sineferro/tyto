@@ -7,5 +7,5 @@ while IFS= read -r -d '' f; do
   if [[ "$(head -n1 "$f")" != "// SPDX-License-Identifier: BSD-3-Clause" ]]; then
     echo "missing SPDX header: $f"; missing=1
   fi
-done < <(git ls-files -z --cached --others --exclude-standard -- '*.go' ':!:testing/testdata/*')
+done < <(git ls-files -z --cached --others --exclude-standard -- '*.go')
 exit $missing

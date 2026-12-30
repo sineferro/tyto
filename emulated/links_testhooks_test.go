@@ -16,8 +16,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/qemu/qmp"
+	"github.com/sineferro/libhootl/testing/await"
 	"github.com/sineferro/roost/platform"
-	"github.com/sineferro/tyto/internal/qemu/qmp"
 )
 
 // linked is a small board with one link to another controller.
@@ -34,15 +35,6 @@ func linkEcho(began, ended chan<- struct{}) func(context.Context, net.Conn) {
 		began <- struct{}{}
 		_, _ = io.Copy(c, c)
 		ended <- struct{}{}
-	}
-}
-
-func await(t *testing.T, ch <-chan struct{}, what string) {
-	t.Helper()
-	select {
-	case <-ch:
-	case <-time.After(failsafe):
-		t.Fatalf("%s never came", what)
 	}
 }
 
@@ -149,7 +141,7 @@ func TestLinkStream(t *testing.T) {
 			hungUp(t, linkDialed(t, r.dir)) // no run: the proof's own connection is dropped like this one
 			f := r.start(c)
 			first := linkDialed(t, r.dir)
-			await(t, began, "the first stream")
+			await.Within(t, began, "the first stream")
 			echo(t, first, "one")
 			second := linkDialed(t, r.dir)
 			echo(t, first, "still the first")
@@ -160,21 +152,21 @@ func TestLinkStream(t *testing.T) {
 			}
 			f.FirmwareReset()
 			hungUp(t, first)
-			await(t, ended, "the end of the first stream")
-			await(t, began, "the second stream")
+			await.Within(t, ended, "the end of the first stream")
+			await.Within(t, began, "the second stream")
 			echo(t, second, "two")
 			c.Stop()
 			hungUp(t, second)
-			await(t, ended, "the end of the second stream")
+			await.Within(t, ended, "the end of the second stream")
 			c.Start()
 			g := r.prog.Next()
 			g.Await("cont")
 			g.Sync()
 			third := linkDialed(t, r.dir)
-			await(t, began, "a stream of the next run")
+			await.Within(t, began, "a stream of the next run")
 			echo(t, third, "three")
 			c.Close()
-			await(t, ended, "the end of the third stream")
+			await.Within(t, ended, "the end of the third stream")
 			if _, err := os.Lstat(filepath.Join(r.dir, "link0.sock")); !os.IsNotExist(err) {
 				t.Errorf("the socket is still there: %v", err)
 			}
@@ -195,7 +187,7 @@ func TestLinkStream(t *testing.T) {
 			g.Await("cont")
 			g.Sync()
 			s := linkDialed(t, r.dir)
-			await(t, began, "a stream of the next run")
+			await.Within(t, began, "a stream of the next run")
 			c.event(old, qmp.Event{Name: resetName})
 			echo(t, s, "after a stale reset")
 			c.mu.Lock()
@@ -203,7 +195,7 @@ func TestLinkStream(t *testing.T) {
 			c.mu.Unlock()
 			c.event(cur, qmp.Event{Name: resetName})
 			hungUp(t, s)
-			await(t, ended, "the end of the stream")
+			await.Within(t, ended, "the end of the stream")
 		})
 		t.Run("an accept that fails is tried again after a rest, until the socket is closed", func(t *testing.T) {
 			r := newRig(t)
@@ -228,12 +220,12 @@ func TestLinkStream(t *testing.T) {
 				}
 				r.clk.Advance(acceptPause)
 			}
-			await(t, began, "the stream after the accepts that failed")
+			await.Within(t, began, "the stream after the accepts that failed")
 			echo(t, near, "on")
 			near.Close()
-			await(t, ended, "the end of the stream")
+			await.Within(t, ended, "the end of the stream")
 			ln.Close()
-			await(t, done, "the end of a closed socket's goroutine")
+			await.Within(t, done, "the end of a closed socket's goroutine")
 		})
 		t.Run("Close does not wait for the rest of an accept that failed", func(t *testing.T) {
 			r := newRig(t)
@@ -245,7 +237,7 @@ func TestLinkStream(t *testing.T) {
 			go func() { c.acceptLink(&shortListener{fails: 1 << 30}, 0); close(done) }()
 			r.clk.AwaitArms(t, acceptPause, 1)
 			c.Close()
-			await(t, done, "the end of the goroutine at rest")
+			await.Within(t, done, "the end of the goroutine at rest")
 		})
 		t.Run("a socket left behind does not keep the next controller out", func(t *testing.T) {
 			r := newRig(t)

@@ -105,7 +105,7 @@ func variants(reg huma.Registry, s *huma.Schema) []variant {
 	return out
 }
 
-// Acts is the acts of the API, in the order of their names: every write it holds but the restore.
+// Acts is the acts of the API, in the order of their names: every write it holds but the restore and its check.
 func Acts() []Act {
 	out := slices.Clone(vocab().acts)
 	for i := range out {
@@ -124,7 +124,7 @@ func (v *vocabulary) find(name string) (Act, bool) {
 }
 
 // accepting is a backend that takes every call and changes nothing, for the API Check serves through. It holds no Restore,
-// so that API has no restore, which is no act.
+// so that API has neither the restore nor its check, which are no acts.
 func accepting() Backend {
 	return Backend{
 		Clock:          idle{},

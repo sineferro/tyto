@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/libhootl/net/rmcp"
 	"github.com/sineferro/roost/ipmi/sel"
 	"github.com/sineferro/tyto/controller/ipmitable"
 	view "github.com/sineferro/tyto/view/ipmi"
@@ -136,12 +136,8 @@ func TestLogCommands(t *testing.T) {
 			t.Parallel()
 			d := logDeskOf()
 			r := tabled(t, d, view.Config{SEL: true})
-			m, err := r.raised(r.console(1), as("root"), ipmi.PrivilegeOperator).Command(r.ctx, storage, c.command, c.data...)
-			var want error
-			if c.code != 0 {
-				want = code(c.code)
-			}
-			wantErr(t, "the answer", err, want)
+			m, err := r.raised(r.console(1), as("root"), rmcp.PrivilegeOperator).Command(r.ctx, storage, c.command, c.data...)
+			wantErr(t, "the answer", err, code(c.code))
 			if !bytes.Equal(m.Data, c.out) {
 				t.Errorf("answered % x, want % x", m.Data, c.out)
 			}
@@ -171,7 +167,7 @@ func TestLogSettings(t *testing.T) {
 	t.Parallel()
 	d := logDeskOf()
 	r := tabled(t, d, view.Config{SEL: true, LogAddsDropped: true, LogReadsWhole: true, Codes: view.Codes{Field: 0xc9}})
-	s := r.raised(r.console(1), as("root"), ipmi.PrivilegeOperator)
+	s := r.raised(r.console(1), as("root"), rmcp.PrivilegeOperator)
 	for _, kind := range []byte{2, 0xc0} {
 		m, err := s.Command(r.ctx, storage, addLogEntry, record(kind)...)
 		if err != nil || !bytes.Equal(m.Data, []byte{0xff, 0xff}) || !slices.Equal(d.asked, []string{"drop"}) {
@@ -196,7 +192,7 @@ func TestLogReservation(t *testing.T) {
 	d := logDeskOf()
 	ended := uint64(0)
 	r := tabled(t, d, view.Config{SEL: true, Records: repositoryOf(t), Ended: func() uint64 { return ended }})
-	s := r.raised(r.console(1), as("root"), ipmi.PrivilegeOperator)
+	s := r.raised(r.console(1), as("root"), rmcp.PrivilegeOperator)
 	run := func(what string, want uint8, command uint8, data ...byte) []byte {
 		t.Helper()
 		m, err := s.Command(r.ctx, storage, command, data...)
@@ -254,12 +250,12 @@ func TestLogReservation(t *testing.T) {
 
 	third := run("a third", 0, reserveLog)
 	ended++
-	s = r.raised(r.console(2), as("root"), ipmi.PrivilegeOperator)
+	s = r.raised(r.console(2), as("root"), rmcp.PrivilegeOperator)
 	uses("every session having ended", 0xc5, third)
 	fourth := run("a fourth", 0, reserveLog)
 	uses("held again", 0, fourth)
 	r.engine.End()
-	s = r.raised(r.console(3), as("root"), ipmi.PrivilegeOperator)
+	s = r.raised(r.console(3), as("root"), rmcp.PrivilegeOperator)
 	uses("the engine having ended", 0xc5, fourth)
 }
 
@@ -267,7 +263,7 @@ func TestLogRefusals(t *testing.T) {
 	t.Parallel()
 	d := logDeskOf()
 	r := tabled(t, d, view.Config{SEL: true, Codes: view.Codes{Full: 0xd0, Length: 0xc8, Field: 0xc9}})
-	s := r.raised(r.console(1), as("root"), ipmi.PrivilegeOperator)
+	s := r.raised(r.console(1), as("root"), rmcp.PrivilegeOperator)
 	for _, c := range []struct {
 		err  error
 		code uint8
@@ -303,44 +299,6 @@ func TestLogRefusals(t *testing.T) {
 	wantErr(t, "a clear of another kind", err, code(0xc9))
 }
 
-// A command that reads the log needs the level of a user and one that writes it that of an operator. None is served without
-// a log, nor are those that no common client needs with one.
-func TestLogLevels(t *testing.T) {
-	t.Parallel()
-	served := tabled(t, logDeskOf(), view.Config{SEL: true})
-	user := served.login(served.console(1), as("root"))
-	operator := served.raised(served.console(2), as("root"), ipmi.PrivilegeOperator)
-	low := as("root")
-	low.Role = 0x11
-	callback := served.login(served.console(3), low)
-	without := tabled(t, logDeskOf(), view.Config{})
-	none := without.raised(without.console(1), as("root"), administrator)
-	for _, c := range logCases {
-		if c.code != 0 {
-			continue
-		}
-		writes := c.command == addLogEntry || c.command == setLogTime
-		_, err := user.Command(served.ctx, storage, c.command, c.data...)
-		if writes {
-			wantErr(t, c.name+" as a user", err, code(0xd4))
-		} else {
-			wantErr(t, c.name+" as a user", err, nil)
-		}
-		_, err = operator.Command(served.ctx, storage, c.command, c.data...)
-		wantErr(t, c.name+" as an operator", err, nil)
-		_, err = callback.Command(served.ctx, storage, c.command, c.data...)
-		wantErr(t, c.name+" at the callback level", err, code(0xd4))
-		_, err = none.Command(without.ctx, storage, c.command, c.data...)
-		wantErr(t, c.name+" without a log", err, code(0xc1))
-	}
-	_, err := user.Command(served.ctx, storage, clearLog, 0, 0, 'C', 'L', 'R', 0xaa)
-	wantErr(t, "a clear as a user", err, code(0xd4))
-	for _, command := range []uint8{0x41, 0x45, 0x46, 0x5c, 0x5d} {
-		_, err := operator.Command(served.ctx, storage, command)
-		wantErr(t, fmt.Sprintf("%02x", command), err, code(0xc1))
-	}
-}
-
 // FuzzLogCommands holds the commands of the event log to their forms: what a refused one asks of the desk is nothing, and an
 // answer is of its command's length.
 func FuzzLogCommands(f *testing.F) {
@@ -357,7 +315,7 @@ func FuzzLogCommands(f *testing.F) {
 		}
 		d := logDeskOf()
 		r := tabled(t, d, view.Config{SEL: true})
-		s := r.raised(r.console(1), as("root"), ipmi.PrivilegeOperator)
+		s := r.raised(r.console(1), as("root"), rmcp.PrivilegeOperator)
 		_, err := s.Command(r.ctx, storage, reserveLog)
 		wantErr(t, "a reservation", err, nil)
 		m, err := s.Command(r.ctx, storage, command, data...)

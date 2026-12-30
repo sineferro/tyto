@@ -15,11 +15,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/libhootl/files/jsondoc"
 	"github.com/sineferro/roost/identity"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/statekey"
-	"github.com/sineferro/roost/redfish"
 	"github.com/sineferro/roost/start/importer"
 	"github.com/sineferro/tyto/ingest/recorded"
 	"github.com/sineferro/tyto/machine"
@@ -325,14 +325,14 @@ func TestReplicaHeaders(t *testing.T) {
 
 // everywhere is a store that answers every lookup with a body and a header holding a serial the sweeper swaps, a declared
 // defect where defect is set.
-type everywhere struct{ defect redfish.Fault }
+type everywhere struct{ defect jsondoc.Fault }
 
 func (e everywhere) one() importer.Resource {
 	return importer.Resource{Path: "/p", Status: 200, Body: []byte(`{"A":"SN-004217","MACAddress":"02:5A:3C:AA:BB:CC"}`),
 		Headers: []importer.Header{{Name: "Content-Type", Value: "application/json"}, {Name: "X-Unit", Value: "SN-004217"}},
 		Defect:  e.defect}
 }
-func (everywhere) Defects() map[string]redfish.Fault                { return nil }
+func (everywhere) Defects() map[string]jsondoc.Fault                { return nil }
 func (e everywhere) Resources() []importer.Resource                 { return []importer.Resource{e.one()} }
 func (e everywhere) Lent() iter.Seq[importer.Resource]              { return slices.Values(e.Resources()) }
 func (e everywhere) Resource(string) (importer.Resource, bool)      { return e.one(), true }
@@ -387,7 +387,7 @@ func TestReplicaServed(t *testing.T) {
 // A replica serves a declared defect as captured wherever the capture holds it, a probe's answer as much as a resource,
 // and no identity is read out of one.
 func TestReplicaDefect(t *testing.T) {
-	broken := everywhere{defect: redfish.DuplicateName}
+	broken := everywhere{defect: jsondoc.DuplicateName}
 	s := served{broken, sweeper()}
 	for what, r := range map[string]importer.Resource{"Resources": s.Resources()[0], "Failures": s.Failures()[0],
 		"Queries": s.Queries()[0], "Probes": *s.Probes()[0].Answer} {

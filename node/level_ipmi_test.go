@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/roost/clock"
-	proto "github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/net/rmcp"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/controller"
@@ -49,7 +49,7 @@ func TestIPMILANMoveRefused(t *testing.T) {
 	r := modelServed(t, levelRig(t, "counted", append(countedApart(), machines.Replace(l2,
 		"backupGateway: {value: 192.0.2.254}", `mac: {at: "`+theOnlyLAN+`#/Name"}`))...))
 	l := lanOf(t, r)
-	s := l.As(replayAccount, proto.PrivilegeOperator)
+	s := l.As(replayAccount, rmcp.PrivilegeOperator)
 	var bad *blueprint.ParameterError
 	err := r.n.level("b2")
 	if want := "controllers/bmc/L2.yaml: /ipmi/lan/mac: " + controller.ErrLANValue.Error(); !errors.As(err, &bad) ||

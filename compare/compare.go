@@ -22,17 +22,20 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/sineferro/libhootl/api/endpoint"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/files/bounded"
+	"github.com/sineferro/libhootl/files/jsondoc"
+	"github.com/sineferro/libhootl/net/wire"
+	"github.com/sineferro/libhootl/redfish"
 	"github.com/sineferro/roost/capture"
-	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/format/capdir"
 	"github.com/sineferro/roost/format/roostdir"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/program/exit"
-	"github.com/sineferro/roost/redfish"
-	"github.com/sineferro/roost/redfish/rfbody"
+
 	"github.com/sineferro/roost/start/admission"
 	"github.com/sineferro/roost/start/importer"
-	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/internal/roostcheck"
 	"github.com/sineferro/tyto/node"
@@ -246,8 +249,9 @@ func compared(ctx context.Context, r *roostdir.Roost, s set, clk clock.Clock) ([
 	hw.Signals = sampling.signals
 	token, password := secret(), secret()
 	account := controller.Account{UserName: "compare", Password: password, RoleID: "Administrator"}
-	n, err := node.New(res, node.Config{RedfishAddr: "127.0.0.1:0", AdminAddr: "127.0.0.1:0", IPMIAddr: "127.0.0.1:0",
-		AdminToken: token, Seed: []byte("compare"), Accounts: []controller.Account{account}, Undelayed: true}, held)
+	n, err := node.New(res, node.Config{RedfishAddr: "127.0.0.1:0",
+		Admin: endpoint.Config{Address: "127.0.0.1:0", Token: token}, IPMIAddr: "127.0.0.1:0",
+		Seed: []byte("compare"), Accounts: []controller.Account{account}, Undelayed: true}, held)
 	if err != nil {
 		return nil, err
 	}
@@ -275,7 +279,7 @@ func compared(ctx context.Context, r *roostdir.Roost, s set, clk clock.Clock) ([
 		return nil, err
 	}
 	defer d.Close()
-	client := &wire.Client{Addr: target.Host, Dial: (&net.Dialer{}).DialContext, Clock: clk, Timeout: lim.Timeout,
+	client := &wire.Client{Addr: target.Host, Clock: clk, Timeout: lim.Timeout,
 		MaxBody: lim.MaxBody,
 		//nolint:gosec // the run's own node, its certificate made for the run
 		TLS: &tls.Config{InsecureSkipVerify: true}}
@@ -387,7 +391,7 @@ func retried(ctx context.Context, tries int, read func() (Read, error)) (Read, e
 		switch {
 		case err == nil:
 			return r, nil
-		case ctx.Err() != nil || errors.Is(err, wire.ErrBodyOver):
+		case ctx.Err() != nil || errors.Is(err, bounded.ErrTooLong):
 			return Read{}, err
 		case left <= 1:
 			return Read{Failed: true}, nil
@@ -397,7 +401,7 @@ func retried(ctx context.Context, tries int, read func() (Read, error)) (Read, e
 
 // fetched is a GET of path from the node, as the capture sends one, read whole within the capture's bound of one body.
 func fetched(ctx context.Context, c *wire.Client, host, basic, path string) (Read, error) {
-	req := &wire.Request{Method: "GET", Target: path, Proto: "HTTP/1.1",
+	req := &wire.Request{Method: "GET", Target: path,
 		Headers: []wire.Header{{Name: "Host", Value: host}, {Name: "Authorization", Value: basic}}}
 	var body []byte
 	resp, _, err := c.Do(ctx, req, func(_ *wire.Response, b io.Reader) error {
@@ -465,7 +469,7 @@ func heldAt(start time.Time, s *importer.Store) time.Time {
 		var report struct {
 			MetricValues []struct{ Timestamp string }
 		}
-		if rfbody.TypeNamespace(r.Body) != "MetricReport" || redfish.Strict(r.Body, len(r.Body), &report) != nil {
+		if redfish.ResourceTypeOf(r.Body) != "MetricReport" || jsondoc.Decode(r.Body, &report) != nil {
 			continue
 		}
 		for _, e := range report.MetricValues {

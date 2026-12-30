@@ -54,7 +54,7 @@ func (c *Controller) restart() {
 // emulator has stopped, as one step with taking the run off the controller. The emulator is stopped first, so that it completes
 // what it was writing to the flash. The new run is of the same start, and keeps its count of the firmware's restarts.
 func (c *Controller) relaunch(r *run, over bool) {
-	_ = r.client.Execute("stop")
+	_ = r.client.Run(r.ctx, "stop", nil)
 	c.mu.Lock()
 	took := r == c.cur && !r.ours
 	if took {

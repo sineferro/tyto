@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/start/admission"
@@ -20,7 +21,6 @@ import (
 	"github.com/sineferro/roost/testing/admitted"
 	"github.com/sineferro/roost/testing/fixtures"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/testing/local"
 )

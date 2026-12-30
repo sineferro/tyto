@@ -7,12 +7,10 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"slices"
 	"strings"
 	"testing"
 
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/tyto/node"
 )
 
 const (
@@ -34,8 +32,6 @@ func cleared(t *testing.T, base, token string) int {
 }
 
 func TestReadTokens(t *testing.T) {
-	const told = "tyto serve: --admin-read-token-file "
-	const kept = "; the last good one stays in use\n"
 	t.Run("a file's tokens may only read, each ends with its line, and a bad file leaves the last good ones", func(t *testing.T) {
 		files := func(admin string, readers ...string) map[string]string {
 			return map[string]string{"token": admin, "readers": strings.Join(readers, "\n")}
@@ -66,13 +62,15 @@ func TestReadTokens(t *testing.T) {
 		m.put(t, files(secondToken, "MARKED-short"))
 		wants("while one is short, as the admin's changes", map[string][2]int{firstToken: none, secondToken: all,
 			firstReader: none, secondReader: reads})
-		if got, want := strings.TrimPrefix(stderr.String(), started), told+"holds the admin's token on line 2: a token that may "+
-			"only read is another"+kept; got != want {
-			t.Errorf("stderr tells %q of a file that went bad and stayed so, want %q", got, want)
+		if got := strings.TrimPrefix(stderr.String(), started); !strings.Contains(got, "line 2: this token has another use") ||
+			strings.Count(got, "the tokens that may only read stay as they were") != 2 {
+			t.Errorf("stderr tells %q of a file that went bad in two ways", got)
 		}
 		m.put(t, files(secondToken))
 		wants("with an empty file", map[string][2]int{secondToken: all, firstReader: none, secondReader: none})
 		m.put(t, files(secondReader, secondReader))
+		wants("with a reader's as the admin's too", map[string][2]int{secondToken: all, secondReader: reads, firstReader: none})
+		m.put(t, files(secondReader))
 		wants("as a reader's becomes the admin's", map[string][2]int{secondToken: none, secondReader: all, firstReader: none})
 		for _, token := range []string{firstToken, secondToken, firstReader, secondReader, "MARKED"} {
 			if strings.Contains(stderr.String(), token) {
@@ -111,24 +109,17 @@ func TestReadTokenRefusals(t *testing.T) {
 		args       []string
 		want       string
 	}{
-		"a file that is not there": {firstToken, "", []string{flag, m.at("none")},
-			flag + " names no regular file of at most 64 KiB that can be read"},
-		"a short token": {firstToken, "", []string{flag, m.at("short")}, flag + " holds no token of at least 16 bytes on line 2"},
-		"the admin's in the file": {firstToken, "", []string{flag, m.at("admins")},
-			flag + " holds the admin's token on line 1: a token that may only read is another"},
-		"one twice":  {firstToken, "", []string{flag, m.at("twice")}, flag + " holds the token of line 3 twice"},
-		"65 of them": {firstToken, "", []string{flag, m.at("many")}, flag + " holds more than 64 tokens"},
-		"two sources": {firstToken, firstReader, []string{flag, m.at("good")},
-			flag + " and TYTO_ADMIN_READ_TOKEN each give the operator API's tokens that may only read: give one of the two"},
-		"a short one in the environment": {firstToken, fifteen + "\n", nil,
-			"TYTO_ADMIN_READ_TOKEN holds no token of at least 16 bytes on one line"},
-		"two in the environment": {firstToken, firstReader + "\n" + secondReader, nil,
-			"TYTO_ADMIN_READ_TOKEN holds no token of at least 16 bytes on one line"},
-		"the admin's in the environment": {firstToken, firstToken, nil,
-			"TYTO_ADMIN_READ_TOKEN holds the admin's token: a token that may only read is another"},
+		"a file that is not there":       {firstToken, "", []string{flag, m.at("none")}, "no such file"},
+		"a short token":                  {firstToken, "", []string{flag, m.at("short")}, "line 2: a token has at least 16"},
+		"the admin's in the file":        {firstToken, "", []string{flag, m.at("admins")}, "line 1: this token has another use"},
+		"one twice":                      {firstToken, "", []string{flag, m.at("twice")}, "an earlier line has this token"},
+		"65 of them":                     {firstToken, "", []string{flag, m.at("many")}, "line 65: there are more than 64"},
+		"two sources":                    {firstToken, firstReader, []string{flag, m.at("good")}, "given twice"},
+		"a short one in the environment": {firstToken, fifteen + "\n", nil, "may only read: a token has at least 16"},
+		"two in the environment":         {firstToken, firstReader + "\n" + secondReader, nil, "a token has at least 16"},
+		"the admin's in the environment": {firstToken, firstToken, nil, "is also the one that may do everything"},
 		"none of the admin's where one is needed": {"", firstReader, []string{"--admin-addr", "0.0.0.0:0"},
-			"set TYTO_ADMIN_TOKEN to the operator API's token, of at least 16 bytes on one line, or name its file with " +
-				"--admin-token-file"},
+			"other computers can reach this address: give a token"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			for variable, value := range map[string]string{"TYTO_ADMIN_TOKEN": c.admin, "TYTO_ADMIN_READ_TOKEN": c.env} {
@@ -138,40 +129,9 @@ func TestReadTokenRefusals(t *testing.T) {
 				}
 			}
 			code, stdout, stderr := ranServe(t, rootDump(t), append([]string{"--replay", "x"}, replayedAt(c.args...)...)...)
-			if want := "tyto serve: " + c.want + "\n"; code != 2 || stdout != "" || stderr != want {
-				t.Errorf("exit %d, stdout %q, stderr %q; want 2 and %q", code, stdout, stderr, want)
+			if code != 2 || stdout != "" || !strings.Contains(stderr, c.want) || strings.Contains(stderr, "MARKED") {
+				t.Errorf("exit %d, stdout %q, stderr %q; want 2 and %q", code, stdout, stderr, c.want)
 			}
 		})
 	}
-	t.Run("a file that is open to others", func(t *testing.T) {
-		testkit.Must(t, os.Chmod(m.at("good"), 0o640))
-		_, _, _, _, err := settings(Env{Stderr: io.Discard}, map[string]string{"replay": t.TempDir(),
-			"accounts": accountsFile(t, replayAccount), "admin-read-token-file": m.at("good")})
-		if err == nil || !strings.HasPrefix(err.Error(), flag+" names "+m.at("good")+", which is open to its group or others") {
-			t.Errorf("it is taken, or refused with %v", err)
-		}
-	})
-}
-
-func FuzzReadTokens(f *testing.F) {
-	for _, text := range []string{"", firstReader, firstReader + "\r\n" + secondReader,
-		"#" + firstReader + "\n\n \t\n" + secondReader,
-		firstReader + "\n" + firstReader, firstToken, "short", firstReader + "\x00", " " + firstReader,
-		strings.Repeat(firstReader+"\n", 65)} {
-		f.Add(text)
-	}
-	f.Fuzz(func(t *testing.T, text string) {
-		tokens, err := readTokensIn(text, firstToken)
-		if err != nil && tokens != nil || len(tokens) > maxReadTokens {
-			t.Fatalf("%d tokens, %v", len(tokens), err)
-		}
-		lines := strings.Split(text, "\n")
-		for i, token := range tokens {
-			from := func(line string) bool { return bearable(line) == token }
-			if len(token) < node.MinToken || token == firstToken || token[0] == '#' || slices.Contains(tokens[:i], token) ||
-				!slices.ContainsFunc(lines, from) {
-				t.Fatalf("token %d of %d is short, the admin's, a remark, there twice or on no line", i, len(tokens))
-			}
-		}
-	})
 }

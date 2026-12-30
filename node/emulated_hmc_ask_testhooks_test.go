@@ -66,6 +66,7 @@ type seenAt struct {
 }
 
 func TestEmulatedHMCAsk(t *testing.T) {
+	t.Parallel()
 	t.Run("the BMC asks an emulated HMC", func(t *testing.T) {
 		for name, user := range map[string]string{"with the HMC's account": "relay", "with no account": ""} {
 			t.Run(name+", the BMC logs in to the HMC as its settings say on each request, and passes nothing of the "+
@@ -184,6 +185,7 @@ func TestEmulatedHMCAsk(t *testing.T) {
 }
 
 func TestEmulatedHMCRefused(t *testing.T) {
+	t.Parallel()
 	t.Run("a refused HMC leaves the rest running", func(t *testing.T) {
 		t.Run("with the HMC alone emulated, the simulated acts that name it are refused by name, and the BMC's land",
 			func(t *testing.T) {
@@ -224,39 +226,38 @@ func TestEmulatedHMCRefused(t *testing.T) {
 }
 
 func TestEmulatedHMCLinkToBMC(t *testing.T) {
-	t.Run("an emulated HMC reaches its BMC", func(t *testing.T) {
-		t.Run("from an emulated HMC to the simulated BMC, which answers on the stream as any client, its login included",
-			func(t *testing.T) {
-				p := qemutest.NewProgram(t)
-				img := filepath.Join(t.TempDir(), "image")
-				testkit.Must(t, os.WriteFile(img, emutest.Image(), 0o600))
-				sum := sha256.Sum256(emutest.Image())
-				file := emutest.Recipe(hex.EncodeToString(sum[:])) +
-					"    links: [{to: bmc, as: usb-net, bus: usb-bus.0, net: 172.31.13.0/24, peer: 172.31.13.254}]\n"
-				cfg := levelRig(t, "relay", append(machines.RelayedAs("hmc"),
-					machines.Write("platforms/relay/emulation/hmc.yaml", file))...)
-				cfg.EmulateHMC = &EmulatedBMC{QEMU: p.Path, Directory: filepath.Join(p.Root, "e"), Image: img}
-				cfg.RedfishAddr, cfg.Log = testkit.Loopback(), &guardedBuffer{}
-				hmcUp(t, cfg, p, 1)
-				c, err := net.Dial("unix", filepath.Join(p.Root, "e", "node-1", "hmc", "link0.sock"))
+	t.Parallel()
+	t.Run("from an emulated HMC to the simulated BMC, which answers on the stream as any client, its login included",
+		func(t *testing.T) {
+			p := qemutest.NewProgram(t)
+			img := filepath.Join(t.TempDir(), "image")
+			testkit.Must(t, os.WriteFile(img, emutest.Image(), 0o600))
+			sum := sha256.Sum256(emutest.Image())
+			file := emutest.Recipe(hex.EncodeToString(sum[:])) +
+				"    links: [{to: bmc, as: usb-net, bus: usb-bus.0, net: 172.31.13.0/24, peer: 172.31.13.254}]\n"
+			cfg := levelRig(t, "relay", append(machines.RelayedAs("hmc"),
+				machines.Write("platforms/relay/emulation/hmc.yaml", file))...)
+			cfg.EmulateHMC = &EmulatedBMC{QEMU: p.Path, Directory: filepath.Join(p.Root, "e"), Image: img}
+			cfg.RedfishAddr, cfg.Log = testkit.Loopback(), &guardedBuffer{}
+			hmcUp(t, cfg, p, 1)
+			c, err := net.Dial("unix", filepath.Join(p.Root, "e", "node-1", "hmc", "link0.sock"))
+			testkit.Must(t, err)
+			defer c.Close()
+			testkit.Must(t, c.SetDeadline(time.Now().Add(failsafe)))
+			br := bufio.NewReader(c)
+			for path, want := range map[string]int{"/redfish/v1/": 200, "/redfish/v1/Managers": 401} {
+				_, err = io.WriteString(c, "GET "+path+" HTTP/1.1\r\nHost: peer\r\n\r\n")
 				testkit.Must(t, err)
-				defer c.Close()
-				testkit.Must(t, c.SetDeadline(time.Now().Add(failsafe)))
-				br := bufio.NewReader(c)
-				for path, want := range map[string]int{"/redfish/v1/": 200, "/redfish/v1/Managers": 401} {
-					_, err = io.WriteString(c, "GET "+path+" HTTP/1.1\r\nHost: peer\r\n\r\n")
-					testkit.Must(t, err)
-					resp, err := http.ReadResponse(br, nil)
-					testkit.Must(t, err)
-					_, err = io.Copy(io.Discard, resp.Body)
-					testkit.Must(t, err)
-					resp.Body.Close()
-					if resp.StatusCode != want {
-						t.Errorf("the BMC on the link answered %s with %d, want %d", path, resp.StatusCode, want)
-					}
+				resp, err := http.ReadResponse(br, nil)
+				testkit.Must(t, err)
+				_, err = io.Copy(io.Discard, resp.Body)
+				testkit.Must(t, err)
+				resp.Body.Close()
+				if resp.StatusCode != want {
+					t.Errorf("the BMC on the link answered %s with %d, want %d", path, resp.StatusCode, want)
 				}
-			})
-	})
+			}
+		})
 }
 
 func TestEmulatedLinkPanic(t *testing.T) {
@@ -307,6 +308,7 @@ func TestEmulatedLinkPanic(t *testing.T) {
 }
 
 func TestEmulatedHMCHeldWrite(t *testing.T) {
+	t.Parallel()
 	for name, act := range map[string]func(*testing.T, *emuNode){
 		"an AC cycle":        func(t *testing.T, e *emuNode) { operated(t, e.n, "ac-cycle", hostBody) },
 		"an AC loss":         func(t *testing.T, e *emuNode) { operated(t, e.n, "ac-loss", feedA) },
@@ -344,83 +346,95 @@ func TestEmulatedHMCHeldWrite(t *testing.T) {
 }
 
 func TestEmulatedLinkDoor(t *testing.T) {
-	t.Run("a link's requests pass the door", func(t *testing.T) {
-		t.Run("a link's request to a simulated relayed controller passes the life's door as any request does",
-			func(t *testing.T) {
-				cfg, p := hmcRig(t, true)
-				cfg.EmulateHMC = nil
-				e, _ := hmcUp(t, cfg, p, 1)
-				c, err := net.Dial("unix", filepath.Join(p.Root, "e", "node-1", "bmc", "link0.sock"))
-				testkit.Must(t, err)
-				defer c.Close()
-				testkit.Must(t, c.SetDeadline(time.Now().Add(failsafe)))
-				br := bufio.NewReader(c)
-				ask := func() (*http.Response, error) {
-					_, err := io.WriteString(c, "GET "+hmcPath+" HTTP/1.1\r\nHost: peer\r\n\r\n")
-					testkit.Must(t, err)
-					return http.ReadResponse(br, nil)
-				}
-				resp, err := ask()
-				testkit.Must(t, err)
-				_, _ = io.Copy(io.Discard, resp.Body)
-				resp.Body.Close()
-				e.n.mu.Lock()
-				door := e.n.life.door
-				e.n.mu.Unlock()
-				door.mu.Lock()
-				door.moved = true // the life the link asks of has been left for another
-				door.mu.Unlock()
-				if resp, err := ask(); err == nil {
-					t.Errorf("past a door the node moved through = %d, want the stream closed", resp.StatusCode)
-				}
-			})
-	})
-}
-
-func TestEmulatedLinkShut(t *testing.T) {
-	t.Run("a link to a shut relay", func(t *testing.T) {
-		t.Run("a simulated relayed controller whose relay is not open answers nothing on the link", func(t *testing.T) {
+	t.Parallel()
+	t.Run("a link's request to a simulated relayed controller passes the life's door as any request does",
+		func(t *testing.T) {
 			cfg, p := hmcRig(t, true)
 			cfg.EmulateHMC = nil
 			e, _ := hmcUp(t, cfg, p, 1)
-			e.n.mu.Lock()
-			rl := e.n.life.relays[hmcID]
-			e.n.mu.Unlock()
-			rl.mu.Lock()
-			rl.host, rl.ready = "unbooted", "complete" // opens only once a computer the machine lacks has booted
-			rl.mu.Unlock()
 			c, err := net.Dial("unix", filepath.Join(p.Root, "e", "node-1", "bmc", "link0.sock"))
 			testkit.Must(t, err)
 			defer c.Close()
 			testkit.Must(t, c.SetDeadline(time.Now().Add(failsafe)))
-			_, err = io.WriteString(c, "GET "+hmcPath+" HTTP/1.1\r\nHost: peer\r\n\r\n")
+			br := bufio.NewReader(c)
+			ask := func() (*http.Response, error) {
+				_, err := io.WriteString(c, "GET "+hmcPath+" HTTP/1.1\r\nHost: peer\r\n\r\n")
+				testkit.Must(t, err)
+				return http.ReadResponse(br, nil)
+			}
+			resp, err := ask()
 			testkit.Must(t, err)
-			if resp, err := http.ReadResponse(bufio.NewReader(c), nil); err == nil {
-				t.Errorf("a relay not open = %d, want the stream closed", resp.StatusCode)
+			_, _ = io.Copy(io.Discard, resp.Body)
+			resp.Body.Close()
+			e.n.mu.Lock()
+			door := e.n.life.door
+			e.n.mu.Unlock()
+			door.mu.Lock()
+			door.moved = true // the life the link asks of has been left for another
+			door.mu.Unlock()
+			if resp, err := ask(); err == nil {
+				t.Errorf("past a door the node moved through = %d, want the stream closed", resp.StatusCode)
 			}
 		})
+}
+
+func TestEmulatedLinkShut(t *testing.T) {
+	t.Parallel()
+	t.Run("a simulated relayed controller whose relay is not open answers nothing on the link", func(t *testing.T) {
+		cfg, p := hmcRig(t, true)
+		cfg.EmulateHMC = nil
+		e, _ := hmcUp(t, cfg, p, 1)
+		e.n.mu.Lock()
+		rl := e.n.life.relays[hmcID]
+		e.n.mu.Unlock()
+		rl.mu.Lock()
+		rl.host, rl.ready = "unbooted", "complete" // opens only once a computer the machine lacks has booted
+		rl.mu.Unlock()
+		c, err := net.Dial("unix", filepath.Join(p.Root, "e", "node-1", "bmc", "link0.sock"))
+		testkit.Must(t, err)
+		defer c.Close()
+		testkit.Must(t, c.SetDeadline(time.Now().Add(failsafe)))
+		_, err = io.WriteString(c, "GET "+hmcPath+" HTTP/1.1\r\nHost: peer\r\n\r\n")
+		testkit.Must(t, err)
+		if resp, err := http.ReadResponse(bufio.NewReader(c), nil); err == nil {
+			t.Errorf("a relay not open = %d, want the stream closed", resp.StatusCode)
+		}
 	})
 }
 
 func TestEmulatedLinkStall(t *testing.T) {
-	t.Run("a link's stalled stream", func(t *testing.T) {
-		t.Run("a stream the emulated peer takes nothing of is closed at the bound", func(t *testing.T) {
+	t.Parallel()
+	for name, simulated := range map[string]bool{
+		"a stream the emulated peer takes nothing of is closed at the bound":                        false,
+		"a stream whose far end takes no answer of the simulated controller is closed at the bound": true,
+	} {
+		t.Run(name, func(t *testing.T) {
 			cfg, p := hmcRig(t, true)
-			e, _ := hmcUp(t, cfg, p, 2)
-			held := make(chan net.Conn, 1)
-			serveForward(t, e.n, "hmc", 80, func(c net.Conn) { held <- c }) // never read
-			hmcReady(e)
+			chunk, runs := make([]byte, 64<<10), 2
+			if simulated {
+				cfg.EmulateHMC = nil
+				chunk, runs = []byte("GET "+hmcPath+" HTTP/1.1\r\nHost: peer\r\n\r\n"), 1
+			}
+			e, _ := hmcUp(t, cfg, p, runs)
+			if !simulated {
+				held := make(chan net.Conn, 1)
+				serveForward(t, e.n, "hmc", 80, func(c net.Conn) { held <- c }) // never read
+				hmcReady(e)
+				defer func() {
+					select {
+					case c := <-held:
+						c.Close()
+					default:
+					}
+				}()
+			}
 			c, err := net.Dial("unix", filepath.Join(p.Root, "e", "node-1", "bmc", "link0.sock"))
 			testkit.Must(t, err)
 			defer c.Close()
 			armed := e.clk.Armed(linkStall)
 			closed := make(chan struct{})
-			go func() {
-				_, _ = io.Copy(io.Discard, c)
-				close(closed)
-			}()
-			go func() {
-				chunk := make([]byte, 64<<10)
+			go func() { // reads nothing: a write fails only once the node has closed its end
+				defer close(closed)
 				for {
 					if _, err := c.Write(chunk); err != nil {
 						return
@@ -428,13 +442,6 @@ func TestEmulatedLinkStall(t *testing.T) {
 				}
 			}()
 			e.clk.AwaitArms(t, linkStall, armed+1)
-			defer func() {
-				select {
-				case c := <-held:
-					c.Close()
-				default:
-				}
-			}()
 			for {
 				_, next := e.clk.Seen(linkStall)
 				if now := e.clk.Armed(linkStall); now > armed {
@@ -450,46 +457,45 @@ func TestEmulatedLinkStall(t *testing.T) {
 				}
 			}
 		})
-	})
+	}
 }
 
 func TestEmulatedHMCWriteFresh(t *testing.T) {
-	t.Run("a write to the HMC is sent fresh", func(t *testing.T) {
-		t.Run("a write goes out on a connection of its own, never on one the firmware may have dropped", func(t *testing.T) {
-			cfg, p := hmcRig(t, false)
-			e, _ := hmcUp(t, cfg, p, 1)
-			root := hmcServing(t, e.n, func(w http.ResponseWriter, r *http.Request) {
-				if r.Method != http.MethodGet {
-					_, _ = io.WriteString(w, hmcSaid)
-					return
-				}
-				c, buf, err := http.NewResponseController(w).Hijack()
-				if err != nil {
-					return
-				}
-				_, _ = buf.WriteString("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
-				_ = buf.Flush()
-				c.Close() // an idle connection the firmware drops, as a server does at its own idle bound
-			})
-			hmcAnswers(t, e, root)
-			addr := e.n.RedfishAddr().String()
-			token := nodetest.LoginAt(t, addr, replayAccount)
-			if code, _ := relayedWith(t, addr, token, ""); code != 200 {
-				t.Fatalf("the read = %d", code)
+	t.Parallel()
+	t.Run("a write goes out on a connection of its own, never on one the firmware may have dropped", func(t *testing.T) {
+		cfg, p := hmcRig(t, false)
+		e, _ := hmcUp(t, cfg, p, 1)
+		root := hmcServing(t, e.n, func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet {
+				_, _ = io.WriteString(w, hmcSaid)
+				return
 			}
-			c, err := tls.Dial("tcp", addr, &tls.Config{InsecureSkipVerify: true}) //nolint:gosec // the node's test certificate
-			testkit.Must(t, err)
-			defer c.Close()
-			testkit.Must(t, c.SetDeadline(time.Now().Add(failsafe)))
-			_, err = io.WriteString(c, "PATCH "+hmcPath+" HTTP/1.1\r\nHost: bmc\r\nX-Auth-Token: "+token+
-				"\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}")
-			testkit.Must(t, err)
-			resp, err := http.ReadResponse(bufio.NewReader(c), nil)
-			testkit.Must(t, err)
-			resp.Body.Close()
-			if resp.StatusCode != 200 {
-				t.Errorf("the write after a dropped connection = %d, want the firmware's 200", resp.StatusCode)
+			c, buf, err := http.NewResponseController(w).Hijack()
+			if err != nil {
+				return
 			}
+			_, _ = buf.WriteString("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
+			_ = buf.Flush()
+			c.Close() // an idle connection the firmware drops, as a server does at its own idle bound
 		})
+		hmcAnswers(t, e, root)
+		addr := e.n.RedfishAddr().String()
+		token := nodetest.LoginAt(t, addr, replayAccount)
+		if code, _ := relayedWith(t, addr, token, ""); code != 200 {
+			t.Fatalf("the read = %d", code)
+		}
+		c, err := tls.Dial("tcp", addr, &tls.Config{InsecureSkipVerify: true}) //nolint:gosec // the node's test certificate
+		testkit.Must(t, err)
+		defer c.Close()
+		testkit.Must(t, c.SetDeadline(time.Now().Add(failsafe)))
+		_, err = io.WriteString(c, "PATCH "+hmcPath+" HTTP/1.1\r\nHost: bmc\r\nX-Auth-Token: "+token+
+			"\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}")
+		testkit.Must(t, err)
+		resp, err := http.ReadResponse(bufio.NewReader(c), nil)
+		testkit.Must(t, err)
+		resp.Body.Close()
+		if resp.StatusCode != 200 {
+			t.Errorf("the write after a dropped connection = %d, want the firmware's 200", resp.StatusCode)
+		}
 	})
 }

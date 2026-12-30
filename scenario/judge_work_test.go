@@ -74,6 +74,17 @@ func TestJudgeWorkHas(t *testing.T) {
 	}
 }
 
+// A has looks through 4096 elements, and through none of a longer list.
+func TestHasBound(t *testing.T) {
+	list := strings.Repeat("0,", 4095) + "1"
+	e := expectOf(t, "/arr: {has: 1}")
+	for body, want := range map[string]string{`{"arr":[` + list + `]}`: "", `{"arr":[0,` + list + `]}`: "has"} {
+		if why, _ := scenario.Judge(e, 200, 0, []byte(body), nil); why != want {
+			t.Errorf("a list of %d bytes that has the value is judged %q, want %q", len(body), why, want)
+		}
+	}
+}
+
 // TestJudgeWorkBudget is a run whose checks compare more than a run may: it stops with its bound, well before its polls end.
 func TestJudgeWorkBudget(t *testing.T) {
 	b := newSCBMC(t)

@@ -16,13 +16,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/testing/await"
 	"github.com/sineferro/roost/start/admission"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/emulated/emutest"
-	"github.com/sineferro/tyto/internal/nodeclock"
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/scenario"
 )
@@ -74,7 +74,7 @@ func standIn(t *testing.T, password string) *booted {
 			t.Error("an emulated node runs on a driven clock")
 		}
 		// The machine takes seconds to power a computer: they pass faster than the run's own waits.
-		fast := nodeclock.NewScaled(clk)
+		fast := clock.NewScaled(clk)
 		testkit.Must(t, fast.SetScale(100))
 		cfg.Emulate = nil
 		cfg.Accounts = []controller.Account{{UserName: "root", Password: password, RoleID: "Administrator"}}
@@ -299,6 +299,18 @@ func TestEmulated(t *testing.T) {
 		clk.Advance(linePoll)
 		returned(t, done, "at the poll after the line was let go")
 	})
+	t.Run("the wait for rest ends at its bound, and not before", func(t *testing.T) {
+		clk := clock.NewDriven(time.Unix(1000, 0))
+		done := make(chan error, 1)
+		go func() { done <- settle(t.Context(), clk, newRestless(false), func() bool { return false }) }()
+		testkit.Must(t, clk.BlockUntil(1, 5*time.Second))
+		clk.Advance(agreeWithin - 1)
+		stillWaiting(t, done, "just before the bound")
+		clk.Advance(1)
+		if err := await.Within(t, done, "the end of the wait"); !errors.Is(err, errNotReady) {
+			t.Errorf("the wait ended with %v, want %v", err, errNotReady)
+		}
+	})
 	t.Run("a start on a machine that does not come to rest fails", func(t *testing.T) {
 		quickAgree(t)
 		w := worldAt(t, emulatedRoost(t))
@@ -485,6 +497,22 @@ func TestEmulatedReadyPoll(t *testing.T) {
 	testkit.Must(t, clk.BlockUntil(2, 5*time.Second)) // the bound and the pause
 	clk.Advance(readyPoll)
 	testkit.Must(t, <-done)
+}
+
+// A firmware that does not answer is waited for as long as the bound says, and no longer.
+func TestEmulatedReadyBound(t *testing.T) {
+	w := worldAt(t, emulatedRoost(t))
+	_, e := dressed(t, w, "levels", "b1")
+	clk := clock.NewDriven(time.Unix(1000, 0))
+	done := make(chan error, 1)
+	go func() {
+		done <- e.awaitReady(t.Context(), clk, readyPoll/2, "/redfish/v1", func(*http.Response) bool { return false })
+	}()
+	testkit.Must(t, clk.BlockUntil(2, 5*time.Second)) // the bound and the pause
+	clk.Advance(readyPoll / 2)
+	if err := await.Within(t, done, "the end of the wait"); !errors.Is(err, errNotReady) {
+		t.Errorf("the wait ended with %v, want %v", err, errNotReady)
+	}
 }
 
 // The system's resource is read for its power state no further than its bound.

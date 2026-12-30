@@ -13,6 +13,8 @@ import (
 	"net/http"
 	"slices"
 	"sync"
+
+	"github.com/sineferro/libhootl/clock"
 )
 
 // PartIdentity is what a part of the machine is known by, as the program that serves the device of its slot is told it. A member
@@ -48,8 +50,7 @@ const (
 
 // answering is the time that the programs of slots have to take an identity, which also ends with the VM and with p, if any.
 func (v *VM) answering(p *proc) (context.Context, func()) {
-	ctx, cancel := context.WithCancel(v.base)
-	t := v.cfg.Clock.AfterFunc(v.lim.control, cancel)
+	ctx, cancel := clock.WithTimeout(v.base, v.cfg.Clock, v.lim.control)
 	if p != nil {
 		v.goroutine(func() {
 			select {
@@ -59,7 +60,7 @@ func (v *VM) answering(p *proc) (context.Context, func()) {
 			}
 		})
 	}
-	return ctx, func() { t.Stop(); cancel() }
+	return ctx, cancel
 }
 
 // introduceAll has the program of each slot of fits that has a control socket told which part its device is, before a process

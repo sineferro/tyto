@@ -9,12 +9,13 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/start/admission"
 	"github.com/sineferro/roost/testing/admitted"
 	"github.com/sineferro/roost/testing/machines"
@@ -239,47 +240,38 @@ func TestLevelAct(t *testing.T) {
 			})
 	})
 	t.Run("T-MODEL-319", func(t *testing.T) {
-		t.Run("a bundle the tree lacks is refused, and the node is as it was", func(t *testing.T) {
-			r := levelled(t, nil)
-			token := redfishDo(t, r.n, "POST", sessionsAt, loginJSON(replayAccount), "Content-Type", "application/json").
-				Header.Get("X-Auth-Token")
-			adminWant(t, r.n, 400, "POST", "/admin/v1/level", `{"bundle":"b9"}`, "no-bundle")
-			if got := redfishDo(t, r.n, "GET", hostAt, "", "X-Auth-Token", token); got.Status != 200 || r.version(t) !=
-				"IMG-ALPHA-STD-L1.bin" {
-				t.Errorf("after the refused act the session reads %d and the image %s, want both as they were", got.Status,
-					r.version(t))
-			}
-		})
-		t.Run("a bundle that admission refuses is refused, and the node is as it was", func(t *testing.T) {
-			r := levelled(t, func(to leveller) leveller {
-				return func(bundle string) (*admission.Resolved, error) {
-					if bundle == "b3" {
-						return nil, admission.Refuse(admission.KindCapture, nil)
+		for _, c := range []struct {
+			name, bundle string
+			code         int
+			reason       string
+			level        func(leveller) leveller
+			goes         string // a bundle that the node still moves to after the refusal
+		}{
+			{"a bundle the tree lacks is refused, and the node is as it was", "b9", 400, "no-bundle", nil, "b2"},
+			{"a bundle that admission refuses is refused, and the node is as it was", "b3", 400, "bundle-refused",
+				func(to leveller) leveller {
+					return func(bundle string) (*admission.Resolved, error) {
+						if bundle == "b3" {
+							return nil, admission.Refuse(admission.KindCapture, nil)
+						}
+						return to(bundle)
 					}
-					return to(bundle)
+				}, "b2"},
+			{"a bundle the machine's state does not fit is a conflict, and the node is as it was", "b2", 409, "bundle-snapshot",
+				unfit(t), ""},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				r := levelled(t, c.level)
+				token := tokenOf(t, r)
+				adminWant(t, r.n, c.code, "POST", "/admin/v1/level", `{"bundle":"`+c.bundle+`"}`, c.reason)
+				if got, at := readWith(t, r, hostAt, token), r.version(t); got != 200 || at != "IMG-ALPHA-STD-L1.bin" {
+					t.Errorf("after the refused act the session reads %d and the image %s, want both as they were", got, at)
+				}
+				if c.goes != "" {
+					adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"`+c.goes+`"}`)
 				}
 			})
-			token := redfishDo(t, r.n, "POST", sessionsAt, loginJSON(replayAccount), "Content-Type", "application/json").
-				Header.Get("X-Auth-Token")
-			adminWant(t, r.n, 400, "POST", "/admin/v1/level", `{"bundle":"b3"}`, "bundle-refused")
-			if got := redfishDo(t, r.n, "GET", hostAt, "", "X-Auth-Token", token); got.Status != 200 || r.version(t) !=
-				"IMG-ALPHA-STD-L1.bin" {
-				t.Errorf("after the refused act the session reads %d and the image %s, want both as they were", got.Status,
-					r.version(t))
-			}
-			adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"b2"}`)
-		})
-		t.Run("a bundle the machine's state does not fit is a conflict, and the node is as it was", func(t *testing.T) {
-			r := levelled(t, unfit(t))
-			token := redfishDo(t, r.n, "POST", sessionsAt, loginJSON(replayAccount), "Content-Type", "application/json").
-				Header.Get("X-Auth-Token")
-			adminWant(t, r.n, 409, "POST", "/admin/v1/level", `{"bundle":"b2"}`, "bundle-snapshot")
-			if got := redfishDo(t, r.n, "GET", hostAt, "", "X-Auth-Token", token); got.Status != 200 || r.version(t) !=
-				"IMG-ALPHA-STD-L1.bin" {
-				t.Errorf("after the refused act the session reads %d and the image %s, want both as they were", got.Status,
-					r.version(t))
-			}
-		})
+		}
 		t.Run("a node that replays has no such act", func(t *testing.T) {
 			m := machines.Named(t, "levels")
 			cfg := capturedCfg(t, m)
@@ -301,7 +293,8 @@ func TestLevelDark(t *testing.T) {
 				const dimm = "/redfish/v1/Systems/Far_0/Memory/Dimm_2"
 				const at = "path: " + dimm + "\n    when: [\"!dark-far\"]\n    style: far\n    allow: GET"
 				dir := machines.Crafted(t, machines.Replace("platforms/pair/controllers/far/L1.yaml", "capturedIn: bmc/L1\n",
-					"capturedIn: bmc/L1\ncapabilities:\n  stored-settings: {resources: ["+dimm+"]}\n"),
+					"capturedIn: bmc/L1\ncapabilities:\n"+
+						"  stored-settings: {pointers: [{pointer: /CapacityMiB, kind: number}]}\n"),
 					machines.Replace("machines/pair.yaml", at+"\n", at+", PATCH\n"))
 				r := levelledIn(t, dir, "pair", nil)
 				if got := r.Fetch(t, "PATCH", dimm, `{"CapacityMiB":4096}`); got.Status/100 != 2 {
@@ -327,7 +320,83 @@ func TestLevelDark(t *testing.T) {
 						got.Body)
 				}
 			})
+		for what, c := range map[string]struct {
+			dark   string // the far controller's level at b2, where it is dark
+			clears bool
+			back   string // the bundle that serves it again
+			want   []string
+		}{
+			"on other firmware as it comes back finds its log empty":     {"L1", true, "b3", []string{"1"}},
+			"that changed firmware as it went dark finds its log empty":  {"L2", true, "b3", []string{"1"}},
+			"on the same firmware keeps its log":                         {"L1", true, "b1", []string{"1", "2", "3"}},
+			"whose log no firmware clears keeps it as its firmware does": {"L2", false, "b3", []string{"1", "2", "3"}},
+		} {
+			t.Run("a controller that was dark "+what, func(t *testing.T) {
+				t.Parallel()
+				r := modelServed(t, levelRig(t, "pair", farLogged(c.dark, c.clears)...))
+				note := func() {
+					t.Helper()
+					adminWant(t, r.n, 204, "POST", "/admin/v1/controller/log", `{"controller":"far","log":"sel","entry":"note"}`)
+				}
+				note()
+				adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"b2"}`)
+				if got := r.status(t).Dark; !slices.Equal(got, []string{"far"}) {
+					t.Fatalf("at b2 status shows %v dark, want the far controller", got)
+				}
+				adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"`+c.back+`"}`)
+				note()
+				var log struct {
+					Members []struct {
+						ID string `json:"@odata.id"`
+					}
+				}
+				got := r.Fetch(t, "GET", "/redfish/v1/Systems/Far_0/LogServices/Log1/Entries")
+				testkit.Must(t, json.Unmarshal(got.Body, &log))
+				var ids []string
+				for _, m := range log.Members {
+					ids = append(ids, m.ID[strings.LastIndex(m.ID, "/")+1:])
+				}
+				if !slices.Equal(ids, c.want) {
+					t.Errorf("with a note since, the log lists %q, want %q", ids, c.want)
+				}
+			})
+		}
 	})
+}
+
+// farLogged is the changes that give the pair's far controller a log that a change of its firmware clears where clears says so,
+// and a bundle b3 that serves the far controller at a level L2 of its own; at b2, where it is dark, it is at the level dark.
+func farLogged(dark string, clears bool) []machines.Change {
+	const service = "/redfish/v1/Systems/Far_0/LogServices/Log1"
+	logs := "capabilities:\n  event-log:\n    logs:\n      sel:\n        service: " + service +
+		"\n        capacity: 4\n        full: wrap\n        firmwareClears: " + strconv.FormatBool(clears) + "\n" +
+		"        entries:\n          note: {entryType: Oem, severity: OK, message: Operator note}\n"
+	const far = "platforms/pair/controllers/far/L1.yaml"
+	const res = "  - path: %s\n    when: [\"!dark-far\"]\n    style: far\n    allow: GET\n"
+	const system = "  - path: /redfish/v1/Systems/Far_0\n"
+	return []machines.Change{
+		machines.Replace("machines/pair.yaml", system, fmt.Sprintf(res, "/redfish/v1/Systems/Far_0/LogServices")+
+			"    collection: {type: LogServiceCollection, name: Logs, members: ["+service+"]}\n"+
+			fmt.Sprintf(res, service)+"    build: LogService\n    version: v1_9_0\n"+
+			"    body: {Name: Log, Entries: {\"@odata.id\": "+service+"/Entries}}\n"+
+			fmt.Sprintf(res, service+"/Entries")+
+			"    collection: {type: LogEntryCollection, name: Entries, members: ["+service+"/Entries/1]}\n"+
+			fmt.Sprintf(res, service+"/Entries/1")+"    build: LogEntry\n    version: v1_15_0\n"+
+			"    body: {Name: Entry 1, EntryType: Event, Severity: OK, Message: Captured}\n"+system),
+		machines.Replace("machines/pair.yaml", "      Memory: {\"@odata.id\": /redfish/v1/Systems/Far_0/Memory}\n",
+			"      Memory: {\"@odata.id\": /redfish/v1/Systems/Far_0/Memory}\n"+
+				"      LogServices: {\"@odata.id\": /redfish/v1/Systems/Far_0/LogServices}\n"),
+		machines.Replace(far, "capturedIn: bmc/L1\n", "capturedIn: bmc/L1\n"+logs),
+		machines.Write("platforms/pair/controllers/far/L2.yaml", "apiVersion: roost/v1\nkind: ControllerSet\n"+
+			"templatesFrom: far/L1\n"+logs+
+			"stated:\n  - {at: \"/redfish/v1/UpdateService/FirmwareInventory/Far_0#/Version\", source: farfw.fw.active}\n"),
+		machines.Replace("platforms/pair/topology.yaml", "far: {exposed: [], levels: [L1]}",
+			"far: {exposed: [], levels: [L1, L2]}"),
+		machines.Replace("platforms/pair/bundles/b2.yaml", "far: L1", "far: "+dark),
+		machines.Write("platforms/pair/bundles/b3.yaml", "apiVersion: roost/v1\nkind: Bundle\n"+
+			"controllers: {bmc: L1, near: L1, far: L2}\n"+
+			"components: {bmc.image: PAIR-ALPHA-STD-L1.img, relay-controller.fw: \"3.0\"}\n"),
+	}
 }
 
 // deferredOf is the effects the BMC holds deferred, as the operator's status reports them.
@@ -426,12 +495,19 @@ func heldOf(t *testing.T, snap string) map[string]string {
 // withDesync is snap with a desync member that holds heldState for controller id.
 func withDesync(t *testing.T, snap, id string) string {
 	t.Helper()
-	var top map[string]json.RawMessage
-	testkit.Must(t, json.Unmarshal([]byte(snap), &top))
-	top["desync"] = json.RawMessage(`{"` + id + `":` + heldState + `}`)
-	out, err := json.Marshal(top)
+	return withDesyncOf(t, snap, id, heldState)
+}
+
+// without is snap with nothing of the durable state of controller id.
+func without(t *testing.T, snap, id string) string {
+	t.Helper()
+	held := controllersOf(t, snap)
+	var cs map[string]json.RawMessage
+	testkit.Must(t, json.Unmarshal([]byte(held), &cs))
+	delete(cs, id)
+	b, err := json.Marshal(cs)
 	testkit.Must(t, err)
-	return string(out)
+	return strings.Replace(snap, held, string(b), 1)
 }
 
 // withHeld is snap with the durable state of controller id replaced by d.
@@ -472,13 +548,7 @@ func TestLevelDarkRestore(t *testing.T) {
 			adminWant(t, r.n, 400, "POST", "/admin/v1/restore", withHeld(t, snap, "near",
 				`{"store":[{"path":"/redfish/v1/NoSuchThing","pointer":"/A","value":1}],"reports":[],"lockdown":false,`+
 					`"accounts":[],"nextAccount":0}`), "not-snapshot")
-			var gone map[string]json.RawMessage
-			testkit.Must(t, json.Unmarshal([]byte(controllersOf(t, snap)), &gone))
-			delete(gone, "far")
-			b, err := json.Marshal(gone)
-			testkit.Must(t, err)
-			adminWant(t, r.n, 400, "POST", "/admin/v1/restore", strings.Replace(snap, controllersOf(t, snap), string(b), 1),
-				"not-snapshot")
+			adminWant(t, r.n, 400, "POST", "/admin/v1/restore", without(t, snap, "near"), "not-snapshot") // the level serves it
 		})
 		t.Run("what a dark controller holds out of step is held aside with it, and a level serving it without desync "+
 			"conflicts", func(t *testing.T) {
@@ -486,6 +556,7 @@ func TestLevelDarkRestore(t *testing.T) {
 			adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"b2"}`)
 			snap := snapshotOf(t, r.n)
 			adminWant(t, r.n, 400, "POST", "/admin/v1/restore", withDesync(t, snap, "near"), "not-snapshot")
+			adminWant(t, r.n, 400, "POST", "/admin/v1/restore", withDesync(t, without(t, snap, "far"), "far"), "not-snapshot")
 			adminWant(t, r.n, 204, "POST", "/admin/v1/restore", withDesync(t, snap, "far"))
 			var top struct{ Desync map[string]json.RawMessage }
 			testkit.Must(t, json.Unmarshal([]byte(snapshotOf(t, r.n)), &top))
@@ -647,6 +718,18 @@ func TestLevelDarkDesync(t *testing.T) {
 			adminWant(t, r.n, 204, "POST", "/admin/v1/desync/clear", `{"all":true}`)
 			if got, ok := desyncByName(t, r.n)["far"]; ok && (len(got.Armed) != 0 || got.Dropped != 0) {
 				t.Errorf("after a clear of all the far controller reports %+v", got)
+			}
+			adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"b1"}`)
+		})
+		t.Run("a dark controller that is replaced takes its entries with it", func(t *testing.T) {
+			r := modelServed(t, levelRig(t, "pair", machines.Replace("platforms/pair/hardware.yaml",
+				"  chassis: {kind: chassis}\n", "  chassis: {kind: chassis}\n  far: {kind: hmc}\n")))
+			adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"b2"}`)
+			adminWant(t, r.n, 204, "POST", "/admin/v1/restore", withDesyncOf(t, snapshotOf(t, r.n), "far", farState))
+			adminWant(t, r.n, 204, "POST", "/admin/v1/machine/remove", `{"component":"far"}`)
+			adminWant(t, r.n, 204, "POST", "/admin/v1/machine/replace", `{"component":"far"}`)
+			if got := desyncByName(t, r.n)["far"]; len(got.Armed) != 0 || got.Dropped != 0 {
+				t.Errorf("the new far controller holds %+v, want nothing of the one it is in place of", got)
 			}
 			adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"b1"}`)
 		})

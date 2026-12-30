@@ -8,12 +8,13 @@ import (
 	"context"
 	"time"
 
+	"github.com/sineferro/libhootl/qemu/devices/i2c"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/tyto/emulated"
+	"github.com/sineferro/tyto/emulated/cpld"
 	"github.com/sineferro/tyto/emulated/endpoint"
 	"github.com/sineferro/tyto/emulated/forward"
-	"github.com/sineferro/tyto/emulated/i2c"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -76,7 +77,7 @@ func (e *Controller) ShowLast(view machine.Instant) {
 }
 
 // Designs gives what each batch of the machine's does to part, the i-th of the recipe's I2C parts, with view as the machine.
-func (e *Controller) Designs(i int, part *i2c.CPLDConfig, view machine.Instant) func() {
+func (e *Controller) Designs(i int, part *cpld.Port, view machine.Instant) func() {
 	was := &image{}
 	return func() { e.pushDesign(part, e.recipe.I2C[i], view, was) }
 }
@@ -87,4 +88,6 @@ func Device(node Node, id answerer.ID, x platform.RecipeI2C) endpoint.Part {
 }
 
 // PowerOf is what a PMBus part shows of the component it is.
-func PowerOf(x platform.RecipeI2C, view machine.Instant) i2c.PMBusState { return powerOf(x, view) }
+func PowerOf(x platform.RecipeI2C, view machine.Instant) (i2c.PMBusState, bool) {
+	return powerOf(x, view)
+}

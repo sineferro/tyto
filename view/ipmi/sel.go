@@ -7,7 +7,7 @@ import (
 	"math"
 	"time"
 
-	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/libhootl/net/rmcp"
 	"github.com/sineferro/roost/ipmi/sel"
 	"github.com/sineferro/tyto/controller/ipmitable"
 )
@@ -26,13 +26,13 @@ type Log interface {
 }
 
 var logCommands = map[Command]entry{
-	{netFnStorage, 0x40}: {ipmi.PrivilegeUser, (*call).logInfo},
-	{netFnStorage, 0x42}: {ipmi.PrivilegeUser, (*call).reserveLog},
-	{netFnStorage, 0x43}: {ipmi.PrivilegeUser, (*call).logEntry},
-	{netFnStorage, 0x44}: {ipmi.PrivilegeOperator, (*call).addLogEntry},
-	{netFnStorage, 0x47}: {ipmi.PrivilegeOperator, (*call).clearLog},
-	{netFnStorage, 0x48}: {ipmi.PrivilegeUser, (*call).logTime},
-	{netFnStorage, 0x49}: {ipmi.PrivilegeOperator, (*call).setLogTime},
+	{netFnStorage, 0x40}: {rmcp.PrivilegeUser, (*call).logInfo},
+	{netFnStorage, 0x42}: {rmcp.PrivilegeUser, (*call).reserveLog},
+	{netFnStorage, 0x43}: {rmcp.PrivilegeUser, (*call).logEntry},
+	{netFnStorage, 0x44}: {rmcp.PrivilegeOperator, (*call).addLogEntry},
+	{netFnStorage, 0x47}: {rmcp.PrivilegeOperator, (*call).clearLog},
+	{netFnStorage, 0x48}: {rmcp.PrivilegeUser, (*call).logTime},
+	{netFnStorage, 0x49}: {rmcp.PrivilegeOperator, (*call).setLogTime},
 }
 
 // logInfo is Get SEL Info.

@@ -15,6 +15,7 @@ import (
 
 // Whatever acts brought a machine to a state, a machine like it takes the state back.
 func TestEveryStateRestores(t *testing.T) {
+	t.Parallel()
 	opts := func() rigOpts {
 		st := standby()
 		st[statekey.Serial("gpu1")] = valid("S1")

@@ -70,6 +70,7 @@ func isTimeout(err error) bool {
 }
 
 func TestAnswerBounds(t *testing.T) {
+	t.Parallel()
 	t.Run("a request that is not whole in time is over", func(t *testing.T) {
 		conn := answered(t, guestBounds{conns: 1, ask: 20 * time.Millisecond, stall: long}, says("").ServeHTTP)()
 		_, err := io.WriteString(conn, "GET / HTTP/1.1\r\nHo")
@@ -155,6 +156,7 @@ func far(t *testing.T, b guestBounds) (service net.Listener, dial func() *net.Un
 }
 
 func TestPass(t *testing.T) {
+	t.Parallel()
 	bounds := guestBounds{conns: 4, stall: long, dial: failsafe, rest: long}
 	take := func(t *testing.T, l net.Listener) *net.TCPConn {
 		t.Helper()
@@ -245,14 +247,14 @@ func TestPass(t *testing.T) {
 	})
 	t.Run("a service may take longer than that for a whole answer after the guest's end", func(t *testing.T) {
 		b := bounds
-		b.stall = 500 * time.Millisecond
+		b.stall = 600 * time.Millisecond
 		service, dial := far(t, b)
 		conn := dial()
 		held := take(t, service)
 		must(t, conn.CloseWrite())
 		_, _ = io.Copy(io.Discard, held) // until the end has come
-		for _, piece := range []string{"wh", "o", "le"} {
-			time.Sleep(b.stall * 3 / 5)
+		for _, piece := range []string{"w", "h", "o", "le"} {
+			time.Sleep(b.stall / 3)
 			_, err := io.WriteString(held, piece)
 			must(t, err)
 		}

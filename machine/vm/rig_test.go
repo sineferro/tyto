@@ -3,7 +3,6 @@
 package vm
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -14,8 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
-	"github.com/sineferro/tyto/internal/dirlock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/files/dirlock"
+	"github.com/sineferro/libhootl/testing/await"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/backend"
@@ -54,27 +54,10 @@ type rig struct {
 	said    chan machine.GuestWrote // the console text told, apart from the guest's words
 	verdict func(machine.Act) machine.Result
 	tellers sync.WaitGroup
-	log     lockedBuffer
+	log     await.Output
 	dir     string
 	code    string
 	vars    string
-}
-
-type lockedBuffer struct {
-	mu sync.Mutex
-	b  bytes.Buffer
-}
-
-func (l *lockedBuffer) Write(p []byte) (int, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.b.Write(p)
-}
-
-func (l *lockedBuffer) String() string {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.b.String()
 }
 
 func newRig(t *testing.T) *rig {
@@ -201,7 +184,7 @@ func must(t *testing.T, err error) {
 
 // holderMain is a process that holds the lock of the directory it is given until its input ends.
 func holderMain() {
-	f, err := dirlock.Lock(clock.Real(), os.Args[1], true)
+	f, err := dirlock.Lock(os.Args[1])
 	if err != nil {
 		os.Exit(9)
 	}

@@ -8,11 +8,10 @@ import (
 	"net"
 	"slices"
 
-	"github.com/sineferro/roost/clock"
-	"github.com/sineferro/roost/ipmi"
-	"github.com/sineferro/tyto/internal/rmcp"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 	"github.com/sineferro/tyto/scenario"
-	"github.com/sineferro/tyto/testing/ipmiclient"
 )
 
 // console is the remote console of a run's node at an address, which connects when it is first used. A run's consoles
@@ -23,13 +22,13 @@ type console struct {
 	// fenced tells silence by a ping's pong, which only a node that answers in the order of arrival allows: tyto's own node
 	// does, an emulated BMC's firmware need not, and may answer the ping ahead of a slower command.
 	fenced bool
-	c      *ipmiclient.Client
+	c      *rmcptest.Client
 }
 
 var _ scenario.Console = (*console)(nil)
 
 // lan is a session of a console.
-type lan struct{ *ipmiclient.Session }
+type lan struct{ *rmcptest.Session }
 
 // byName asks in RAKP Message 1 for a user by the name alone, whatever the level.
 const byName = 0x10
@@ -40,16 +39,16 @@ func (o *console) Open(ctx context.Context, l scenario.IPMILogin) (scenario.IPMI
 		if err != nil {
 			return nil, err
 		}
-		o.c = ipmiclient.New(conn, o.clk, []byte("roostrun-console"))
+		o.c = rmcptest.New(conn, o.clk, []byte("roostrun-console"))
 		// A reset takes the node down with the pong unsent.
 		o.c.Fence, o.c.Prompt = o.fenced, o.fenced
 	}
-	s, err := o.c.Login(ctx, ipmiclient.Login{Suite: l.Suite, Role: rmcp.Role(byName | l.Level), User: l.User,
+	s, err := o.c.Login(ctx, rmcptest.Login{Suite: l.Suite, Role: rmcp.Role(byName | l.Level), User: l.User,
 		Password: l.Password})
 	if err != nil {
 		return nil, judged(err)
 	}
-	if l.Level > ipmi.PrivilegeUser { // which a session starts at
+	if l.Level > rmcp.PrivilegeUser { // which a session starts at
 		if _, err := s.SetPrivilege(ctx, l.Level); err != nil {
 			scenario.HangUp(ctx, lan{s})
 			return nil, judged(err)
@@ -66,13 +65,13 @@ var (
 		rmcp.StatusUnauthorizedName, rmcp.StatusInvalidCheckValue, rmcp.StatusInvalidAuthentication, rmcp.StatusInvalidIntegrity,
 		rmcp.StatusInvalidConfidentiality, rmcp.StatusNoMatchingAuthentication, rmcp.StatusNoMatchingIntegrity,
 		rmcp.StatusNoSuiteMatch}
-	levelRefusals = []ipmiclient.CompletionError{0x80, 0x81}
+	levelRefusals = []rmcptest.CompletionError{0x80, 0x81}
 )
 
 // judged is the error of a login that failed as the scenario tells it.
 func judged(err error) error {
-	var status ipmiclient.StatusError
-	var code ipmiclient.CompletionError
+	var status rmcptest.StatusError
+	var code rmcptest.CompletionError
 	switch {
 	case errors.Is(err, rmcp.ErrIntegrity), // the node does not hold the password
 		errors.As(err, &status) && slices.Contains(refusals, status.Status),
@@ -86,7 +85,7 @@ func judged(err error) error {
 
 func (s lan) Command(ctx context.Context, netFn, command uint8, data []byte) (uint8, []byte, error) {
 	m, err := s.Session.Command(ctx, netFn, command, data...)
-	if code := ipmiclient.CompletionError(m.Completion); code != 0 && errors.Is(err, code) {
+	if code := rmcptest.CompletionError(m.Completion); code != 0 && errors.Is(err, code) {
 		err = nil // the code is the answer
 	}
 	return m.Completion, m.Data, err

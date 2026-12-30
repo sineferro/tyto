@@ -14,9 +14,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/qemu/devices/espi"
+	"github.com/sineferro/libhootl/qemu/devices/espi/espitest"
+	"github.com/sineferro/libhootl/testing/await"
 	"github.com/sineferro/roost/platform"
-	"github.com/sineferro/tyto/emulated/espi"
-	"github.com/sineferro/tyto/emulated/espi/espitest"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
 )
 
@@ -100,11 +101,7 @@ func TestESPI(t *testing.T) {
 				"another controller": c.Renew,
 			} {
 				order()
-				select {
-				case <-rebuilt:
-				case <-time.After(failsafe):
-					t.Fatal("nothing was built again")
-				}
+				await.Within(t, rebuilt, "the storage built again")
 				if !bytes.Equal(readFile(t, path), before) {
 					t.Errorf("%s changed the chipset's flash", what)
 				}
@@ -152,6 +149,41 @@ func TestESPI(t *testing.T) {
 				t.Errorf("on the bus: %v, and the log says %q", c.OnESPI(), r.log.String())
 			}
 		})
+		t.Run("the firmware is told the temperature and the time that the chipset is given, else none and the controller's",
+			func(t *testing.T) {
+				at := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
+				for _, x := range []struct {
+					chipset Chipset
+					celsius byte
+					now     time.Time
+				}{
+					{Chipset{func() (int, bool) { return 41, true }, func() time.Time { return at }}, 41, at},
+					{Chipset{}, 0xff, epoch},
+				} {
+					r := newRig(t)
+					cfg := r.config(wired())
+					cfg.Chipset = x.chipset
+					c := r.openWith(cfg)
+					b := espitest.NewBus(7)
+					b.Listen(t, filepath.Join(r.dir, "espi.sock"))
+					c.SetComputer(espi.Computer{Power: espi.On})
+					r.running(c)
+					b.Await(t, "a computer that runs", b.Up)
+					for _, command := range []byte{1, 2, 9} { // the temperature, the clock, and what no chipset knows
+						b.Send(t, []byte{0x21, 0, 4, 0x02, command, 1, 0x0f})
+					}
+					b.Await(t, "both answers", func() bool { return len(b.Answers()) == 2 })
+					bcd := func(n int) byte { return byte(n/10<<4 | n%10) } //nolint:gosec // two digits
+					clock := []byte{bcd(x.now.Second()), bcd(x.now.Minute()), bcd(x.now.Hour())}
+					if got := b.Answers(); got[0][len(got[0])-1] != x.celsius || !bytes.Contains(got[1], clock) {
+						t.Errorf("answered % x, want %#x and % x", got, x.celsius, clock)
+					}
+					if got := c.ESPIReadied(); !slices.Contains(got, "OOB messages") {
+						t.Errorf("the firmware was ready for %q", got)
+					}
+					r.log.Await(t, "the firmware asked the chipset over eSPI for what it does not know: it gets no answer\n")
+				}
+			})
 		t.Run("an emulator without the device runs the firmware without, and says so", func(t *testing.T) {
 			r := newRig(t)
 			r.prog.Configure(r.prog.Path, qemutest.Conf{NoType: "espi-extern"})

@@ -18,6 +18,7 @@ import (
 	"testing/iotest"
 	"time"
 
+	"github.com/sineferro/libhootl/files/wholefile"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/backend"
@@ -1042,21 +1043,19 @@ func TestOpenVariables(t *testing.T) {
 	}
 }
 
-// What a tyto that was killed left half written is cleared away, and nothing else of the directory.
+// What a tyto that was killed left half written is cleared away as that file is written again, and nothing else of the directory.
 func TestOpenClearsWhatWasHalfWritten(t *testing.T) {
 	r := newRig(t)
 	must(t, os.MkdirAll(r.dir, 0o700))
 	// A user's backups are named as a person would name them, and are kept.
 	kept := []string{"vars.fd.bak", "vars.fd.", "vars.fd.12x", "disk9.raw", "disk.raw.123", "disk0.raw.12x", "vars.fd2.7",
-		"vars-none.fd.old", "disk0.raw.1", "vars.fd.20261221", "vars-none.fd.7", "vars.fd" + partInfix,
-		"disk0.raw" + partInfix + "12x", "disk.raw" + partInfix + "5"}
-	gone := []string{"vars.fd" + partInfix + "123456", "vars-none.fd" + partInfix + "7", "disk0.raw" + partInfix + "4242",
-		"disk9.raw" + partInfix + "123"}
-	for _, name := range append(gone, kept...) {
+		"vars-none.fd.old", "disk0.raw.1", "vars.fd.20261221", "vars-none.fd.7"}
+	for _, name := range append([]string{wholefile.Temp(varsFile), wholefile.Temp("disk0.raw")}, kept...) {
 		must(t, os.WriteFile(filepath.Join(r.dir, name), []byte("x"), 0o600))
 	}
-	must(t, os.Mkdir(filepath.Join(r.dir, "vars.fd"+partInfix+"99"), 0o700))
-	must(t, os.WriteFile(r.diskPath(0), []byte("an image of ours"), 0o600))
+	// A directory is nobody's half of a file, whatever its name.
+	folder := wholefile.Temp(varsFile) + "9"
+	must(t, os.Mkdir(filepath.Join(r.dir, folder), 0o700))
 	v := r.openWith(r.disked("S-1"))
 	ents, err := os.ReadDir(r.dir)
 	must(t, err)
@@ -1064,27 +1063,29 @@ func TestOpenClearsWhatWasHalfWritten(t *testing.T) {
 	for _, e := range ents {
 		names = append(names, e.Name())
 	}
-	want := append([]string{varsFile, "vars.fd" + partInfix + "99", "disk0.raw"}, kept...)
+	want := append([]string{varsFile, folder, "disk0.raw"}, kept...)
 	slices.Sort(want)
 	if !slices.Equal(names, want) {
 		t.Errorf("the directory holds %q, want %q", names, want)
 	}
-	if b, err := os.ReadFile(r.diskPath(0)); err != nil || string(b) != "an image of ours" {
-		t.Errorf("the disk holds %q, %v", b, err)
-	}
-	must(t, os.WriteFile(filepath.Join(r.dir, "vars.fd"+partInfix+"5"), []byte("x"), 0o600))
+	half := filepath.Join(r.dir, wholefile.Temp(varsFile))
+	must(t, os.WriteFile(half, []byte("x"), 0o600))
 	r.wantInUse()
-	if _, err := os.Stat(filepath.Join(r.dir, "vars.fd"+partInfix+"5")); err != nil {
+	if _, err := os.Stat(half); err != nil {
 		t.Errorf("a VM that has not the directory cleared it: %v", err)
 	}
 	v.Close()
-	path := filepath.Join(t.TempDir(), varsFile)
-	must(t, replace(path, func(f *os.File) error {
-		if !halfWritten.MatchString(filepath.Base(f.Name())) {
-			t.Errorf("what replace writes beside is not swept: %q", filepath.Base(f.Name()))
-		}
-		return nil
-	}))
+	must(t, os.WriteFile(r.diskPath(0), []byte("an image of ours"), 0o600))
+	v = r.openWith(r.disked("S-1"))
+	if b, err := os.ReadFile(r.diskPath(0)); err != nil || string(b) != "an image of ours" {
+		t.Errorf("the disk holds %q, %v", b, err)
+	}
+	none := filepath.Join(r.dir, wholefile.Temp(noneFile))
+	must(t, os.WriteFile(none, []byte("x"), 0o600))
+	v.Do(backend.Order{Op: backend.Start, Start: 1, Boot: backend.Boot{Nothing: true}})
+	if _, err := os.Stat(none); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the half of the variables of a boot that finds nothing is there still: %v", err)
+	}
 }
 
 // Close keeps the directory until an order that is at the variables is done with them.
@@ -1198,5 +1199,15 @@ func TestCopyOfWhatCannotBeRead(t *testing.T) {
 	broken := errors.New("broken")
 	if err := copySparse(f, io.MultiReader(strings.NewReader("some"), iotest.ErrReader(broken))); !errors.Is(err, broken) {
 		t.Errorf("copied, with %v", err)
+	}
+}
+
+// A boot that finds nothing runs on a copy of the store: where there is no room for one, that is said as the host is lost.
+func TestNoCopyOfStore(t *testing.T) {
+	r := newBootRig(t, firmwareStore())
+	must(t, os.MkdirAll(filepath.Join(r.dir, noneFile, "full"), 0o700))
+	r.begin(1, backend.Boot{Nothing: true})
+	if got := r.v.Unmet(); !slices.Equal(got, []string{NoStore}) {
+		t.Errorf("unmet: %q", got)
 	}
 }

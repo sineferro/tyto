@@ -12,14 +12,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/net/wire"
+	"github.com/sineferro/libhootl/redfish"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/platform/statekey"
-	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/roost/testing/build"
 	"github.com/sineferro/roost/testing/machines"
-	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/capability"
 	"github.com/sineferro/tyto/controller/update"
@@ -185,7 +185,7 @@ func (b *bmc) send(method, path, body string, who controller.Account) controller
 	b.t.Helper()
 	r := &controller.Request{Method: method, Path: path, Body: []byte(body), Header: []wire.Header{basic(who)}}
 	if method != "GET" {
-		if sets, ok := rfbody.Sets([]byte(body)); ok {
+		if sets, ok := redfish.ReadPatch([]byte(body)); ok {
 			r.Write = &controller.Write{Props: sets}
 		}
 	}

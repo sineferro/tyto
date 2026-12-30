@@ -12,7 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/testing/await"
 )
 
 const failsafe = 30 * time.Second
@@ -61,11 +62,7 @@ func splice(t *testing.T, clk clock.Clock, half time.Duration) *spliced {
 
 func (s *spliced) ended(t *testing.T) {
 	t.Helper()
-	select {
-	case <-s.done:
-	case <-time.After(failsafe):
-		t.Fatal("Splice did not return")
-	}
+	await.Within(t, s.done, "Splice to return")
 }
 
 // told is a driven clock that tells of each timer armed or stopped, and knows when the last was armed.
@@ -218,11 +215,7 @@ func TestSplice(t *testing.T) {
 			default:
 			}
 			clk.Advance(time.Second)
-			select {
-			case <-done:
-			case <-time.After(failsafe):
-				t.Fatal("Splice did not return")
-			}
+			await.Within(t, done, "Splice to return")
 			if _, err := sender.Read(make([]byte, 1)); err == nil || err == io.EOF {
 				t.Errorf("the other side read %v, not a reset", err)
 			}
@@ -337,11 +330,7 @@ func TestTable(t *testing.T) {
 		default:
 		}
 		done()
-		select {
-		case <-closed:
-		case <-time.After(failsafe):
-			t.Fatal("Close did not return")
-		}
+		await.Within(t, closed, "Close to return")
 		b, _ := pair(t)
 		if _, ok := tb.Add(b); ok {
 			t.Error("a closed table took a connection")

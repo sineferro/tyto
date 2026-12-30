@@ -54,7 +54,7 @@ func FuzzOperatorBody(f *testing.F) {
 	}
 	for _, r := range routes {
 		seed(r.path, r.body)
-		if r.body != "" && r.path != "/admin/v1/restore" {
+		if r.body != "" && !strings.HasPrefix(r.path, "/admin/v1/restore") {
 			for _, b := range strictRows(f, r.body) {
 				seed(r.path, b)
 			}

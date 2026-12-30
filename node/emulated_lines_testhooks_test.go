@@ -15,7 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/clock/clocktest"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
@@ -440,7 +441,7 @@ func TestEmulatedLines(t *testing.T) {
 func TestFrontPanelActs(t *testing.T) {
 	cfg := levelRig(t, "host")
 	cfg.RedfishAddr = testkit.Loopback()
-	clk := emutest.NewSpy(epoch)
+	clk := clocktest.NewSpy(epoch)
 	n, err := cfg.New(t, clk)
 	testkit.Must(t, err)
 	nodetest.Serving(t, n)

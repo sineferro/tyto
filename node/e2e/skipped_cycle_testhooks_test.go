@@ -11,11 +11,11 @@ import (
 	"strconv"
 	"testing"
 
-	proto "github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/tyto/testing/ipmiclient"
 )
 
 const (
@@ -80,7 +80,7 @@ func healthOf(t *testing.T, r *replay, part, health string) {
 }
 
 // cyclers are the ways to ask a controller for a power cycle: each says whether the answer to it is that all is well.
-func cyclers(l *lan, s *ipmiclient.Session, r *replay) map[string]func(t *testing.T) bool {
+func cyclers(l *lan, s *rmcptest.Session, r *replay) map[string]func(t *testing.T) bool {
 	over := func(method, path, body string) func(*testing.T) bool {
 		return func(t *testing.T) bool { return r.Fetch(t, method, path, body).Status/100 == 2 }
 	}
@@ -106,7 +106,7 @@ func TestSkippedCycle(t *testing.T) {
 	served := func(t *testing.T, act string) (*replay, map[string]func(*testing.T) bool) {
 		r := modelServed(t, levelRig(t, "stored", fanGuarded(act)...))
 		l := lanOf(t, r)
-		return r, cyclers(l, l.As(replayAccount, proto.PrivilegeAdministrator), r)
+		return r, cyclers(l, l.As(replayAccount, rmcp.PrivilegeAdministrator), r)
 	}
 	for _, way := range slices.Sorted(maps.Keys(cyclers(&lan{}, nil, nil))) {
 		t.Run(way, func(t *testing.T) {

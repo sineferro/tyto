@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/emulated"
@@ -137,6 +137,7 @@ func (d *dropping) Accept() (net.Conn, error) {
 }
 
 func TestEmulatedHMCStart(t *testing.T) {
+	t.Parallel()
 	t.Run("T-EMUC-065", func(t *testing.T) {
 		for name, bmc := range map[string]bool{"the HMC alone": false, "both": true} {
 			t.Run(name+": a process for each, in a directory of its own", func(t *testing.T) {
@@ -194,6 +195,7 @@ func TestEmulatedHMCStart(t *testing.T) {
 }
 
 func TestEmulatedHMCRelay(t *testing.T) {
+	t.Parallel()
 	t.Run("T-EMUC-067", func(t *testing.T) {
 		cfg, p := hmcRig(t, false)
 		e, procs := hmcUp(t, cfg, p, 1)
@@ -222,6 +224,17 @@ func TestEmulatedHMCRelay(t *testing.T) {
 			t.Error("the fault's request reached the HMC")
 		}
 		adminWant(t, e.n, 204, "POST", "/admin/v1/protocol/faults/clear", `{"all":true}`)
+		rl := e.n.lifeNow().relays[hmcID]
+		waitsFor := func(host string) {
+			rl.mu.Lock()
+			defer rl.mu.Unlock()
+			rl.host, rl.ready = host, "complete"
+		}
+		waitsFor("unbooted") // a computer that the machine lacks, so never booted
+		if code, body := nodetest.GetWith(t, addr, hmcPath, token); code != shut || body == hmcSaid || len(got) != 0 {
+			t.Errorf("before the computer that the relay waits for has booted = %d %q, want the BMC's own %d", code, body, shut)
+		}
+		waitsFor("")
 		procs["hmc"].Die()
 		awaitFailures(t, e.n, 1)
 		if code, body := nodetest.GetWith(t, addr, hmcPath, token); code != shut || body == hmcSaid {
@@ -232,6 +245,7 @@ func TestEmulatedHMCRelay(t *testing.T) {
 
 // An emulated controller that is lost runs nothing to reset: whoever asks is refused, and power brings it back.
 func TestEmulatedLostReset(t *testing.T) {
+	t.Parallel()
 	for id, bmc := range map[string]bool{"bmc": true, "hmc": false} {
 		t.Run(id, func(t *testing.T) {
 			body, count := `{"controller":"`+id+`"}`, 1
@@ -268,6 +282,7 @@ func TestEmulatedLostReset(t *testing.T) {
 }
 
 func TestEmulatedHMCActs(t *testing.T) {
+	t.Parallel()
 	t.Run("T-EMUC-068", func(t *testing.T) {
 		t.Run("a reset of one leaves the other running", func(t *testing.T) {
 			cfg, p := hmcRig(t, true)
@@ -369,6 +384,7 @@ func TestEmulatedHMCActs(t *testing.T) {
 }
 
 func TestEmulatedHMCLink(t *testing.T) {
+	t.Parallel()
 	linked := func(t *testing.T, p *qemutest.Program) (net.Conn, *bufio.Reader) {
 		t.Helper()
 		c, err := net.Dial("unix", filepath.Join(p.Root, "e", "node-1", "bmc", "link0.sock"))

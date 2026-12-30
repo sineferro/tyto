@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/ipmitable"
@@ -41,9 +42,10 @@ func (e *Controller) HostIPMI() *vm.IPMI {
 	return nil
 }
 
-// guestAsk is the host's request to its controller.
+// guestAsk is the request that the host's software makes, once: it may be to cycle the power, and the software asks again itself
+// where it wants to.
 func (e *Controller) guestAsk(ctx context.Context, netFn, lun, cmd uint8, data []byte) (uint8, []byte) {
-	r, err := e.request(ctx, emulated.Request{NetFn: netFn, LUN: lun, Cmd: cmd, Data: data})
+	r, err := e.request(ctx, emulated.Request{NetFn: netFn, LUN: lun, Cmd: cmd, Data: data, Once: true})
 	if err != nil {
 		return r.Code, nil
 	}
@@ -116,9 +118,8 @@ func (f *inflight) stop() {
 
 // asked is the request the machine took for the hold ask, asked for within the hold.
 func (e *Controller) asked(parent context.Context, computer string, ask uint64) (ipmitable.BootFlags, error) {
-	ctx, cancel := context.WithCancel(parent)
+	ctx, cancel := clock.WithTimeout(parent, e.node.Clock, machine.BIOSWait)
 	defer cancel()
-	defer e.node.Clock.AfterFunc(machine.BIOSWait, cancel).Stop()
 	flags, err := e.bootFlags(ctx)
 	if err == nil && !e.answer(computer, ask, controller.BootAsked(computer, flags)) {
 		err = errLateAsk
@@ -160,9 +161,8 @@ func (e *Controller) answer(computer string, ask uint64, b machine.Boot) (taken 
 // target of a request spent, and, where the firmware serves them, the boot information marked as handled. Flags the firmware
 // keeps are logged; an acknowledge it refuses is of no consequence.
 func (e *Controller) clear(parent context.Context, f ipmitable.BootFlags) {
-	ctx, cancel := context.WithCancel(parent)
+	ctx, cancel := clock.WithTimeout(parent, e.node.Clock, clearWait)
 	defer cancel()
-	defer e.node.Clock.AfterFunc(clearWait, cancel).Stop()
 	f.Valid, f.Device = false, 0
 	b := f.Bytes()
 	set := emulated.Request{NetFn: ipmitable.NetFnChassis, Cmd: cmdSetBootOptions,

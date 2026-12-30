@@ -10,7 +10,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller/ipmitable"
@@ -118,7 +118,7 @@ func (s *Sim) newBootOptions() error {
 	if s.writeRules != nil && s.writeRules.Behaviour != nil && s.ipmi.chassis.Computer != "" {
 		for _, system := range slices.Sorted(maps.Keys(s.writeRules.Systems)) {
 			if s.writeRules.Systems[system] == s.ipmi.chassis.Computer &&
-				s.rule(Place{system, overrideEnabled}, false).Class == WriteBound {
+				s.writeRules.Properties[Place{system, overrideEnabled}].Class == WriteBound {
 				s.ipmi.boot.system = system
 				break
 			}
@@ -529,7 +529,7 @@ func (s *Sim) disarm(do func(machine.Act)) {
 		return
 	}
 	for _, system := range slices.Sorted(maps.Keys(s.writeRules.Systems)) {
-		if s.rule(Place{system, overrideEnabled}, false).Class == WriteBound {
+		if s.writeRules.Properties[Place{system, overrideEnabled}].Class == WriteBound {
 			computer, snap := s.writeRules.Systems[system], s.m.View()
 			if _, stands := snap.Value(statekey.Region(computer, statekey.BootEnabled)); stands {
 				mode, _ := snap.Value(statekey.Region(computer, statekey.BootMode))

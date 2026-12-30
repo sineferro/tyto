@@ -14,9 +14,9 @@ concurrency:
   cancel-in-progress: true
 env:
   # The QEMU of emulation.yml.
-  QEMU_RELEASE: https://github.com/sineferro/qemu-build/releases/download/11.2.0-sineferro-4
-  QEMU_ARCHIVE: qemu-build-11.2.0-9702d56c4845-linux-x86_64.tar.xz
-  QEMU_SHA256: ad440035e63b06b65dce7eae25ccd03d1907ba6c110c2fb1dc8250684d92d163
+  QEMU_RELEASE: https://github.com/sineferro/qemu-build/releases/download/11.2.0-sineferro-5
+  QEMU_ARCHIVE: qemu-build-11.2.0-a525ab0a6254-linux-x86_64.tar.xz
+  QEMU_SHA256: b7f8ee1be27d0082170a98fd6c3f14cec7a6bd15e43403c3eb2af169bbc668dd
 jobs:
   cuckoo:
     name: cuckoo, ${{ matrix.source }}

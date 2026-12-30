@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
-	"github.com/sineferro/roost/wire"
 )
 
 // A client sets the mode of a card at its settings and reads it there at once. The mode is in effect after the last of its

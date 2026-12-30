@@ -10,9 +10,10 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sineferro/libhootl/files/jsondoc"
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/binding"
 	"github.com/sineferro/roost/platform/statekey"
-	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/roost/start/quantity"
 	"github.com/sineferro/tyto/machine/fw"
 )
@@ -42,7 +43,7 @@ func entries(rs []quantity.Resource) []entry {
 		if !mayHold(r.Body, "#SoftwareInventory.") {
 			continue
 		}
-		f, err := rfbody.Fields(r.Body, "/@odata.type", versionAt, "/RelatedItem", related0, related1)
+		f, err := jsondoc.Fields(r.Body, "/@odata.type", versionAt, "/RelatedItem", related0, related1)
 		typ, v, rel := f["/@odata.type"], f[versionAt], f[related0]
 		if err != nil || !strings.HasPrefix(typ.Text, "#SoftwareInventory.") || !v.IsText || v.Count != 1 ||
 			v.Text == "" || !rel.IsText || rel.Count != 1 || f["/RelatedItem"].Count != 1 || f[related1].Count != 0 {
@@ -138,7 +139,7 @@ func (b *Binding) firmware(hw *platform.Hardware, es []entry) error {
 		}
 		key := statekey.Slot(part, kinds[0], statekey.Active)
 		r := quantity.Row{Path: e.path, Pointer: versionAt, Controller: e.controller, Rule: quantity.FirmwareRule,
-			Source: quantity.SourceOf(key), Form: quantity.AsCaptured, Kind: quantity.Enum}
+			Source: quantity.SourceOf(key), Form: binding.AsCaptured, Kind: quantity.Enum}
 		switch rule, taken := rules[r.Place()]; {
 		case rule == quantity.StatedRule:
 			if !slices.Contains(b.Overridden, r) {

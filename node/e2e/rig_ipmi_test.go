@@ -13,13 +13,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/testing/ipmiclient"
 )
 
 // The rig of nodetest for IPMI, as this package's.
@@ -144,7 +144,7 @@ func patientOf(t *testing.T, r *replay) *nodetest.Patient {
 }
 
 // adds is an Add SEL Entry of a record in hex, with the code wanted, and gives the id.
-func (l *lan) adds(what string, s *ipmiclient.Session, code uint8, record string) uint16 {
+func (l *lan) adds(what string, s *rmcptest.Session, code uint8, record string) uint16 {
 	l.T.Helper()
 	b, err := hex.DecodeString(record)
 	testkit.Must(l.T, err)
@@ -156,19 +156,19 @@ func (l *lan) adds(what string, s *ipmiclient.Session, code uint8, record string
 }
 
 // chassis is runs of a Chassis command.
-func (l *lan) chassis(what string, s *ipmiclient.Session, code, command uint8, data ...byte) []byte {
+func (l *lan) chassis(what string, s *rmcptest.Session, code, command uint8, data ...byte) []byte {
 	l.T.Helper()
 	return l.Answers(what, s, code, ipmitable.NetFnChassis, command, data...)
 }
 
 // clears is a Clear SEL under a reservation, with the code wanted.
-func (l *lan) clears(what string, s *ipmiclient.Session, code uint8, reservation []byte) {
+func (l *lan) clears(what string, s *rmcptest.Session, code uint8, reservation []byte) {
 	l.T.Helper()
 	l.Answers(what, s, code, storageFn, clearEntries, append(bytes.Clone(reservation), 'C', 'L', 'R', 0xaa)...)
 }
 
 // enrols makes an enabled operator over IPMI.
-func (l *lan) enrols(s *ipmiclient.Session, id uint8, a controller.Account) {
+func (l *lan) enrols(s *rmcptest.Session, id uint8, a controller.Account) {
 	l.T.Helper()
 	l.Runs("a name", s, 0, setUserName, nameRequest(id, a.UserName)...)
 	l.Runs("its password", s, 0, setUserPassword, setting(id, a.Password)...)
@@ -177,7 +177,7 @@ func (l *lan) enrols(s *ipmiclient.Session, id uint8, a controller.Account) {
 }
 
 // records are those of the log, each read whole by the id that the one before gives, in hex.
-func (l *lan) records(s *ipmiclient.Session) []string {
+func (l *lan) records(s *rmcptest.Session) []string {
 	l.T.Helper()
 	if l.logInfo(s).entries == 0 {
 		l.Answers("the first of an empty log", s, 0xcb, storageFn, getLogEntry, 0, 0, 0, 0, 0, 0xff)
@@ -195,13 +195,13 @@ func (l *lan) records(s *ipmiclient.Session) []string {
 	return out
 }
 
-func (l *lan) reserves(s *ipmiclient.Session) []byte {
+func (l *lan) reserves(s *rmcptest.Session) []byte {
 	l.T.Helper()
 	return l.Answers("a reservation", s, 0, storageFn, reserveLog)
 }
 
 // revision is the firmware revision of Get Device ID.
-func (l *lan) revision(s *ipmiclient.Session) [2]byte {
+func (l *lan) revision(s *rmcptest.Session) [2]byte {
 	l.T.Helper()
 	got := l.Runs("Get Device ID", s, 0, getDeviceID)
 	if len(got) < 11 {
@@ -211,17 +211,17 @@ func (l *lan) revision(s *ipmiclient.Session) [2]byte {
 }
 
 // sets has the administrator's session set a parameter, which must be answered with the completion code.
-func (l *lan) sets(what string, s *ipmiclient.Session, code, number uint8, data ...byte) {
+func (l *lan) sets(what string, s *rmcptest.Session, code, number uint8, data ...byte) {
 	l.T.Helper()
 	l.Answers(what, s, code, ipmitable.NetFnTransport, setLAN, append([]byte{0x0e, number}, data...)...)
 }
 
-func (l *lan) setsFlags(what string, s *ipmiclient.Session, first, device byte) {
+func (l *lan) setsFlags(what string, s *rmcptest.Session, first, device byte) {
 	l.T.Helper()
 	l.chassis(what, s, 0, setBootOptions, bootFlags, first, device, 0, 0, 0)
 }
 
-func (l *lan) wantChassis(what string, s *ipmiclient.Session, want ...byte) {
+func (l *lan) wantChassis(what string, s *rmcptest.Session, want ...byte) {
 	l.T.Helper()
 	if got := l.chassis(what, s, 0, chassisStatus); !bytes.Equal(got, want) {
 		l.T.Errorf("%s: the chassis status is % x, want % x", what, got, want)
@@ -229,12 +229,12 @@ func (l *lan) wantChassis(what string, s *ipmiclient.Session, want ...byte) {
 }
 
 // wantFlags checks the first two bytes of the boot flags, which are all that say anything here.
-func (l *lan) wantFlags(what string, s *ipmiclient.Session, first, device byte) {
+func (l *lan) wantFlags(what string, s *rmcptest.Session, first, device byte) {
 	l.T.Helper()
 	l.wantOption(what, s, bootFlags, first, device, 0, 0, 0)
 }
 
-func (l *lan) wantRecords(what string, s *ipmiclient.Session, want ...string) {
+func (l *lan) wantRecords(what string, s *rmcptest.Session, want ...string) {
 	l.T.Helper()
 	if got := l.records(s); !slices.Equal(got, want) {
 		l.T.Errorf("%s the records are\n%s\nwant\n%s", what, strings.Join(got, "\n"), strings.Join(want, "\n"))

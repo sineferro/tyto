@@ -139,6 +139,7 @@ func TestBMCReplaced(t *testing.T) {
 
 // The address that is drawn is none that another part has: neither one that it started with nor one that it was given since.
 func TestBMCAddressDrawnApart(t *testing.T) {
+	t.Parallel()
 	drawn := func(r *replay) string {
 		t.Helper()
 		adminWant(t, r.n, 204, "POST", replaceAt, `{"component":"bmc","serial":"B-1"}`)
@@ -161,6 +162,7 @@ func TestBMCAddressDrawnApart(t *testing.T) {
 
 // The numbers of a new BMC as an operator states them, and what is refused.
 func TestBMCNumbersStated(t *testing.T) {
+	t.Parallel()
 	bmcNIC := nodetest.TheOnlyLAN
 	body := func(serial, path, name, text string) string {
 		return fmt.Sprintf(`{"component":"bmc","serial":%q,"resources":{%q:{%q:%q}}}`, serial, path, name, text)
@@ -243,6 +245,7 @@ func TestNumbersRefusedAlike(t *testing.T) {
 
 // A manager whose numbers are its own shows those of the new one, and the first one's serial number brings the first's back.
 func TestBMCOwnNumbers(t *testing.T) {
+	t.Parallel()
 	const own = "0b8f2c1d-4e5a-4b6c-9d7e-8f9a0b1c2d3e"
 	r := partedRun(t, machines.Replace(countedFile,
 		strings.ToUpper(unitUUID)+", SerialNumber: N/A", own+", SerialNumber: SYN-BMC-0001"))
@@ -337,6 +340,7 @@ func TestBMCOutAndBack(t *testing.T) {
 
 // The schedule takes the act, the changes tell of it, and each node of several gets numbers of its own.
 func TestBMCReplacedByScheduleOnNodes(t *testing.T) {
+	t.Parallel()
 	r := partedRun(t)
 	before := adminRead[operator.MachineState](t, r.n, "machine").Seq
 	adminWant(t, r.n, 200, "POST", "/admin/v1/schedule/add", `{"after":"1s","act":"machine-replace","body":`+theBMC+`}`)
@@ -379,6 +383,7 @@ func TestBMCReplacedByScheduleOnNodes(t *testing.T) {
 // What clients changed of who may log in goes with the BMC, at whatever level the node is, and one that is out is out at the
 // level that the node is moved to.
 func TestBMCAccountsAndLevels(t *testing.T) {
+	t.Parallel()
 	r, made, changed, _ := ipmiWritten(t, &guardedBuffer{}, "L1", "L2")
 	adminWant(t, r.n, 204, "POST", removeAt, theBMC)
 	adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"b2"}`)
@@ -415,6 +420,7 @@ func TestBMCAccountsAndLevels(t *testing.T) {
 
 // A controller behind the BMC is a part too: out, the BMC answers for it that it is not ready, and goes on itself.
 func TestRelayedControllerOut(t *testing.T) {
+	t.Parallel()
 	r := modelServed(t, levelRig(t, "relay"))
 	const behind = "/redfish/v1/Systems/Board_0/Processors/Accel_1"
 	const ctl = `{"component":"relayctl"}`
@@ -533,6 +539,7 @@ func TestRelayedControllerReplacedWhileDown(t *testing.T) {
 
 // What a controller that the node serves nothing of at its bundle holds is aside, and another in its place has none there either.
 func TestDarkControllerReplaced(t *testing.T) {
+	t.Parallel()
 	r := modelServed(t, levelRig(t, "pair", farLogged()...))
 	moves := func(bundle string) {
 		t.Helper()
@@ -556,6 +563,7 @@ func TestDarkControllerReplaced(t *testing.T) {
 // A BMC whose image is on a part of its own is lost with that part, and boots again with another in the place of it: it is the
 // same BMC, with its settings.
 func TestImagePartReplaced(t *testing.T) {
+	t.Parallel()
 	const hw = "platforms/counted/hardware.yaml"
 	r := partedRun(t, machines.Replace(hw, "  bmc: {kind: bmc}\n",
 		"  bmc: {kind: bmc}\n  chip: {kind: flash, firmware: [image]}\n"),
@@ -589,6 +597,7 @@ func TestImagePartReplaced(t *testing.T) {
 // A BMC that no row knows is the first one or another, as any part is, and what it is given before the first boot is set up only
 // while it is the first.
 func TestBMCOfTheBaseline(t *testing.T) {
+	t.Parallel()
 	const second, setUp, later = "SYN-BMC-0002", "02:00:5E:00:40:01", "02:00:5E:00:40:02"
 	nic := nodetest.TheOnlyLAN
 	served := func(t *testing.T) *replay {
@@ -669,6 +678,7 @@ func TestBMCOfTheBaseline(t *testing.T) {
 
 // The numbers of a BMC are its own at another bundle too, where other places show them, and so is what it started with.
 func TestBMCNumbersAcrossLevels(t *testing.T) {
+	t.Parallel()
 	const file, root, managers = "machines/levels.yaml", "/redfish/v1", "/redfish/v1/Managers"
 	const setUp, other = "5e0c7a51-6d3e-4f82-9a17-c45e08d1f36b", "4d1c7a51-6d3e-4f82-9a17-c45e08d1f36b"
 	const at, nics = managers + "/Self", managers + "/Self/EthernetInterfaces"
@@ -737,6 +747,7 @@ func TestBMCNumbersAcrossLevels(t *testing.T) {
 
 // An act that the machine refuses takes nothing from a BMC: the flags that IPMI set, which a loss of power ends, stand.
 func TestRefusedActKeepsBootFlags(t *testing.T) {
+	t.Parallel()
 	r := modelServed(t, levelRig(t, "host", machines.Replace("platforms/host/hardware.yaml", "power:\n",
 		"components:\n  bmc: {kind: bmc}\npower:\n")))
 	l := lanOf(t, r)

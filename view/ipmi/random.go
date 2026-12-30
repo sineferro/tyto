@@ -10,7 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 
-	"github.com/sineferro/tyto/internal/rmcp"
+	"github.com/sineferro/libhootl/net/rmcp"
 )
 
 // stream is where every id, random number and initialization vector comes from: the same bytes for the same seed, and the

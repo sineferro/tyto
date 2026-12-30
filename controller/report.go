@@ -10,9 +10,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/platform/statekey"
-	"github.com/sineferro/tyto/internal/nodeclock"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -54,7 +53,7 @@ type Reports struct {
 }
 
 // halted is the instant a halt pauses to, which no clock reaches.
-var halted = nodeclock.Last.Add(time.Second)
+var halted = clock.Last.Add(time.Second)
 
 type entry struct {
 	Entry
@@ -188,7 +187,7 @@ func (r *Reports) follow() {
 			}
 		}
 		r.lit(was, b.At)
-		r.seq = b.Events[len(b.Events)-1].Seq
+		r.seq = b.Last()
 	}
 	r.seen = r.clk.Now()
 }

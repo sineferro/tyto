@@ -317,6 +317,7 @@ func settable() []machines.Change {
 // A client's own setting of an address is over the hardware's, as one of a real controller, until the hardware is given
 // another.
 func TestIdentityUnderSetting(t *testing.T) {
+	t.Parallel()
 	at := nodetest.TheOnlyLAN
 	r := modelServed(t, levelRig(t, "counted", settable()...))
 	sets := func(mac string) {
@@ -334,9 +335,16 @@ func TestIdentityUnderSetting(t *testing.T) {
 	sets("02:00:5E:00:70:02")
 }
 
+// modelled are the changes of boarded, and one that lets a client write the model of the BMC, which the schema has read-only.
+func modelled() []machines.Change {
+	return append(boarded(), machines.Replace(countedSet, "stored-settings: {resources: [/redfish/v1/Managers/1]}",
+		"stored-settings: {resources: [/redfish/v1/Managers/1], pointers: [{pointer: /Model, kind: string}]}"))
+}
+
 // So it is at a place without a row that repeats a part's number.
 func TestIdentityUnderSettingOfCopy(t *testing.T) {
-	r := modelServed(t, levelRig(t, "counted", boarded()...))
+	t.Parallel()
+	r := modelServed(t, levelRig(t, "counted", modelled()...))
 	if got := r.Fetch(t, "PATCH", countedBMC, `{"Model":"a client's"}`); got.Status/100 != 2 {
 		t.Fatalf("a client's PATCH = %d", got.Status)
 	}
@@ -348,6 +356,7 @@ func TestIdentityUnderSettingOfCopy(t *testing.T) {
 // Two parts whose serial numbers the capture has alike have one, by either's path and at a place without a row. A UUID that two
 // have alike is each one's own, and a place without a row that shows it follows neither.
 func TestIdentityOfTwoParts(t *testing.T) {
+	t.Parallel()
 	const file, set = "machines/integrity.yaml", "platforms/integrity/controllers/bmc/L1.yaml"
 	const uuid, next = "2b0c7a51-6d3e-4f82-9a17-c45e08d1f36b", "5e0c7a51-6d3e-4f82-9a17-c45e08d1f36b"
 	const accel, card, box = "/redfish/v1/Systems/1/Processors/Accel1", "/redfish/v1/Chassis/1/NetworkAdapters/Nic1",
@@ -370,6 +379,7 @@ func TestIdentityOfTwoParts(t *testing.T) {
 
 // A number of a place goes from level to level with the machine, as a part's does.
 func TestIdentityAcrossLevels(t *testing.T) {
+	t.Parallel()
 	r := modelServed(t, levelRig(t, "levels", listing(0, nic{"a", `, MACAddress: "02:00:5E:00:10:01"`})...))
 	patched(t, r, ofResource(nicsAt+"/a", "mac", "02:00:5E:00:40:01"))
 	for _, bundle := range []string{"b2", "b1"} {
@@ -383,6 +393,7 @@ func TestIdentityAcrossLevels(t *testing.T) {
 
 // The addresses of a card follow one of them, by whichever name it is given.
 func TestIdentityOfCard(t *testing.T) {
+	t.Parallel()
 	for name, body := range map[string]string{"the part": `{"parts":{"nic1":{"mac.P1":"02:00:5E:00:30:01"}}}`,
 		"a path": ofResource("/redfish/v1/Systems/1/EthernetInterfaces/P1", "mac", "02:00:5E:00:30:01")} {
 		t.Run(name, func(t *testing.T) {

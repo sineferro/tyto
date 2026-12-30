@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/sineferro/libhootl/testing/await"
 	"github.com/sineferro/tyto/machine/backend"
 )
 
@@ -37,7 +38,7 @@ func TestEndOrphansRefused(t *testing.T) {
 			return syscall.Kill(pid, s)
 		})
 	}()
-	within(t, ended, "the end, with a child that refuses its kill,")
+	await.Within(t, ended, "the end, with a child that refuses its kill,")
 	if got := children(); !slices.Equal(got, []int{refuses}) {
 		t.Errorf("the children %v are left, want %d alone", got, refuses)
 	}
@@ -56,7 +57,7 @@ func TestProgramConsoleHeldOpen(t *testing.T) {
 		defer close(ended)
 		h.order(backend.Kill)
 	}()
-	within(t, ended, "the program's end")
+	await.Within(t, ended, "the program's end")
 }
 
 // limited has this process open no file more until the test's end or the call of what it returns.
@@ -79,7 +80,7 @@ func TestProgramNoFiles(t *testing.T) {
 	restore := limited(t)
 	h.order(backend.Handover)
 	restore()
-	if got, want := within(t, h.crashes, "the crash"), "it could not be run: too many open files"; got != want {
+	if got, want := await.Within(t, h.crashes, "the crash"), "it could not be run: too many open files"; got != want {
 		t.Errorf("it ended with %q, want %q", got, want)
 	}
 }

@@ -3,8 +3,8 @@
 package controller
 
 import (
+	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/roost/platform/profile"
-	"github.com/sineferro/roost/wire"
 )
 
 // Resource is one captured answer, served as it was recorded.

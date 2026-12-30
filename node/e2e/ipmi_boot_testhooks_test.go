@@ -109,6 +109,7 @@ func TestIPMIBootSetAtItsEnd(t *testing.T) {
 // A stale surface shows the boot options that it went stale with, and a write reaches the controller, whose other surface shows
 // it.
 func TestIPMIBootStale(t *testing.T) {
+	t.Parallel()
 	life := machines.Replace(bootSet, "capabilities:\n",
 		"capabilities:\n  surface-life: {ipmi: {restart: 30s}, redfish: {restart: 45s}}\n")
 	for set, redfish := range map[string]struct{ as, shows string }{"{}": {"Once Hdd UEFI", "Once Pxe UEFI"},

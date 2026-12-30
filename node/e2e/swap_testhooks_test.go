@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/roost/testing/machines"
-	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller/update"
 )
 
@@ -49,6 +49,7 @@ func TestBMCExchangedWhileFlashing(t *testing.T) {
 
 // What a BMC put off, and what an operator had it put off next, go with it: neither comes with the computer's next power cycle.
 func TestBMCReplacedBelieves(t *testing.T) {
+	t.Parallel()
 	m := machines.CraftedNamed(t, "desync", machines.Replace("platforms/desync/hardware.yaml", "power:\n",
 		"components:\n  bmc: {kind: bmc}\npower:\n"))
 	r := firstModelled(t, m)
@@ -79,6 +80,7 @@ func TestBMCReplacedBelieves(t *testing.T) {
 
 // What the load on a controller left goes with it, whatever acts the ladder says end it.
 func TestControllerReplacedUnderLoad(t *testing.T) {
+	t.Parallel()
 	const ladder = "{refusing: {when: {requests: 2, within: 1h}}, clears: [manager-reset]}"
 	for id, c := range map[string]struct{ part, path string }{
 		"bmc":       {"bmc", root},

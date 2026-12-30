@@ -14,7 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/api/endpoint"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/start/admission"
 	"github.com/sineferro/roost/start/importer"
 	"github.com/sineferro/roost/testing/admitted"
@@ -43,8 +44,8 @@ func startErr(t *testing.T, m *machines.M, bundle string, on ...string) error {
 // bound is what Bind says of a start already resolved: nil when its node binds.
 func bound(t *testing.T, res *admission.Resolved) error {
 	t.Helper()
-	nodes, err := Bind(res, Config{RedfishAddr: testkit.Loopback(), AdminAddr: testkit.Loopback(),
-		IPMIAddr: testkit.Loopback(), AdminToken: adminSecret},
+	nodes, err := Bind(res, Config{RedfishAddr: testkit.Loopback(),
+		Admin: endpoint.Config{Address: testkit.Loopback(), Token: adminSecret}, IPMIAddr: testkit.Loopback()},
 		Replicas{Count: 1}, clock.NewDriven(epoch))
 	for _, n := range nodes {
 		n.Close()
@@ -136,8 +137,8 @@ func TestCheckAgreesWithBind(t *testing.T) {
 // A start that Resolve did not make is no start: Check and Bind refuse it, and a Resolved holds nothing a caller could set.
 func TestCheckRefusesWhatResolveDidNotMake(t *testing.T) {
 	t.Parallel()
-	cfg := Config{RedfishAddr: testkit.Loopback(), AdminAddr: testkit.Loopback(),
-		IPMIAddr: testkit.Loopback(), AdminToken: adminSecret}
+	cfg := Config{RedfishAddr: testkit.Loopback(), Admin: endpoint.Config{Address: testkit.Loopback(), Token: adminSecret},
+		IPMIAddr: testkit.Loopback()}
 	for name, res := range map[string]*admission.Resolved{"none": nil, "a zero one": {}} {
 		if err := Check(res); !errors.Is(err, ErrConfig) {
 			t.Errorf("%s: Check = %v, want ErrConfig", name, err)
@@ -243,7 +244,7 @@ func TestNewRefusedStops(t *testing.T) {
 	}{
 		"a test CA for a node that attests nothing": {func(c *Config) { c.TestCA = ca }, ErrTestCA},
 		"a Redfish address that is taken":           {func(c *Config) { c.RedfishAddr = taken.Addr().String() }, ErrListen},
-		"an admin address that is taken":            {func(c *Config) { c.AdminAddr = taken.Addr().String() }, ErrListen},
+		"an admin address that is taken":            {func(c *Config) { c.Admin.Address = taken.Addr().String() }, ErrListen},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := modelledCfg(t, m, m.Bundles(t)[0])

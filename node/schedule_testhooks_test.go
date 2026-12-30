@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"
 )
@@ -113,7 +113,6 @@ func TestScheduleLevelBarrier(t *testing.T) {
 			move := scheduled(t, r.n, "1m", "level", `{"bundle":"b2"}`)
 			waiting := r.clk.Waiters()
 			c, req := wireClient(t, r.n.RedfishAddr().String()), r.Request("GET", levelsHost+"?$select=Id", r.Extra)
-			req.Once = true
 			ctx, cancel := context.WithCancel(context.Background())
 			gone := make(chan struct{})
 			go func() {

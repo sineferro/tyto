@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/libhootl/net/rmcp"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/rmcp"
 	"github.com/sineferro/tyto/node/nodetest"
 )
 

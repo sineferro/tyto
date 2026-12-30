@@ -14,12 +14,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
-	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/testing/ipmiclient"
 )
 
 const (
@@ -67,13 +67,13 @@ func (h *hosted) ipmiTime() time.Time {
 	at := h.n.IPMIAddr()
 	conn, err := net.Dial(at.Network(), at.String())
 	testkit.Must(h.t, err)
-	c := ipmiclient.New(conn, clock.NewDriven(time.Unix(0, 0)), []byte("console"))
+	c := rmcptest.New(conn, clock.NewDriven(time.Unix(0, 0)), []byte("console"))
 	c.Fence = true
 	ctx, cancel := context.WithTimeout(h.t.Context(), failsafe)
 	defer cancel()
 	defer c.Close()
-	suite, _ := ipmi.LookupSuite(17)
-	s, err := c.Login(ctx, ipmiclient.Login{Suite: suite, Role: 0x15, User: h.account.UserName, Password: h.account.Password})
+	suite, _ := rmcp.LookupSuite(17)
+	s, err := c.Login(ctx, rmcptest.Login{Suite: suite, Role: 0x15, User: h.account.UserName, Password: h.account.Password})
 	if err != nil {
 		h.t.Fatalf("the IPMI login: %v", err)
 	}

@@ -23,10 +23,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/testing/await"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
 )
 
 const monitorBound = 10 * time.Second
+
+// monitorArm is the timer that each command of the monitor arms: the client looks once more in the rest of monitorBound.
+const monitorArm = monitorBound - 200*time.Millisecond
 
 // greetBound is how long the monitor's greeting may take.
 const greetBound = time.Minute
@@ -386,7 +390,7 @@ func TestConsoleFile(t *testing.T) {
 		t.Cleanup(release) // before the controller's Close, which waits for the reader it holds
 		f := r.running(c)
 		f.Write("first words\n")
-		await(t, first, "the first words")
+		await.Within(t, first, "the first words")
 		f.Write("last words\n")
 		f.Sync()
 		waits := r.clk.Armed(lastWords)
@@ -462,7 +466,7 @@ func TestConsoleFile(t *testing.T) {
 		t.Cleanup(release)
 		f := r.running(c)
 		f.Write("first words\n")
-		await(t, first, "the first words")
+		await.Within(t, first, "the first words")
 		f.Write("last words\n")
 		f.Sync()
 		waits := r.clk.Armed(lastWords)
@@ -498,11 +502,7 @@ func lostAndHeld(t *testing.T, with func(*Config)) (r *rig, c *Controller, f *qe
 	c.Reset()
 	f.Await("system_reset")
 	r.clk.Advance(monitorBound)
-	select {
-	case <-losing:
-	case <-time.After(failsafe):
-		t.Fatal("the hung monitor was not lost")
-	}
+	await.Within(t, losing, "the loss of the hung monitor")
 	return r, c, f, release
 }
 
@@ -539,22 +539,14 @@ func TestLoss(t *testing.T) {
 			f := r.start(c)
 			returned := make(chan struct{})
 			go func() { c.Reset(); close(returned) }()
-			select {
-			case <-returned:
-			case <-time.After(failsafe):
-				t.Fatal("Reset did not return while the monitor hung")
-			}
+			await.Within(t, returned, "Reset to return while the monitor hangs")
 			f.Await("system_reset")
 			r.noWord()
 			r.clk.Advance(monitorBound)
 			if w := r.word(); w.Kind != Lost {
 				t.Fatalf("told %+v", w.Word)
 			}
-			select {
-			case <-f.Gone:
-			case <-time.After(failsafe):
-				t.Fatal("the process is not gone")
-			}
+			await.Within(t, f.Gone, "the end of the process")
 			if f.Alive() {
 				t.Error("the process runs")
 			}
@@ -605,11 +597,7 @@ func TestLoss(t *testing.T) {
 				if w := r.word(); w.Kind != Lost {
 					t.Fatalf("told %+v", w.Word)
 				}
-				select {
-				case <-rebuilt:
-				case <-time.After(failsafe):
-					t.Fatal("the storage was not built again")
-				}
+				await.Within(t, rebuilt, "the storage built again")
 				if f.Alive() || contains(string(readFile(t, flash)), "the firmware's own") {
 					t.Error("the storage was not built again once the lost process was gone")
 				}
@@ -649,11 +637,7 @@ func TestLoss(t *testing.T) {
 				f.Await("system_reset")
 				ended := make(chan struct{})
 				go func() { way.end(c); close(ended) }()
-				select {
-				case <-f.Gone:
-				case <-time.After(failsafe):
-					t.Fatal("the process is not gone")
-				}
+				await.Within(t, f.Gone, "the end of the process")
 				if way.name == "a stop" {
 					r.start(c)
 				}
@@ -704,12 +688,12 @@ func TestLoss(t *testing.T) {
 					r := newRig(t)
 					c := r.open(recipe(30 * time.Minute))
 					r.prog.Configure(r.prog.Path, way.conf)
-					asked := r.clk.Armed(monitorBound)
+					asked := r.clk.Armed(monitorArm)
 					c.Start()
 					f := r.prog.Next()
 					f.Await("cont")
 					if way.conf.Hang != "" {
-						r.clk.AwaitArms(t, monitorBound, asked+1)
+						r.clk.AwaitArms(t, monitorArm, asked+1)
 						r.clk.Advance(monitorBound)
 					}
 					if w := r.word(); w.Kind != Lost {
@@ -892,11 +876,7 @@ func TestTeller(t *testing.T) {
 			g.c.Close()
 			close(closed)
 		}()
-		select {
-		case <-closed:
-		case <-time.After(failsafe):
-			t.Fatal("Close did not return")
-		}
+		await.Within(t, closed, "Close to return")
 		if !awaited.Load() {
 			t.Fatal("Close returned without waiting for the teller")
 		}

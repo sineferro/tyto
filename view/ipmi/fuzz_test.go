@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/internal/rmcp"
+	"github.com/sineferro/libhootl/net/rmcp"
 	view "github.com/sineferro/tyto/view/ipmi"
 )
 

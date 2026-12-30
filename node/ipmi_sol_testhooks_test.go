@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	proto "github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/libhootl/net/rmcp"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/node/nodetest"
@@ -20,10 +20,11 @@ import (
 
 // A life that ended sends nothing more and waits for nothing, whether its context or its door says so.
 func TestIPMISerialLeft(t *testing.T) {
+	t.Parallel()
 	r := modelServed(t, levelRig(t, "levels", append(nodetest.WithAccounts("levels"), machines.Replace(
 		"platforms/levels/controllers/bmc/L1.yaml", "stated:", "ipmi: {sol: {}}\nstated:"))...))
 	c := lanOf(t, r)
-	c.Activates("as opened", c.As(replayAccount, proto.PrivilegeAdministrator))
+	c.Activates("as opened", c.As(replayAccount, rmcp.PrivilegeAdministrator))
 	l := r.n.lifeNow()
 	left := func(what string, ctx context.Context) {
 		t.Helper()
@@ -44,6 +45,7 @@ func TestIPMISerialLeft(t *testing.T) {
 
 // A stale console shows as much of what it had as the machine still keeps, from where that starts, and never what came after.
 func TestIPMIStaleConsole(t *testing.T) {
+	t.Parallel()
 	r := modelServed(t, levelRig(t, "surface", serialOf("")...))
 	const kept, end = 64 << 10, 1000
 	text := strings.Repeat("0123456", (end+kept)/7+1)
@@ -76,6 +78,7 @@ func TestIPMIStaleConsole(t *testing.T) {
 
 // The status says what serial over LAN is served with, and whose that is.
 func TestIPMISerialRows(t *testing.T) {
+	t.Parallel()
 	rows := func(n *Node) (out []string) {
 		for _, s := range n.Validity().Source {
 			if name, ok := strings.CutPrefix(s.Name, "IPMI SOL "); ok {
@@ -108,7 +111,7 @@ func TestIPMISerialRows(t *testing.T) {
 	}
 	snap := snapshotOf(t, r.n)
 	l := lanOf(t, r)
-	s := l.As(replayAccount, proto.PrivilegeAdministrator)
+	s := l.As(replayAccount, rmcp.PrivilegeAdministrator)
 	l.Answers("the retries", s, 0, ipmitable.NetFnTransport, setSerial, 1, 4, 2, 10)
 	changed := slices.Clone(defaults)
 	changed[6] = "retries=2 client"

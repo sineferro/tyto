@@ -33,12 +33,14 @@ func TestAbsentCaptures(t *testing.T) {
 	t.Parallel()
 	var list strings.Builder
 	list.WriteString("[{machine: stage}")
+	var gone []string
 	for i := 1; i < 16; i++ {
 		fmt.Fprintf(&list, ", {sanitized: far%d, unit: u%d}", i, i)
+		gone = append(gone, fmt.Sprintf("/captures/%d", i))
 	}
 	report, err := CheckRoost(t.Context(), machines.Crafted(t,
 		machines.Replace(setOf("stage"), listed, "captures: "+list.String()+"]")))
-	if want := []string{setOf("stage") + " names a capture this checkout does not hold"}; err != nil ||
+	if want := []string{setOf("stage") + " lists what is not in captures/sanitized: " + strings.Join(gone, ", ")}; err != nil ||
 		!slices.Equal(report, want) {
 		t.Errorf("CheckRoost = %v, %v; want it taken, %v listed", report, err, want)
 	}
@@ -160,7 +162,8 @@ func TestCaptureEntriesAreChecked(t *testing.T) {
 		})
 		t.Run("an entry the checkout does not hold is listed, and the rest is checked", func(t *testing.T) {
 			report, err := CheckRoost(t.Context(), heldStage(t, "[{sanitized: stagecap}, {sanitized: gone, unit: u1}]"))
-			if want := set + " names a capture this checkout does not hold"; err != nil || len(report) != 1 || report[0] != want {
+			want := set + " lists what is not in captures/sanitized: /captures/1"
+			if err != nil || len(report) != 1 || report[0] != want {
 				t.Errorf("CheckRoost = %v, %v; want it taken, %q listed", report, err, want)
 			}
 		})

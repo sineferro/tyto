@@ -12,11 +12,10 @@ import (
 	"slices"
 	"time"
 
-	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/redfish"
 	"github.com/sineferro/roost/platform/statekey"
-	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/tyto/controller/ipmitable"
-	"github.com/sineferro/tyto/internal/rmcp"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -86,7 +85,7 @@ type SavedAccount struct {
 	Size   uint8
 	Access *uint8 // the bits of its access over IPMI, nil for those an account is made with
 	// Level is the highest level of a user made over IPMI where IPMI's users are a table of their own. It has no role.
-	Level ipmi.Privilege
+	Level rmcp.Privilege
 	NoSOL bool // it may not activate serial over LAN
 }
 
@@ -156,8 +155,8 @@ func (s *Sim) save(whole bool) Durable {
 }
 
 // Restore replaces the controller's durable state with d, whole, or refuses it and changes nothing. A value is
-// taken only as a PATCH would take it, and the report entries only as the controller's whole set. d holds no update and no
-// Task, so those the controller has end. It must not be called from within a request.
+// taken only as a PATCH would take it, or null where an action alone sets it, and the report entries only as the controller's
+// whole set. d holds no update and no Task, so those the controller has end. It must not be called from within a request.
 func (s *Sim) Restore(d Durable) error {
 	p, err := s.Prepare(d)
 	if err != nil {
@@ -166,6 +165,25 @@ func (s *Sim) Restore(d Durable) error {
 	s.Restoring()
 	s.Commit(p)
 	return nil
+}
+
+// Salvage is Restore of the state of a controller that crashed: a stored value that this one could not hold does not cost it the
+// rest, but is left out. It gives the places of those. It must not be called from within a request.
+func (s *Sim) Salvage(d Durable) (left []Place, err error) {
+	if s.writeRules != nil {
+		d.Store = slices.DeleteFunc(slices.Clone(d.Store), func(k StoredValue) bool {
+			c, _ := s.collected(k.Path)
+			if c != nil || s.shows.owns(k.Place) {
+				return false // judged with the others of its collection, or not stored at all
+			}
+			if _, takes := s.storable(k); takes {
+				return false
+			}
+			left = append(left, k.Place)
+			return true
+		})
+	}
+	return left, s.Restore(d)
 }
 
 // Fit is d, saved by a controller of another level, with only what this controller can take of its moves, of which one of a
@@ -371,8 +389,9 @@ func (s *Sim) present(sv *ServiceCertificate) {
 // Certificate is what the controller's service presents to a new connection; nil for the node's own.
 func (s *Sim) Certificate() *tls.Certificate { return s.presented.Load() }
 
-// restorable is ks as the store holds them, or ErrDurable for one a PATCH could not have stored. An object, which a store once
-// held for one that a PATCH gave without a member, is its members: whole it would hide any other that is kept.
+// restorable is ks as the store holds them, or ErrDurable for one that neither a PATCH nor an action could have stored. An
+// object, which a store once held for one that a PATCH gave without a member, is its members: whole it would hide any other
+// that is kept.
 func (s *Sim) restorable(ks []StoredValue) ([]StoredValue, error) {
 	seen := map[Place]bool{}
 	var store []StoredValue
@@ -384,22 +403,13 @@ func (s *Sim) restorable(ks []StoredValue) ([]StoredValue, error) {
 			store = append(store, StoredValue{Place: k.Place, Value: slices.Clone(k.Value)})
 			continue
 		}
-		setting := s.setting(k.Place)
-		p := s.rule(k.Place, setting)
-		res, held := s.src.Captured(k.Path)
-		kept := p.Class == WriteStored || p.Class == WriteActed
-		if !kept || p.ReadOnly || seen[k.Place] || !held || res.Status/100 != 2 ||
-			p.Class == WriteStored && !Allows(res.Header, http.MethodPatch) || len(k.Value) > maxValue ||
-			len(bytes.Trim(k.Value, ws)) != len(k.Value) || !rfbody.Settable(k.Value) || !lands(res.Body, k.Pointer) {
-			return nil, ErrDurable
-		}
-		prop := Property{Pointer: k.Pointer, Value: k.Value}
-		if s.weighed(k.Place, prop, capturedFor(res.Body, []Property{prop})[0], setting) != nil {
+		p, takes := s.storable(k)
+		if !takes || seen[k.Place] {
 			return nil, ErrDurable
 		}
 		seen[k.Place] = true
 		if JSONKind(k.Value) == '{' {
-			members, _ := rfbody.Sets(k.Value)
+			members, _ := redfish.ReadPatch(k.Value)
 			for _, m := range members {
 				ks = append(ks, StoredValue{Place{k.Path, k.Pointer + m.Pointer}, m.Value})
 			}
@@ -411,6 +421,23 @@ func (s *Sim) restorable(ks []StoredValue) ([]StoredValue, error) {
 		return nil, ErrDurable
 	}
 	return store, nil
+}
+
+// storable is the rule of k's place, and whether a PATCH or an action could have stored k there.
+func (s *Sim) storable(k StoredValue) (WriteRule, bool) {
+	res, held := s.src.Captured(k.Path)
+	setting := s.setting(k.Place)
+	p := s.rule(k.Place, setting, odataType(res.Body))
+	if !p.keeps() || !held || res.Status/100 != 2 ||
+		p.Class == WriteStored && !Allows(res.Header, http.MethodPatch) || len(k.Value) > maxValue ||
+		len(bytes.Trim(k.Value, ws)) != len(k.Value) || !redfish.Patchable(k.Value) || !lands(res.Body, k.Pointer) {
+		return p, false
+	}
+	if p.Class == WriteActed && JSONKind(k.Value) == 'n' {
+		return p, true // an action may take away what the capture shows, as an eject does an image
+	}
+	prop := Property{Pointer: k.Pointer, Value: k.Value}
+	return p, s.weighed(k.Place, prop, capturedFor(res.Body, []Property{prop})[0], setting) == nil
 }
 
 // keep puts each of ks in the configuration store, over any value at its place.

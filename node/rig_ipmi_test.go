@@ -8,10 +8,10 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/testing/ipmiclient"
 )
 
 // The rig of nodetest for IPMI, as this package's.
@@ -117,7 +117,7 @@ func wantUnreachable(t *testing.T, what string, l *lan, at net.Addr) {
 		}
 	} else {
 		err := l.Unanswered(func() {}, func() error { _, err := l.C.Ping(l.Ctx); return err })
-		if err != ipmiclient.ErrSilent {
+		if err != rmcptest.ErrSilent {
 			t.Errorf("%s: a ping ends %v, want it dropped", what, err)
 		}
 	}

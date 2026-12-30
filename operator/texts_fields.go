@@ -387,7 +387,9 @@ var fieldTexts = map[string]map[string]string{
 		"now":     aNow,
 		"seed":    "The seed of the node. Another than before says that this is another run. " + noSeed,
 		"seq":     aSeq,
-		"whole":   "False when some of the changes asked for are not kept, or never were. Read `machine` again then.",
+		"more":    "True when there are later changes than `seq`, for which this answer had no room.",
+		"whole": "False when some of the changes asked for are not kept or never were, or when more than 4096 changed at " +
+			"the next instant. Read `machine` again then, and go on from its `seq`.",
 	},
 	"MachineValue": {"key": aStateKey, "validity": aValidity, "value": "The value. Not here when it cannot be read."},
 	"Mistake": {"locations": "Where in the question.", "message": "What is wrong, for people. It may be another text in " +

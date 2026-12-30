@@ -14,14 +14,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/files/jsondoc"
+	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/platform/statekey"
-	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/roost/start/quantity"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node/nodetest"
@@ -120,7 +120,7 @@ func shownAt(got *wire.Response, pointer string, presence bool, member, invalid 
 		}
 		return "absent"
 	}
-	at, err := rfbody.Locate(got.Body, pointer)
+	at, err := jsondoc.Locate(got.Body, pointer)
 	if err != nil {
 		return "invalid"
 	}
@@ -175,7 +175,7 @@ func (cv *crossView) look(when string) map[quantity.Source]string {
 		values := map[string][]string{}
 		literal := func(row quantity.Row) string {
 			if got := body(row.Path); got.Status == 200 {
-				if at, err := rfbody.Locate(got.Body, row.Pointer); err == nil {
+				if at, err := jsondoc.Locate(got.Body, row.Pointer); err == nil {
 					return string(got.Body[at.Start:at.End])
 				}
 			}
@@ -247,7 +247,7 @@ func (cv *crossView) look(when string) map[quantity.Source]string {
 		got := body(row.Path)
 		invalid := generate.Bodies(family(t, cv.m), row.Controller).Report.V.Invalid
 		value, stamp := shownAt(got, row.Pointer, false, "", invalid), ""
-		if at, err := rfbody.Locate(got.Body, row.Pointer[:strings.LastIndexByte(row.Pointer, '/')]+"/Timestamp"); err == nil {
+		if at, err := jsondoc.Locate(got.Body, row.Pointer[:strings.LastIndexByte(row.Pointer, '/')]+"/Timestamp"); err == nil {
 			testkit.Must(t, json.Unmarshal(got.Body[at.Start:at.End], &stamp))
 		}
 		if stamp == row.At {
@@ -291,7 +291,7 @@ func (cv *crossView) writesInvalid(row quantity.Row) bool {
 func (cv *crossView) captured(path, pointer string) string {
 	cv.t.Helper()
 	body := nodetest.ResourceAt(cv.t, cv.r.store, path).Body
-	at, err := rfbody.Locate(body, pointer)
+	at, err := jsondoc.Locate(body, pointer)
 	if err != nil {
 		cv.t.Fatalf("the capture holds nothing at %s#%s", path, pointer)
 	}

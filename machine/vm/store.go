@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/sineferro/libhootl/files/wholefile"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/backend"
 	"github.com/sineferro/tyto/machine/vm/efivars"
@@ -157,7 +158,7 @@ func (s *store) with(img []byte, path string) error {
 		return err
 	}
 	rest := io.NewSectionReader(src, int64(len(img)), size-int64(len(img)))
-	return replace(path, func(f *os.File) error { return copySparse(f, io.MultiReader(bytes.NewReader(img), rest)) })
+	return wholefile.Replace(path, func(f *os.File) error { return copySparse(f, io.MultiReader(bytes.NewReader(img), rest)) })
 }
 
 // Unmet is what the last launch of the host could not give its boot, in fixed words: a target with no device, options with

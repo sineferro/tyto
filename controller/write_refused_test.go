@@ -30,7 +30,7 @@ func TestSays(t *testing.T) {
 		errs: profile.Errors{MessageID: profile.Value[string]{V: "Base.1.8."}}}
 	for id, want := range map[string]update.Said{
 		"Base.1.8.GeneralError":     stated,
-		"Base.1.8.ResourceInUse":    {Text: messages["ResourceInUse"].Text, Args: []string{}},
+		"Base.1.8.ResourceInUse":    {Text: message("ResourceInUse").Text, Args: []string{}},
 		"Base.1.8.ResourceNotFound": {},
 		"Base.1.8.Nothing":          {},
 		"Other.1.0.ResourceInUse":   {},

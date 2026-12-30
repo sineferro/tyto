@@ -68,15 +68,24 @@ func (bl *builder) snapshots() {
 		if bl.b.RestoreBytes <= 0 {
 			panic("operator: Backend.RestoreBytes is not positive")
 		}
-		op := post("restore")
-		op.SkipValidateBody = true
-		op.RequestBody = &huma.RequestBody{Required: true, Content: map[string]*huma.MediaType{
-			"application/json": {Schema: &huma.Schema{}}}}
-		op.Metadata = map[string]any{inTurn: true} // one restore body is held at a time
-		add(bl, op, int64(bl.b.RestoreBytes), func(_ context.Context, in *struct{ RawBody []byte }) (*ack, error) {
-			return nil, bl.b.Restore(in.RawBody)
-		})
+		turn := new(sync.Mutex) // the two hold one body between them
+		takesSnapshot(bl, "restore", turn, bl.b.Restore)
+		if bl.b.RestoreCheck != nil {
+			takesSnapshot(bl, "restore/check", turn, bl.b.RestoreCheck)
+		}
 	}
+}
+
+// takesSnapshot registers the call at path that hands a snapshot to take, each body read and held in turn.
+func takesSnapshot(bl *builder, path string, turn *sync.Mutex, take func([]byte) error) {
+	op := post(path)
+	op.SkipValidateBody = true
+	op.RequestBody = &huma.RequestBody{Required: true, Content: map[string]*huma.MediaType{
+		"application/json": {Schema: &huma.Schema{}}}}
+	op.Metadata = map[string]any{inTurn: turn}
+	add(bl, op, int64(bl.b.RestoreBytes), func(_ context.Context, in *struct{ RawBody []byte }) (*ack, error) {
+		return nil, take(in.RawBody)
+	})
 }
 
 // snapshotRead is the read of a snapshot at path, which may be refused with refusals.

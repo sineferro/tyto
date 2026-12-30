@@ -62,12 +62,12 @@ func (d served) variants(s shape) []shape {
 }
 
 // writes are the operations of the document that are acts: every one that is not a read or a question, and
-// not the restore.
+// not the restore or its check.
 func (d served) writes() map[string]struct{ method, path string } {
 	out := map[string]struct{ method, path string }{}
 	for path, item := range d.Paths {
 		for method, op := range item {
-			if method != "get" && op.ID != "restore" && op.ID != "graphql" {
+			if method != "get" && !strings.HasPrefix(op.ID, "restore") && op.ID != "graphql" {
 				out[op.ID] = struct{ method, path string }{strings.ToUpper(method), path}
 			}
 		}

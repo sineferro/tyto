@@ -14,12 +14,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/net/wire"
+	"github.com/sineferro/libhootl/redfish"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/platform/statekey"
-	"github.com/sineferro/roost/redfish/rfbody"
-	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/capability"
 	"github.com/sineferro/tyto/controller/controllertest"
@@ -287,6 +287,12 @@ func (acting) Action(string, []controller.Property, machine.Instant) controller.
 	return controller.ActionOutcome{}
 }
 
+func (acting) Form(string, string, []controller.Property, machine.Instant) controller.ActionOutcome {
+	return controller.ActionOutcome{}
+}
+
+func (acting) Sole(string, []controller.Property) (sole, other string) { return "", "" }
+
 // writesWith are the write rig's writes, whose behaviour is b's acts alone, or none for a nil b.
 func writesWith(forms profile.Writes, b *recBinder) controller.Writes {
 	w := controller.Writes{Properties: properties, Settings: map[string]string{biosLive: biosPending},
@@ -313,7 +319,7 @@ func resetSet(acts map[string]platform.ResetAct) controller.Behaviour {
 	return set
 }
 
-func (w *wrig) script(c machine.Command, _ machine.Instant) (machine.Result, []machine.Change) {
+func (w *wrig) script(c machine.Command, now machine.Instant) (machine.Result, []machine.Change) {
 	if w.outcome != machine.Applied {
 		return machine.Result{Outcome: w.outcome}, nil
 	}
@@ -330,6 +336,16 @@ func (w *wrig) script(c machine.Command, _ machine.Instant) (machine.Result, []m
 	case machine.WriteSlot:
 		return machine.Result{Outcome: machine.Applied},
 			[]machine.Change{{Key: statekey.Slot(a.Component, a.Firmware, a.Slot), Value: ok(a.Version)}}
+	case machine.Together:
+		var all []machine.Change
+		for _, one := range a.Acts {
+			res, changes := w.script(machine.Command{From: c.From, Act: one}, now)
+			if res.Outcome != machine.Applied {
+				return res, nil
+			}
+			all = append(all, changes...)
+		}
+		return machine.Result{Outcome: machine.Applied}, all
 	}
 	return machine.Result{Outcome: machine.Invalid}, nil
 }
@@ -366,7 +382,7 @@ func (w *wrig) send(method, path string, body []byte, parsed *controller.Write, 
 // handed is body as the view hands it over, parsed by the view's own rule; the test's own bodies always pass it.
 func handed(t *testing.T, body string) *controller.Write {
 	t.Helper()
-	sets, ok := rfbody.Sets([]byte(body))
+	sets, ok := redfish.ReadPatch([]byte(body))
 	if !ok {
 		t.Fatalf("test body %.80q is refused by the view's parse", body)
 	}

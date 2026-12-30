@@ -12,12 +12,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/libhootl/files/jsonwalk"
+	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/ipmitable"
-	"github.com/sineferro/tyto/internal/jsonwalk"
 )
 
 // splitRig is ipmiRig of a controller whose IPMI users are a table of their own.
@@ -26,7 +26,7 @@ func splitRig(t *testing.T, more ...controller.Account) *wrig {
 	return splitRigOf(t, levelsA, more...)
 }
 
-func splitRigOf(t *testing.T, levels map[string]ipmi.Privilege, more ...controller.Account) *wrig {
+func splitRigOf(t *testing.T, levels map[string]rmcp.Privilege, more ...controller.Account) *wrig {
 	t.Helper()
 	ss := sessionsFrom([]byte("seed-ipmi"), append(slices.Clone(configured), more...), families[0].rules)
 	is := controller.IPMISettings{SplitUsers: true, Levels: levels, Channel: channelA, Locks: true}
@@ -34,7 +34,7 @@ func splitRigOf(t *testing.T, levels map[string]ipmi.Privilege, more ...controll
 }
 
 // ipmiUser makes an enabled user over IPMI that may log in there.
-func (w *wrig) ipmiUser(id uint8, name, password string, level ipmi.Privilege) {
+func (w *wrig) ipmiUser(id uint8, name, password string, level rmcp.Privilege) {
 	w.t.Helper()
 	tb := w.table()
 	testkit.Must(w.t, errors.Join(tb.SetName(id, name), tb.SetPassword(id, password, false),
@@ -60,7 +60,7 @@ func TestSplitIPMIWrites(t *testing.T) {
 		"a password": func(tb controller.IPMITable) error { return tb.SetPassword(viewerID, other, false) },
 		"disabled":   func(tb controller.IPMITable) error { return tb.Enable(viewerID, false) },
 		"messaging off": func(tb controller.IPMITable) error {
-			return tb.SetAccess(viewerID, new(uint8(0)), ipmi.PrivilegeUser)
+			return tb.SetAccess(viewerID, new(uint8(0)), rmcp.PrivilegeUser)
 		},
 	} {
 		w := splitRig(t)
@@ -76,7 +76,7 @@ func TestSplitIPMIWrites(t *testing.T) {
 
 	w := splitRig(t)
 	at := w.enrolled("same", "pw-redfish-01", "Operator")
-	w.ipmiUser(freeID, "same", other, ipmi.PrivilegeAdministrator)
+	w.ipmiUser(freeID, "same", other, rmcp.PrivilegeAdministrator)
 	w.wantKey("of the name that an account has", "same", other)
 	w.wantAccount("a user of its name made", "same", "Operator", true)
 	token := w.loggedIn("same", "pw-redfish-01")
@@ -88,7 +88,7 @@ func TestSplitIPMIWrites(t *testing.T) {
 	if w.memberOf("same") != at {
 		t.Error("the account goes with the user of its name")
 	}
-	w.ipmiUser(freeID, "alone", other, ipmi.PrivilegeAdministrator)
+	w.ipmiUser(freeID, "alone", other, rmcp.PrivilegeAdministrator)
 	w.wantShutOut("a user made over IPMI", "alone", other)
 	if w.memberOf("alone") != "" {
 		t.Error("Redfish lists a user made over IPMI")
@@ -104,7 +104,7 @@ func TestSplitRedfishWrites(t *testing.T) {
 	w.changed(admin2.UserName, other)
 	w.wantLogsIn("changed", admin2.UserName, other)
 	w.wantKey("its Redfish password changed", admin2.UserName, admin2.Password)
-	if w.sim.IPMI().Standing(u) != ipmi.PrivilegeAdministrator {
+	if w.sim.IPMI().Standing(u) != rmcp.PrivilegeAdministrator {
 		t.Error("another Redfish password ends the IPMI session")
 	}
 	w.enrolled("made", "pw-made-0123", "Operator")
@@ -114,12 +114,12 @@ func TestSplitRedfishWrites(t *testing.T) {
 	if got := w.table().Users(); !slices.Equal(got.Users, before.Users) {
 		t.Errorf("the users are %+v, want %+v", got.Users, before.Users)
 	}
-	w.ipmiUser(freeID, "made", other, ipmi.PrivilegeOperator)
+	w.ipmiUser(freeID, "made", other, rmcp.PrivilegeOperator)
 	u = w.user("made")
 	w.wantDone("a delete", w.write("DELETE", w.memberOf("made"), ""))
 	w.enrolled("made", "pw-again-0123", "ReadOnly")
 	w.wantKey("the account of its name deleted and made again", "made", other)
-	if w.sim.IPMI().Standing(u) != ipmi.PrivilegeOperator {
+	if w.sim.IPMI().Standing(u) != rmcp.PrivilegeOperator {
 		t.Error("the delete of the account of its name ends the IPMI session")
 	}
 }
@@ -190,7 +190,7 @@ func TestSplitPolicy(t *testing.T) {
 // A user has a level of its own, whatever roles have it, and one that the controller was configured with keeps its role's.
 func TestSplitLevels(t *testing.T) {
 	levels := maps.Clone(levelsA)
-	levels["Auditor"], levels["ReadOnly"] = ipmi.PrivilegeOperator, 0 // two roles at one level, and none at another
+	levels["Auditor"], levels["ReadOnly"] = rmcp.PrivilegeOperator, 0 // two roles at one level, and none at another
 	w := splitRigOf(t, levels)
 	tb := w.table()
 	testkit.Must(t, tb.SetName(freeID, "new"))
@@ -201,22 +201,22 @@ func TestSplitLevels(t *testing.T) {
 	if !w.user("new").Shut {
 		t.Error("without messaging set, the user logs in")
 	}
-	for level := ipmi.Privilege(0); level <= ipmi.PrivilegeOEM; level++ {
+	for level := rmcp.Privilege(0); level <= rmcp.PrivilegeOEM; level++ {
 		testkit.Must(t, tb.SetAccess(freeID, new(uint8(0x10)), level))
 		if got := w.user("new"); got.Limit != level || got.Shut || w.entry(freeID).Limit != level ||
 			w.sim.IPMI().Standing(got) != level {
 			t.Errorf("set to the level %d the user has %d", level, got.Limit)
 		}
 	}
-	testkit.Must(t, tb.SetAccess(freeID, new(uint8(0x50)), ipmi.PrivilegeOperator))
-	if got := w.user("new").Limit; got != ipmi.PrivilegeCallback {
+	testkit.Must(t, tb.SetAccess(freeID, new(uint8(0x50)), rmcp.PrivilegeOperator))
+	if got := w.user("new").Limit; got != rmcp.PrivilegeCallback {
 		t.Errorf("with the callback level alone outside a callback the user has %d", got)
 	}
-	wantIs(t, "another level of a configured user", tb.SetAccess(adminID, new(uint8(0)), ipmi.PrivilegeUser), ipmitable.ErrState)
-	if e := w.entry(adminID); e.Limit != ipmi.PrivilegeAdministrator || e.Access != 0x10 {
+	wantIs(t, "another level of a configured user", tb.SetAccess(adminID, new(uint8(0)), rmcp.PrivilegeUser), ipmitable.ErrState)
+	if e := w.entry(adminID); e.Limit != rmcp.PrivilegeAdministrator || e.Access != 0x10 {
 		t.Errorf("refused, the user is %+v", e)
 	}
-	testkit.Must(t, tb.SetAccess(adminID, new(uint8(0x30)), ipmi.PrivilegeAdministrator))
+	testkit.Must(t, tb.SetAccess(adminID, new(uint8(0x30)), rmcp.PrivilegeAdministrator))
 	if e := w.entry(adminID); e.Access != 0x30 {
 		t.Errorf("at the level it has, the user is %+v", e)
 	}
@@ -227,7 +227,7 @@ func TestSplitNames(t *testing.T) {
 	const password = "pw-named-0123"
 	w := splitRig(t)
 	tb := w.table()
-	w.ipmiUser(freeID, "made", password, ipmi.PrivilegeUser)
+	w.ipmiUser(freeID, "made", password, rmcp.PrivilegeUser)
 	wantIs(t, "a name that a user has", tb.SetName(freeID+1, "MADE"), ipmitable.ErrField)
 	wantIs(t, "another name for a configured user", tb.SetName(viewerID, "new"), ipmitable.ErrState)
 	wantIs(t, "no name for a configured user", tb.SetName(viewerID, ""), ipmitable.ErrState)
@@ -237,7 +237,7 @@ func TestSplitNames(t *testing.T) {
 	if _, ok := w.sim.IPMI().User("made"); ok {
 		t.Error("the user is still there")
 	}
-	w.ipmiUser(freeID, "made", password, ipmi.PrivilegeUser)
+	w.ipmiUser(freeID, "made", password, rmcp.PrivilegeUser)
 	if w.sim.IPMI().Standing(u) != 0 || w.sim.IPMI().Login(u, true) {
 		t.Error("a user made again stands for the one that had its id, its name and its password")
 	}
@@ -267,9 +267,9 @@ func splitWritten(t *testing.T) (*wrig, []string) {
 	t.Helper()
 	w := splitRig(t)
 	set := []string{"pw-ipmi-made", "pw-ipmi-view", "pw-redfish-01", "pw-redfish-02"}
-	w.ipmiUser(freeID+2, "made", set[0], ipmi.PrivilegeOperator)
+	w.ipmiUser(freeID+2, "made", set[0], rmcp.PrivilegeOperator)
 	tb := w.table()
-	testkit.Must(t, errors.Join(tb.SetAccess(freeID+2, new(uint8(0x30)), ipmi.PrivilegeOperator),
+	testkit.Must(t, errors.Join(tb.SetAccess(freeID+2, new(uint8(0x30)), rmcp.PrivilegeOperator),
 		tb.SetPassword(viewerID, set[1], true), tb.Enable(admin2ID, false), tb.SetName(freeID, "none"),
 		tb.SetName(freeID+1, "gone"), tb.SetName(freeID+1, ""))) // so that the next id is none that the users tell
 	w.enrolled("made", set[2], "ReadOnly")
@@ -327,7 +327,7 @@ func TestSplitDurable(t *testing.T) {
 		testkit.Must(t, next.sim.Restore(w.sim.Save()))
 		u := next.user("made")
 		testkit.Must(t, next.table().SetName(freeID+2, ""))
-		next.ipmiUser(freeID+2, "made", set[0], ipmi.PrivilegeOperator)
+		next.ipmiUser(freeID+2, "made", set[0], rmcp.PrivilegeOperator)
 		if next.sim.IPMI().Standing(u) != 0 {
 			t.Error("the user made again stands for the one restored")
 		}
@@ -485,7 +485,7 @@ func TestSplitConcurrent(t *testing.T) {
 	const turns = 100
 	w := splitRig(t)
 	at := w.enrolled("busy", "pw-busy-0", "Operator")
-	w.ipmiUser(freeID, "busy", "pw-busy-0", ipmi.PrivilegeOperator)
+	w.ipmiUser(freeID, "busy", "pw-busy-0", rmcp.PrivilegeOperator)
 	body := `{"Password":"pw-busy-redfish"}`
 	patch := &controller.Request{Method: "PATCH", Path: at, Header: []wire.Header{basicFor(admin)}, Body: []byte(body),
 		Write: handed(t, body)}

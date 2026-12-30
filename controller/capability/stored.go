@@ -9,10 +9,10 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sineferro/libhootl/files/jsondoc"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/profile"
-	"github.com/sineferro/roost/redfish"
-	"github.com/sineferro/roost/redfish/rfbody"
+
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
 )
@@ -24,6 +24,7 @@ type stored struct {
 	lists     []controller.Place        // those of places that hold lists of texts
 	resources []string                  // the resources kept whole, sorted
 	swept     map[controller.Place]bool // those of places that a pointer finds, in resources that the set names nowhere
+	named     map[controller.Place]bool // those of places that a pointer finds
 }
 
 // kindName is the name the platform gives the kind of a value, "" for one it has none for.
@@ -43,7 +44,7 @@ const listOfTexts = "strings"
 
 func buildStored(s *Set, b *building, caps platform.Capabilities) error {
 	c := caps.StoredSettings
-	st := &stored{swept: map[controller.Place]bool{}}
+	st := &stored{swept: map[controller.Place]bool{}, named: map[controller.Place]bool{}}
 	for _, r := range c.Resources {
 		at, err := b.resolved(r)
 		if err != nil {
@@ -53,7 +54,7 @@ func buildStored(s *Set, b *building, caps platform.Capabilities) error {
 		if !ok || platform.NotSettings(at) || res.Status/100 != 2 || len(res.Body) > maxBody {
 			return ErrConfig
 		}
-		ms, err := redfish.Members(res.Body)
+		ms, err := jsondoc.Members(res.Body)
 		if err != nil || len(ms) > maxMembers {
 			return ErrConfig
 		}
@@ -62,10 +63,10 @@ func buildStored(s *Set, b *building, caps platform.Capabilities) error {
 			if json.Unmarshal(res.Body[mb.Key.Start:mb.Key.End], &name) != nil {
 				return ErrConfig
 			}
-			if platform.Unstored(redfish.Pointer(name)) {
+			if platform.Unstored(jsondoc.Pointer(name)) {
 				continue
 			}
-			st.places = append(st.places, controller.Place{Path: at, Pointer: redfish.Pointer(name)})
+			st.places = append(st.places, controller.Place{Path: at, Pointer: jsondoc.Pointer(name)})
 			if !slices.Contains(st.resources, at) {
 				st.resources = append(st.resources, at)
 			}
@@ -79,9 +80,9 @@ func buildStored(s *Set, b *building, caps platform.Capabilities) error {
 			if !ok || platform.NotSettings(at) || res.Status/100 != 2 || len(res.Body) > maxBody {
 				continue
 			}
-			if v, err := rfbody.Locate(res.Body, p.Pointer); err == nil && kindName(res.Body[v.Start:v.End]) == p.Kind {
+			if v, err := jsondoc.Locate(res.Body, p.Pointer); err == nil && kindName(res.Body[v.Start:v.End]) == p.Kind {
 				pl := controller.Place{Path: at, Pointer: p.Pointer}
-				st.places = append(st.places, pl)
+				st.places, st.named[pl] = append(st.places, pl), true
 				found, patched = true, patched || controller.Allows(res.Header, http.MethodPatch)
 				st.swept[pl] = !slices.Contains(st.resources, at)
 				if p.Kind == listOfTexts {
@@ -106,7 +107,7 @@ func (*stored) shown(string, machine.Instant) []controller.Property { return nil
 
 func (st *stored) properties(out map[controller.Place]controller.WriteRule) {
 	for _, p := range st.places {
-		out[p] = controller.WriteRule{Class: controller.WriteStored}
+		out[p] = controller.WriteRule{Class: controller.WriteStored, Whole: !st.named[p]}
 	}
 	for _, p := range st.lists {
 		out[p] = controller.WriteRule{Class: controller.WriteStored, Strings: true}
@@ -123,5 +124,6 @@ func (st *stored) sourced(id string) []profile.Sourced {
 		return nil
 	}
 	return []profile.Sourced{{Name: strings.ToUpper(id) + " settings stored", Value: strings.Join(names, ", ") +
-		": every property but annotations and identity, stored as written", From: profile.Provisional}}
+		": every property but annotations, identity and what the DMTF has read-only, stored as written",
+		From: profile.Provisional}}
 }

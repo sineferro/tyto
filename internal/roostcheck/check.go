@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/sineferro/libhootl/net/rmcp"
 	"github.com/sineferro/roost/format/roostdir"
 	"github.com/sineferro/roost/format/scenariofile"
 	"github.com/sineferro/roost/platform"
@@ -16,7 +17,6 @@ import (
 	"github.com/sineferro/roost/program/exit"
 	"github.com/sineferro/roost/start/admission"
 	"github.com/sineferro/roost/start/importer"
-	"github.com/sineferro/tyto/internal/rmcp"
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/node/blueprint"
 	"github.com/sineferro/tyto/operator"
@@ -32,11 +32,11 @@ var checkCaptureBytes = 2 * importer.DefaultLimits().Bytes
 // beside its primary is held so too, at the bundle it starts on, so that what a check takes a node can model whichever
 // capture of a set it serves. It holds each emulation recipe and each IPMI command of a scenario to what tyto can do.
 // The roost is opened once, and its sanitized captures are read one at a time, all of them within one budget of bytes.
-// A start whose sanitized capture the checkout does not hold is not refused: its set's file is listed in the report,
-// and the rest of the check goes on. The report is the lines to print for what the check found that is no refusal.
+// A start whose sanitized capture the checkout does not hold is not refused: roost's notice of it is in the report, and the
+// rest of the check goes on. The report is the lines to print for what the check found that is no refusal.
 // Between two starts it ends with the error of ctx, where that has ended.
 func CheckRoost(ctx context.Context, dir string) (report []string, err error) {
-	var absent, remarks []string
+	var remarks []string
 	r, err := roostdir.Open(dir)
 	if err != nil {
 		return nil, err
@@ -73,10 +73,7 @@ func CheckRoost(ctx context.Context, dir string) (report []string, err error) {
 		}
 		var ref *admission.Refusal
 		if errors.As(err, &ref) && ref.Kind == admission.KindCapture && ref.Where != "" && errors.Is(err, importer.ErrAbsent) {
-			if !slices.Contains(absent, ref.Where) {
-				absent = append(absent, ref.Where)
-			}
-			continue
+			continue // roost's check tells of it
 		}
 		if err != nil {
 			return nil, refusedStartOf(s, err)
@@ -96,10 +93,7 @@ func CheckRoost(ctx context.Context, dir string) (report []string, err error) {
 	}); err != nil {
 		return nil, err
 	}
-	for _, set := range absent {
-		report = append(report, set+" names a capture this checkout does not hold")
-	}
-	return append(append(report, ch.Notices()...), remarks...), nil
+	return slices.Concat(ch.Notices(), remarks), nil
 }
 
 // able refuses the first recipe, whatever the level it is for, and the first command over IPMI of a scenario that asks what

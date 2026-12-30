@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/roost/redfish"
-	"github.com/sineferro/roost/wire"
+	"github.com/sineferro/libhootl/files/jsondoc"
+	"github.com/sineferro/libhootl/net/wire"
 )
 
 func TestLocated(t *testing.T) {
@@ -119,7 +119,7 @@ func FuzzSelected(f *testing.F) {
 	f.Fuzz(func(t *testing.T, body []byte, names string, paths bool) {
 		got, err := selected(body, strings.Split(names, ","), paths, true)
 		if err != nil {
-			if _, merr := redfish.Members(body); merr == nil {
+			if _, merr := jsondoc.Members(body); merr == nil {
 				t.Fatalf("%.80q refused, though it reads: %v", body, err)
 			}
 			return
@@ -130,7 +130,7 @@ func FuzzSelected(f *testing.F) {
 		if bytes.Equal(got, []byte("{}")) {
 			return
 		}
-		ms, err := redfish.Members(got)
+		ms, err := jsondoc.Members(got)
 		if err != nil {
 			t.Fatalf("the selection %.80q does not read: %v", got, err)
 		}

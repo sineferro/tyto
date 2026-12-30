@@ -8,13 +8,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node"
-	"github.com/sineferro/tyto/testing/ipmiclient"
 )
 
 // wantSilent is nodetest's of a node whose hook tells that each datagram was dropped.
-func (l *lan) wantSilent(what string, s *ipmiclient.Session) {
+func (l *lan) wantSilent(what string, s *rmcptest.Session) {
 	l.T.Helper()
 	dropped := make(chan struct{}, 8)
 	faulting(l.T, func(_ int, unit string) {

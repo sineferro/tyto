@@ -13,10 +13,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/sineferro/libhootl/files/jsondoc"
+	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/roost/platform/statekey"
-	"github.com/sineferro/roost/redfish"
-	"github.com/sineferro/roost/redfish/rfbody"
-	"github.com/sineferro/roost/wire"
+
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -429,7 +429,7 @@ func (s *Sim) run(path string, body []byte, pinned []string, view View) []byte {
 		}
 	}
 	shows("", path)
-	if err := rfbody.VisitStrict(body, maxScalars, func(pointer []byte, _ byte, at redfish.Span) error {
+	if err := jsondoc.VisitTrusted(body, maxScalars, func(pointer []byte, _ byte, at jsondoc.Span) error {
 		if prefix, ok := strings.CutSuffix(string(pointer), idSuffix); ok {
 			if id, err := jsontext.AppendUnquote(nil, body[at.Start:at.End]); err == nil {
 				shows(prefix, string(id))

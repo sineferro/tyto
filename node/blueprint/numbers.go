@@ -8,9 +8,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sineferro/libhootl/files/jsondoc"
 	"github.com/sineferro/roost/identity"
 	"github.com/sineferro/roost/platform/statekey"
-	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/ingest/replica"
 	"github.com/sineferro/tyto/machine"
@@ -182,7 +182,7 @@ func (bp *Blueprint) findNumbers() *numbers {
 		if r.Defect != "" || r.Status/100 != 2 {
 			continue
 		}
-		shown, _ := rfbody.Fields(r.Body, all...)
+		shown, _ := jsondoc.Fields(r.Body, all...)
 		for name, pointers := range NumberNames {
 			i := slices.IndexFunc(pointers, func(p string) bool {
 				return shown[p].IsText

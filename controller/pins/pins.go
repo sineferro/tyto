@@ -13,8 +13,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sineferro/roost/redfish"
-	"github.com/sineferro/roost/redfish/rfbody"
+	"github.com/sineferro/libhootl/files/jsondoc"
+	"github.com/sineferro/libhootl/redfish"
 )
 
 // Target is what a pin forces: a value of the resource a controller answers at a path, named by a JSON pointer or,
@@ -141,7 +141,7 @@ func (p *Pins) Over(controller, path string, body []byte) ([]byte, []string) {
 		return body, nil
 	}
 	type cut struct {
-		at      redfish.Span
+		at      jsondoc.Span
 		pin     Pin
 		pointer string
 	}
@@ -178,21 +178,21 @@ func (p *Pins) Over(controller, path string, body []byte) ([]byte, []string) {
 
 // located is where each pin's value sits in body, read once. A pointer may not name a metric report's entry by its
 // place in the list, nor name the body itself.
-func located(body []byte, pins []Pin) ([]redfish.Span, []bool, error) {
-	as := make([]rfbody.Address, len(pins))
+func located(body []byte, pins []Pin) ([]jsondoc.Span, []bool, error) {
+	as := make([]redfish.Address, len(pins))
 	for i, t := range pins {
-		tokens, ok := redfish.Tokens(t.Pointer)
+		tokens, ok := jsondoc.Tokens(t.Pointer)
 		switch {
 		case t.Pointer != "" && t.MetricProperty == "" && t.MetricID == "" && ok &&
 			!slices.Contains(tokens[:max(len(tokens)-1, 0)], "MetricValues"):
-			as[i] = rfbody.Address{Pointer: t.Pointer}
+			as[i] = redfish.Address{Pointer: t.Pointer}
 		case t.Pointer == "" && t.MetricProperty != "":
-			as[i] = rfbody.Address{Property: t.MetricProperty, ID: t.MetricID}
+			as[i] = redfish.Address{Property: t.MetricProperty, ID: t.MetricID}
 		default:
-			as[i] = rfbody.Address{Pointer: "invalid"}
+			as[i] = redfish.Address{Pointer: "invalid"}
 		}
 	}
-	return rfbody.LocateAll(body, as)
+	return redfish.LocateAddresses(body, as)
 }
 
 var number = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$`)

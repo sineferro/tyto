@@ -8,7 +8,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/sineferro/tyto/emulated/i2c"
+	"github.com/sineferro/libhootl/qemu/devices/i2c"
 )
 
 // The controller at 0x10 writes a Get Endpoint ID request to 0x1d; the last byte is the check over 0x3a and all before it.

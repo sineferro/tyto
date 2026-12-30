@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 	"github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/tyto/controller/ipmitable"
-	"github.com/sineferro/tyto/internal/rmcp"
-	"github.com/sineferro/tyto/testing/ipmiclient"
 	"github.com/sineferro/tyto/view/fault"
 	view "github.com/sineferro/tyto/view/ipmi"
 )
@@ -61,7 +61,7 @@ func faulted(t *testing.T, cfg view.Config) *faulty {
 		return view.Handler{Run: func(q view.Request) (uint8, []byte) {
 			f.seen = append(f.seen, view.Request{Channel: q.Channel, Session: q.Session, Data: slices.Clone(q.Data)})
 			return 0, data
-		}, Level: ipmi.Privilege(level)}
+		}, Level: rmcp.Privilege(level)}
 	}
 	cfg.Handlers = map[view.Command]view.Handler{{NetFn: probes, Number: four}: probe(0, 1, 2, 3, 4),
 		{NetFn: probes, Number: none}: probe(0), {NetFn: probes, Number: 1}: probe(1, 1), {NetFn: probes, Number: 4}: probe(4)}
@@ -150,12 +150,12 @@ func TestFaults(t *testing.T) {
 		f.on(four, view.Fault{Kind: view.FaultDrop})
 		f.on(uint8(administrator), view.Fault{Kind: view.FaultDrop})
 		_, err := s.Command(f.ctx, probes, four, 7, 8)
-		wantErr(t, "in a session", err, ipmiclient.ErrSilent)
+		wantErr(t, "in a session", err, rmcptest.ErrSilent)
 		f.wantRan("in a session", 1, told(four, view.Ran{Length: 2, Fault: view.FaultDrop}))
 		_, err = c.Command(f.ctx, probes, four)
-		wantErr(t, "outside one", err, ipmiclient.ErrSilent)
+		wantErr(t, "outside one", err, rmcptest.ErrSilent)
 		_, err = s.Command(f.ctx, probes, uint8(administrator))
-		wantErr(t, "over the level", err, ipmiclient.ErrSilent)
+		wantErr(t, "over the level", err, rmcptest.ErrSilent)
 		f.wantRan("over the level", 2, told(uint8(administrator), view.Ran{Code: 0xd4, Fault: view.FaultDrop}))
 		var sequence uint32
 		c.Incoming = func(b []byte) {
@@ -189,7 +189,7 @@ func TestFaults(t *testing.T) {
 		f.wantRan("cut", 10, told(four, view.Ran{Fault: view.FaultTruncate}))
 		f.on(none, view.Fault{Kind: view.FaultTruncate, Bytes: 5})
 		_, err := s.Command(f.ctx, probes, none)
-		wantErr(t, "an answer without data", err, ipmi.ErrMalformed)
+		wantErr(t, "an answer without data", err, rmcp.ErrMalformed)
 		b := f.engine.Handle(address(2), sealed(rmcp.Encode(rmcp.Packet{Payload: message(probes, none)})))
 		want := []byte{0x81, (probes | 1) << 2, 0xbb, 0x20, 0x14, none, 0x6b}
 		if got := payloadOf(t, rmcp.PayloadIPMI, b); !slices.Equal(got, want) {
@@ -202,12 +202,12 @@ func TestFaults(t *testing.T) {
 		s, other := f.login(c, as("root")), f.login(c, as("oper"))
 		f.on(four, view.Fault{Kind: view.FaultExpire})
 		_, err := s.Command(f.ctx, probes, four, 1, 2, 3)
-		wantErr(t, "the command that met it", err, ipmiclient.ErrSilent)
+		wantErr(t, "the command that met it", err, rmcptest.ErrSilent)
 		f.wantRan("in a session", 0, told(four, view.Ran{Length: 3, Fault: view.FaultExpire, Lost: true}))
 		f.holds(1, 0)
 		f.dropped(view.Dropped{Session: 1})
 		_, err = s.Command(f.ctx, probes, 1)
-		wantErr(t, "the next of the session", err, ipmiclient.ErrSilent)
+		wantErr(t, "the next of the session", err, rmcptest.ErrSilent)
 		if _, err := other.Command(f.ctx, probes, 1); err != nil {
 			t.Errorf("another session: %v", err)
 		}
@@ -228,13 +228,13 @@ func TestFaults(t *testing.T) {
 		}
 		f.barred[view.Command{NetFn: probes, Number: four}] = true
 		_, err = s.Command(f.ctx, probes, four)
-		wantErr(t, "a request not served", err, ipmiclient.ErrSilent)
+		wantErr(t, "a request not served", err, rmcptest.ErrSilent)
 		if len(f.asked) != 1 || len(f.seen)+len(f.ran) != 0 {
 			t.Errorf("asked of %v, run %d times and told of %+v, want one, none and none", f.asked, len(f.seen), f.ran)
 		}
 		f.onCame = f.engine.End
 		_, err = s.Command(f.ctx, probes, 1)
-		wantErr(t, "a request whose session ends as it is asked of", err, ipmiclient.ErrSilent)
+		wantErr(t, "a request whose session ends as it is asked of", err, rmcptest.ErrSilent)
 		if len(f.seen)+len(f.ran) != 0 {
 			t.Errorf("a request of a session that ended first is run %d times and told of as %+v", len(f.seen), f.ran)
 		}
@@ -256,7 +256,7 @@ func (f *faulty) waits(user string, data ...byte) *waiting {
 	f.t.Helper()
 	f.on(four, view.Fault{Kind: view.FaultLatency, Delay: 3 * time.Second})
 	l := &link{engine: f.engine, from: address(9), came: make(chan []byte, 16), closed: make(chan struct{})}
-	c := ipmiclient.New(l, clock.NewDriven(time.Unix(0, 0)), []byte("waits"))
+	c := rmcptest.New(l, clock.NewDriven(time.Unix(0, 0)), []byte("waits"))
 	f.t.Cleanup(func() { c.Close() })
 	call := func() (rmcp.Message, error) { return c.Command(f.ctx, probes, four, data...) }
 	if user != "" {
@@ -321,11 +321,11 @@ func TestLatency(t *testing.T) {
 		})
 	}
 	t.Run("a request whose session is over by then is lost", func(t *testing.T) {
-		for what, end := range map[string]func(f *faulty, c *ipmiclient.Client, ended *uint64){
-			"ended by the engine's End": func(f *faulty, _ *ipmiclient.Client, _ *uint64) { f.engine.End() },
-			"ended with every session":  func(_ *faulty, _ *ipmiclient.Client, ended *uint64) { *ended++ },
-			"idle too long":             func(f *faulty, _ *ipmiclient.Client, _ *uint64) { f.clk.Advance(time.Minute) },
-			"its account gone":          func(f *faulty, _ *ipmiclient.Client, _ *uint64) { f.users.limit("root", 0) },
+		for what, end := range map[string]func(f *faulty, c *rmcptest.Client, ended *uint64){
+			"ended by the engine's End": func(f *faulty, _ *rmcptest.Client, _ *uint64) { f.engine.End() },
+			"ended with every session":  func(_ *faulty, _ *rmcptest.Client, ended *uint64) { *ended++ },
+			"idle too long":             func(f *faulty, _ *rmcptest.Client, _ *uint64) { f.clk.Advance(time.Minute) },
+			"its account gone":          func(f *faulty, _ *rmcptest.Client, _ *uint64) { f.users.limit("root", 0) },
 		} {
 			var ended uint64
 			f := faulted(t, view.Config{Ended: func() uint64 { return ended }})
@@ -355,12 +355,12 @@ func TestLatency(t *testing.T) {
 			Command: view.Command{NetFn: probes, Number: four}})
 	})
 	t.Run("a request is judged by the level of its session after the wait", func(t *testing.T) {
-		f := faulted(t, view.Config{Levels: map[view.Command]ipmi.Privilege{{NetFn: probes, Number: four}: operator}})
+		f := faulted(t, view.Config{Levels: map[view.Command]rmcp.Privilege{{NetFn: probes, Number: four}: operator}})
 		c := f.console(1)
 		s := f.raised(c, as("root"), operator)
 		f.on(four, view.Fault{Kind: view.FaultLatency, Delay: time.Second})
 		_, err := s.Command(f.ctx, probes, four)
-		wantErr(t, "held back", err, ipmiclient.ErrSilent)
+		wantErr(t, "held back", err, rmcptest.ErrSilent)
 		f.users.limit("root", user)
 		(<-f.later).answer(true)
 		f.wantRan("lowered meanwhile", 0, view.Ran{Command: view.Command{NetFn: probes, Number: four}, Code: 0xd4,
@@ -448,7 +448,7 @@ func TestFaultOfRefusedWrite(t *testing.T) {
 	for _, kind := range []view.FaultKind{"", view.FaultDrop, view.FaultTruncate} {
 		f.faults[write] = view.Fault{Kind: kind}
 		_, err := s.Command(f.ctx, write.NetFn, write.Number, padded(16, "name", 5)...)
-		wantErr(t, "the write", err, ipmiclient.ErrSilent)
+		wantErr(t, "the write", err, rmcptest.ErrSilent)
 		f.ran = slices.DeleteFunc(f.ran, func(r view.Ran) bool { return r.Command != write })
 		if want := kind != ""; (len(f.ran) == 1) != want || want && (!f.ran[0].Lost || f.ran[0].Fault != kind) {
 			t.Errorf("under %q: told of %+v", kind, f.ran)

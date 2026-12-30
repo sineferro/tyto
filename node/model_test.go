@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/identity"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"
@@ -178,8 +178,8 @@ func TestModelListeners(t *testing.T) {
 			modelServed(t, cfg)
 			mu.Lock()
 			defer mu.Unlock()
-			if !slices.Equal(bound, []string{"tcp " + cfg.RedfishAddr, "tcp " + cfg.AdminAddr}) {
-				t.Errorf("the node bound %v, want the Redfish and operator listeners alone", bound)
+			if !slices.Equal(bound, []string{"tcp " + cfg.RedfishAddr}) {
+				t.Errorf("the node bound %v, want the Redfish listener alone beside the operator API", bound)
 			}
 		})
 	})

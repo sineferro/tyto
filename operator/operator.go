@@ -182,6 +182,8 @@ type Backend struct {
 	// Restore restores a snapshot of the node, whole, or changes nothing. The bytes it is given are the API's own
 	// buffer, valid only during the call.
 	Restore func([]byte) error
+	// RestoreCheck is what Restore would answer for a snapshot now. It changes nothing.
+	RestoreCheck func([]byte) error
 
 	// Power is each computer of the node's machine, by name, and whether it has power.
 	Power func() []ComputerPower
@@ -189,7 +191,8 @@ type Backend struct {
 	// all that it is given or none. It gives those of the parts and the resources named as they are then.
 	Numbers  func() Numbers
 	Renumber func(Numbers) (Numbers, error)
-	// Machine is the state of the node's machine, and Changes what changed in it after an event, at most MaxChanges of them.
+	// Machine is the state of the node's machine, and Changes what changed in it after an event, up to the end of
+	// an instant and at most MaxChanges of them.
 	Machine func() MachineState
 	Changes func(after uint64) MachineChanges
 	// Structure is what the machine is made of, with its state, and Presentation how it is shown.
@@ -218,7 +221,7 @@ type ComputerPower struct {
 	Power    string `json:"power"`
 }
 
-// MaxChanges is the most changes one read answers.
+// MaxChanges is the most changes one read answers. It answers fewer where the next instant's do not all fit.
 const MaxChanges = 4096
 
 // MachineState is every key of the machine at an instant. Seq is the last event that it includes, from which its changes
@@ -241,9 +244,11 @@ type MachineValue struct {
 	Validity string  `json:"validity,omitempty"`
 }
 
-// MachineChanges is what changed after an event, in order. Seq is the event to read on from. Whole is false where events
-// between were dropped or never were, and the state is to be read again. Seed is the node's, as status reports it: one that
-// is not the seed read before tells of another run, of a node that draws its own. The digests are as MachineState has them.
+// MachineChanges is what changed after an event, in order. Seq is the event to read on from, and More says that there are
+// others after it. The changes never end inside an instant: all that has changed by now at the time of the last is there. Whole
+// is false where events between were dropped or never were, or where the next instant alone has more than MaxChanges, and the
+// state is to be read again. Seed is the node's, as status reports it: one that is not the seed read before tells of another
+// run, of a node that draws its own. The digests are as MachineState has them.
 type MachineChanges struct {
 	Now                time.Time       `json:"now"`
 	Life               int             `json:"life"`
@@ -251,6 +256,7 @@ type MachineChanges struct {
 	StructureDigest    string          `json:"structureDigest"`
 	PresentationDigest string          `json:"presentationDigest"`
 	Whole              bool            `json:"whole"`
+	More               bool            `json:"more"`
 	Seed               string          `json:"seed"`
 	Changes            []MachineChange `json:"changes"`
 }

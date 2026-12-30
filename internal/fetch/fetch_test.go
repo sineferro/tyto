@@ -16,9 +16,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/clock/clocktest"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/tyto/testing/stepclock"
 )
 
 const failsafe = 30 * time.Second
@@ -543,7 +543,7 @@ func TestIdleArmedAsTheClockMoves(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
 	t.Cleanup(srv.Close)
 	for _, during := range []time.Duration{idle, time.Second} {
-		clk := stepclock.New(epoch)
+		clk := clocktest.NewStepping(epoch)
 		f := basic()
 		f.Clock, f.Idle, f.Total = clk, idle, 0
 		clk.Next(during)

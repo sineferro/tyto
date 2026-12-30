@@ -25,6 +25,7 @@ const (
 
 // A place of a BMC that the capture has a placeholder at goes with the BMC once it holds a number, whenever it was given that.
 func TestBMCPlaceholderReplaced(t *testing.T) {
+	t.Parallel()
 	served := func(t *testing.T) *replay {
 		t.Helper()
 		return partedRun(t,

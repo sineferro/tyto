@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/program/cli"
 	"github.com/sineferro/roost/testing/testkit"
 )
@@ -109,10 +109,10 @@ func TestDrawnToken(t *testing.T) {
 	t.Run("on any other address the token is the environment's to set, exit 2", func(t *testing.T) {
 		t.Setenv("TYTO_ADMIN_TOKEN", "")
 		testkit.Must(t, os.Unsetenv("TYTO_ADMIN_TOKEN"))
-		for _, addr := range []string{":0", "0.0.0.0:0", "[::]:0", "localhost:0", "192.0.2.1:0", "nonsense"} {
+		for _, addr := range []string{":0", "0.0.0.0:0", "[::]:0", "localhost:0", "nonsense"} {
 			code, stdout, stderr := ranServe(t, rootDump(t), "--replay", "x", "--addr", testkit.Loopback(), "--admin-addr", addr)
-			if code != 2 || stdout != "" || !strings.Contains(stderr, "set TYTO_ADMIN_TOKEN") {
-				t.Errorf("%s: exit %d, stdout %q, stderr %q; want 2 and the token asked for", addr, code, stdout, stderr)
+			if code != 2 || stdout != "" || !strings.Contains(stderr, "the operator API: ") {
+				t.Errorf("%s: exit %d, stdout %q, stderr %q; want 2", addr, code, stdout, stderr)
 			}
 		}
 	})

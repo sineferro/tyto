@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/node/nodetest"
 )
 
@@ -57,7 +57,8 @@ func TestStaleSettings(t *testing.T) {
 			t.Errorf("a surface caught up reads %s, want the one written", got)
 		}
 	})
-	relayed := machines.Named(t, "relay")
+	relayed := machines.CraftedNamed(t, "relay", machines.Replace("platforms/relay/controllers/satellite/L1.yaml",
+		"{resources: ["+dimm+"]}", "{pointers: [{pointer: "+size+", kind: number}]}"))
 	for relay, rule := range map[string]string{"plain": "", "desyncing": staleRule} {
 		t.Run("a stale surface shows the setting a "+relay+" relay held", func(t *testing.T) {
 			r := modelServed(t, staleRig(t, relayed, staleLife, rule))

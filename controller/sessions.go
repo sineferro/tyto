@@ -17,18 +17,18 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/libhootl/files/jsondoc"
+	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/net/wire"
+	"github.com/sineferro/libhootl/redfish"
 	"github.com/sineferro/roost/platform/profile"
-	"github.com/sineferro/roost/redfish"
-	"github.com/sineferro/roost/redfish/rfbody"
-	"github.com/sineferro/roost/wire"
 )
 
 // MaxAccounts is the most accounts a controller holds, those it was configured with included.
 const MaxAccounts = 16
 
 const (
-	sessionsPath  = rfbody.StandardSessions
+	sessionsPath  = redfish.StandardSessions
 	servicePath   = "/redfish/v1/SessionService"
 	administrator = "Administrator"
 )
@@ -64,7 +64,7 @@ type account struct {
 	user             uint8          // its IPMI user id, 0 where the controller serves no IPMI
 	access           uint8          // the bits of its access over IPMI
 	noSOL            bool           // it may not activate serial over LAN
-	level            ipmi.Privilege // its highest level over IPMI, where it has no role to give it one
+	level            rmcp.Privilege // its highest level over IPMI, where it has no role to give it one
 	// changes is the times it was disabled, renamed, or given another password. A factory default counts nothing, and a new
 	// controller starts this anew: each ends every IPMI session.
 	changes uint64
@@ -87,7 +87,7 @@ type table struct {
 	unknown  secret // compared against when a login names no account, so a guess costs the same either way
 	rules    ruleSet
 	ipmi     bool // these are the users of IPMI
-	levels   map[string]ipmi.Privilege
+	levels   map[string]rmcp.Privilege
 	// unauthorized is the Unauthorized body cut where it names its path, so an answer names the request's there.
 	unauthorized [][]byte
 	// now reads the node clock. It is read only under mu, so no request stamps the table with a time older than one
@@ -477,7 +477,7 @@ func SessionCollection(src Recorded) string {
 		if !ok || root.Status/100 != 2 {
 			continue
 		}
-		named, ok := rfbody.NamedSessions(root.Body, func(p string) ([]byte, bool) {
+		named, ok := redfish.NamedSessions(root.Body, func(p string) ([]byte, bool) {
 			r, ok := src.Captured(p)
 			return r.Body, ok && r.Status/100 == 2
 		})
@@ -576,7 +576,7 @@ func listing(captured, family []byte, collection string, members []string, tag [
 	list, _ := json.Marshal(refs) // strings only
 	count := strconv.Itoa(len(members))
 	var pairs []pair
-	err := redfish.ErrShape
+	err := jsondoc.ErrShape
 	if len(captured) <= maxService {
 		pairs, err = membersOf(captured)
 	}
@@ -640,7 +640,7 @@ type pair struct {
 // membersOf is the members of the one object body is, in order, each name given once at any depth; it reports nothing
 // for a body that is any other.
 func membersOf(body []byte) ([]pair, error) {
-	ms, err := redfish.Members(body)
+	ms, err := jsondoc.Members(body)
 	if err != nil {
 		return nil, err
 	}
@@ -653,7 +653,7 @@ func membersOf(body []byte) ([]pair, error) {
 
 // wholeObject says whether body is one object, no name given twice.
 func wholeObject(body []byte) bool {
-	_, err := redfish.Members(body)
+	_, err := jsondoc.Members(body)
 	return err == nil
 }
 

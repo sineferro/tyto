@@ -12,15 +12,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
+	"github.com/sineferro/libhootl/net/wire"
 	proto "github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/node/blueprint"
-	"github.com/sineferro/tyto/testing/ipmiclient"
 )
 
 const (
@@ -39,7 +40,7 @@ func TestIPMIDefaults(t *testing.T) {
 	t.Parallel()
 	r := modelServed(t, levelRig(t, "stored"))
 	l := lanOf(t, r)
-	s := l.As(replayAccount, proto.PrivilegeAdministrator)
+	s := l.As(replayAccount, rmcp.PrivilegeAdministrator)
 	wants := func(what string, netFn, command uint8, data []byte, code uint8, want ...byte) {
 		t.Helper()
 		if got := l.Answers(what, s, code, netFn, command, data...); !bytes.Equal(got, want) {
@@ -72,7 +73,7 @@ func TestIPMIDefaults(t *testing.T) {
 	silent := func(what string) {
 		t.Helper()
 		l.Pings(what)
-		if m, err := p.Next(l.Ctx); err != ipmiclient.ErrSilent {
+		if m, err := p.Next(l.Ctx); err != rmcptest.ErrSilent {
 			t.Errorf("%s: the console is told %+v, %v", what, m, err)
 		}
 	}
@@ -83,7 +84,7 @@ func TestIPMIDefaults(t *testing.T) {
 		t.Errorf("typed to a host that is off: %+v, %v, want it acknowledged whole", m, err)
 	}
 	other := lanOf(t, r)
-	other.Runs("its end by another", other.As(replayAccount, proto.PrivilegeAdministrator), 0, deactivatePayload,
+	other.Runs("its end by another", other.As(replayAccount, rmcp.PrivilegeAdministrator), 0, deactivatePayload,
 		1, 1, 0, 0, 0, 0)
 	silent("ended by another")
 }

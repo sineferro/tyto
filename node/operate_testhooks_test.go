@@ -19,13 +19,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/api/endpoint"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/start/admission"
 	"github.com/sineferro/roost/testing/admitted"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/pins"
 	"github.com/sineferro/tyto/node/nodetest"
@@ -50,9 +51,10 @@ func TestSnapshotGolden(t *testing.T) {
 		if err != nil {
 			continue
 		}
-		n, err := New(res, Config{RedfishAddr: testkit.Loopback(), AdminAddr: testkit.Loopback(),
-			IPMIAddr: testkit.Loopback(), AdminToken: adminSecret,
-			Accounts: []controller.Account{replayAccount}, Seed: []byte("start")}, clock.NewDriven(epoch))
+		n, err := New(res, Config{RedfishAddr: testkit.Loopback(),
+			Admin:    endpoint.Config{Address: testkit.Loopback(), Token: adminSecret},
+			IPMIAddr: testkit.Loopback(), Accounts: []controller.Account{replayAccount}, Seed: []byte("start")},
+			clock.NewDriven(epoch))
 		if err != nil {
 			continue
 		}
@@ -325,7 +327,6 @@ func seenOf(t *testing.T, body []byte) string {
 func (r *replay) readLater(t *testing.T, path string) <-chan string {
 	t.Helper()
 	c, req := wireClient(t, r.n.RedfishAddr().String()), r.Request("GET", path, r.Extra)
-	req.Once = true
 	got := make(chan string, 1)
 	go func() {
 		var body bytes.Buffer
@@ -467,6 +468,31 @@ func TestRestoreBarrier(t *testing.T) {
 		if got := seenOf(t, r.Fetch(t, "GET", sys).Body); got != "Off/b" {
 			t.Errorf("after the refused restore the node reads %s, want the state before it", got)
 		}
+	})
+	t.Run("a crashed node that has not restarted yet refuses a restore and its check as the node's failure", func(t *testing.T) {
+		r, _, on, _ := twoStates(t)
+		crash := nodetest.PanicsAfter(1, "redfish", 0)
+		down, let := make(chan struct{}), make(chan struct{})
+		var once atomic.Bool
+		faulting(t, func(node int, unit string) {
+			if node == 1 && unit == "restart" && once.CompareAndSwap(false, true) {
+				close(down)
+				<-let
+			}
+			crash(node, unit)
+		})
+		free := sync.OnceFunc(func() { close(let) })
+		defer free()
+		nodetest.Within(t, r.Later(t, "GET", "/redfish/v1"))
+		nodetest.Within(t, down)
+		for _, call := range []string{"restore", "restore/check"} {
+			if code, _, err := nodetest.AdminSent(r.n, "POST", "/admin/v1/"+call, on); code != 500 {
+				t.Errorf("%s of a crashed node = %d %v, want 500", call, code, err)
+			}
+		}
+		free()
+		servingAgain(t, r.n.RedfishAddr().String())
+		adminWant(t, r.n, 204, "POST", "/admin/v1/restore/check", on)
 	})
 	t.Run("a restore waits for a level move under way, and goes on once it is done", func(t *testing.T) {
 		r := modelServed(t, levelsRig(t))

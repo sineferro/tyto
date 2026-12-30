@@ -11,8 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
-	proto "github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/controller"
@@ -20,7 +21,6 @@ import (
 	"github.com/sineferro/tyto/node/blueprint"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/testing/ipmiclient"
 )
 
 const (
@@ -30,7 +30,7 @@ const (
 )
 
 // last is a command that the controller answers nothing after.
-func (l *lan) last(what string, s *ipmiclient.Session, netFn, command uint8, data ...byte) {
+func (l *lan) last(what string, s *rmcptest.Session, netFn, command uint8, data ...byte) {
 	l.T.Helper()
 	l.C.Fence = false
 	defer func() { l.C.Fence = true }()
@@ -167,7 +167,7 @@ func TestIPMIPowerState(t *testing.T) {
 func powerMoves(t *testing.T) {
 	r := modelServed(t, levelRig(t, "surface"))
 	l := lanOf(t, r)
-	s := l.As(replayAccount, proto.PrivilegeOperator)
+	s := l.As(replayAccount, rmcp.PrivilegeOperator)
 	both := func(what, state string, want ...byte) {
 		t.Helper()
 		if got := powerState(t, r); got != state {
@@ -218,7 +218,7 @@ func powerMoves(t *testing.T) {
 
 	operated(t, r.n, "ac-cycle", `{"computer":"host"}`)
 	bmcBooted(t, r)
-	s = l.As(replayAccount, proto.PrivilegeOperator)
+	s = l.As(replayAccount, rmcp.PrivilegeOperator)
 	l.wantChassis("after a loss of AC", s, on, 1, 0x40, 0)
 	snap := snapshotOf(t, r.n)
 	l.chassis("cycle", s, 0, chassisControl, chassisCycle)
@@ -235,7 +235,7 @@ func powerBelieved(t *testing.T) {
 		"{effect: power-on, outcome: dropped}\n", "{effect: power-on, outcome: dropped}\n"+
 			"      - {effect: power-cycle, outcome: dropped}\n")))
 	l := lanOf(t, r)
-	s := l.As(replayAccount, proto.PrivilegeOperator)
+	s := l.As(replayAccount, rmcp.PrivilegeOperator)
 	both := func(what, state string, bit byte) {
 		t.Helper()
 		if got, status := powerState(t, r), l.chassis(what, s, 0, chassisStatus); got != state || status[0]&1 != bit {
@@ -286,7 +286,7 @@ func TestIPMILastOn(t *testing.T) {
 	r := modelServed(t, levelRig(t, "surface", machines.Replace(surfaceSet, "ipmi: {}",
 		"ipmi: {control: {soft: \"on\", hardReset: button}}")))
 	l := lanOf(t, r)
-	s := l.As(replayAccount, proto.PrivilegeOperator)
+	s := l.As(replayAccount, rmcp.PrivilegeOperator)
 	for _, control := range []byte{chassisSoft, resetsChassis} {
 		resetAs(t, r, "ForceOff")
 		advancedBy(t, r.n, "2s")
@@ -319,7 +319,7 @@ func TestIPMIChassisPinned(t *testing.T) {
 	t.Parallel()
 	r := modelServed(t, levelRig(t, "surface", identifiable(true)...))
 	l := lanOf(t, r)
-	s := l.As(replayAccount, proto.PrivilegeOperator)
+	s := l.As(replayAccount, rmcp.PrivilegeOperator)
 	for _, c := range [][3]string{{theSystem, "/LocationIndicatorActive", "true"},
 		{theSystem, "/PowerRestorePolicy", `"AlwaysOn"`}} {
 		adminWant(t, r.n, 204, "POST", "/admin/v1/pins/set",
@@ -362,7 +362,7 @@ func TestIPMIIdentifyLocked(t *testing.T) {
 			continue
 		}
 		l := lanOf(t, r)
-		s := l.As(replayAccount, proto.PrivilegeOperator)
+		s := l.As(replayAccount, rmcp.PrivilegeOperator)
 		is := func(what, word string, state byte) {
 			t.Helper()
 			l.wantChassis(what, s, 0x61, 0, state, 0)
@@ -417,7 +417,7 @@ func TestIPMIIdentify(t *testing.T) {
 				r := modelServed(t, levelRig(t, "surface", c.changes...))
 				divergent(t, r.n, !c.stated)
 				l := lanOf(t, r)
-				s := l.As(replayAccount, proto.PrivilegeOperator)
+				s := l.As(replayAccount, rmcp.PrivilegeOperator)
 				first := string(r.Fetch(t, "GET", theSystem).Body)
 				is := func(what string, state byte) {
 					t.Helper()
@@ -449,7 +449,7 @@ func TestIPMIIdentify(t *testing.T) {
 				l.chassis("forced", s, 0, chassisIdentify, 5, 1)
 				is("forced", forced)
 				advancedBy(t, r.n, "24h")
-				s = l.As(replayAccount, proto.PrivilegeOperator)
+				s = l.As(replayAccount, rmcp.PrivilegeOperator)
 				is("a day later", forced)
 				l.chassis("for 3 s", s, 0, chassisIdentify, 3)
 				is("for a time, once forced", timed)
@@ -467,7 +467,7 @@ func TestIPMIIdentify(t *testing.T) {
 		r := modelServed(t, levelRig(t, "surface", identifiable(true, machines.Replace(surfaceFile,
 			"      Name: Account Service\n", "      Name: Account Service\n      LocationIndicatorActive: false\n"))...))
 		l := lanOf(t, r)
-		s := l.As(replayAccount, proto.PrivilegeOperator)
+		s := l.As(replayAccount, rmcp.PrivilegeOperator)
 		patched := func(on bool) {
 			t.Helper()
 			if got := r.Fetch(t, "PATCH", theSystem, fmt.Sprintf(`{"LocationIndicatorActive":%v}`, on)); got.Status/100 != 2 {
@@ -518,7 +518,7 @@ func TestIPMIIdentify(t *testing.T) {
 				}{{[]byte{200}, isOff}, {[]byte{0, 1}, c.keeps}} {
 					r := modelServed(t, levelRig(t, "surface", c.changes...))
 					l := lanOf(t, r)
-					l.chassis("set", l.As(replayAccount, proto.PrivilegeOperator), 0, chassisIdentify, set.data...)
+					l.chassis("set", l.As(replayAccount, rmcp.PrivilegeOperator), 0, chassisIdentify, set.data...)
 					end(t, r)
 					if got := l.chassis(what, l.In(replayAccount), 0, chassisStatus); got[2] != set.after {
 						t.Errorf("%s leaves the identify of % x at %02x, want %02x", what, set.data, got[2], set.after)
@@ -694,7 +694,7 @@ func TestIPMISoftShutdown(t *testing.T) {
 				"hosts: {host: {shutdownTime: 4s}}\nstatechart:")))
 			advancedBy(t, r.n, "1m") // past its POST
 			l := lanOf(t, r)
-			s := l.As(replayAccount, proto.PrivilegeOperator)
+			s := l.As(replayAccount, rmcp.PrivilegeOperator)
 			operated(t, r.n, "os", `{"computer":"host",`+c.os+`}`)
 			l.chassis("soft shutdown", s, 0, chassisControl, chassisSoft)
 			is := func(what, want string, bit byte) {
@@ -725,7 +725,7 @@ func TestIPMIIdentifyAtOnce(t *testing.T) {
 	t.Parallel()
 	r := modelServed(t, levelRig(t, "surface", identifiable(true)...))
 	l := lanOf(t, r)
-	s := l.As(replayAccount, proto.PrivilegeOperator)
+	s := l.As(replayAccount, rmcp.PrivilegeOperator)
 	const writes = 15 // whose reads beside them stay below what makes the surface machine stick
 	done := make(chan int, 1)
 	go func() {

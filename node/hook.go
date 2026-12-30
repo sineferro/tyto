@@ -7,7 +7,7 @@ package node
 import (
 	"net"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine/vm"
 	"github.com/sineferro/tyto/view/ipmi"

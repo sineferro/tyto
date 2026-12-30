@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/clock/clocktest"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
-	"github.com/sineferro/tyto/testing/stepclock"
 )
 
 // channelPlay is what the firmware does with a request over one interface: how long it takes on the clock, and how it ends.
@@ -325,7 +325,7 @@ func TestInbandBoundArmedAsTheClockMoves(t *testing.T) {
 	was := askOver
 	t.Cleanup(func() { askOver = was })
 	for _, during := range []time.Duration{time.Minute, 20 * time.Second} {
-		clk := stepclock.New(time.Unix(0, 0))
+		clk := clocktest.NewStepping(time.Unix(0, 0))
 		askOver = func(_ *emulated.Controller, ctx context.Context, _ int, _ time.Duration,
 			_ emulated.Request) (emulated.Reply, error) {
 			if ctx.Err() == nil && during < time.Minute {
@@ -344,6 +344,10 @@ func TestInbandBoundArmedAsTheClockMoves(t *testing.T) {
 		in := askInband(t.Context(), Config{Within: time.Minute, Clock: clk}, nil, s, &platform.Recipe{}, false)
 		if len(in.Channels) == 0 || !strings.HasSuffix(in.Channels[0].Said, "the bound passed") {
 			t.Errorf("advanced by %v as it was armed: %+v", during, in)
+		}
+		in = askInband(t.Context(), Config{Within: time.Minute, Clock: clk}, nil, s, &platform.Recipe{}, false)
+		if in.Not != "the bound passed" || len(in.Channels) != 0 {
+			t.Errorf("once the bound has passed: %+v", in)
 		}
 	}
 }

@@ -10,11 +10,11 @@ import (
 	"slices"
 	"time"
 
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/belief"
-	"github.com/sineferro/tyto/internal/nodeclock"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/operator"
 )
@@ -359,7 +359,7 @@ func (n *Node) backend() operator.Backend {
 	if n.ipmi != nil {
 		b.IPMILog = readable(n.ipmiLog)
 	}
-	if n.model != nil {
+	if n.modelNow() != nil { // the watch may move the level as the API is made
 		b.Attestation = attests{n}
 		b.Power, b.Machine, b.Changes, b.Clocks = n.computerPower, n.machineState, n.machineChanges, n.controllerClocks
 		b.Numbers, b.Renumber = n.numbers, n.renumber
@@ -369,6 +369,7 @@ func (n *Node) backend() operator.Backend {
 		}
 		b.Replace = n.replace
 		b.Act, b.Controller, b.Snapshot, b.Restore, b.Log = n.act, n.call, n.snapshot, n.restore, n.appendLog
+		b.RestoreCheck = n.restoreCheck
 		b.ApplyFails = n.applyFails
 		b.Console = n.console
 		b.Desync = desyncs{n}
@@ -400,7 +401,7 @@ func (n *Node) make(act string, body []byte) (status int, reason string) {
 
 // handler is the node's operator API, built once.
 func (n *Node) handler() http.Handler {
-	n.apiOnce.Do(func() { n.api = n.guarded(operator.Handler(n.tokens, n.backend())) })
+	n.apiOnce.Do(func() { n.api = n.guarded(operator.Handler(n.tokensNow, n.backend())) })
 	return n.api
 }
 
@@ -440,7 +441,7 @@ func (n *Node) followUpdates() {
 // steps the clock between a level's taking of the machine's state and its new machine's taking it up. The schedule makes
 // the steps, and its entries that they bring due.
 type acted struct {
-	*nodeclock.Scaled
+	*clock.Scaled
 	n *Node
 }
 

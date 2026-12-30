@@ -8,8 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/roost/redfish"
-	"github.com/sineferro/roost/redfish/rfbody"
+	"github.com/sineferro/libhootl/files/jsondoc"
 )
 
 // FuzzOmitted holds leaving members out to JSON: whichever scalars of a body are picked, what is left is the body with
@@ -31,7 +30,7 @@ func FuzzOmitted(f *testing.F) {
 		}
 		var pointers []string
 		n := 0
-		if rfbody.VisitScalars([]byte(body), maxScalars, func(p []byte, _ byte, _ redfish.Span) error {
+		if jsondoc.VisitScalars([]byte(body), maxScalars, func(p []byte, _ byte, _ jsondoc.Span) error {
 			if pick>>(n%64)&1 == 1 {
 				pointers = append(pointers, string(p))
 			}

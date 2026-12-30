@@ -15,6 +15,7 @@ import (
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
+	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/emulated/emutest"
 	"github.com/sineferro/tyto/emulated/endpoint"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
@@ -91,4 +92,11 @@ func TestEmulatedResetRealises(t *testing.T) {
 			})
 		}
 	}
+	t.Run("a reset told late, of a run before the one that waits with the image, makes nothing active", func(t *testing.T) {
+		e, _, d := partFlashed(t, "{realisedBy: controller-reset}")
+		e.n.bmc.(*emulatedBMC).Word(emulated.Word{Kind: emulated.Restarted, Run: e.startedRun() - 1})
+		if got := d.State(); got.Active != "3.0" || got.Pending != "3.1" {
+			t.Errorf("after the late word: %+v, want the image still waiting", got)
+		}
+	})
 }

@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
@@ -41,7 +40,7 @@ const (
 const PlainLife = "{restart: 45s}"
 
 // SurfaceWait bounds a connection to a surface, so that one that never answers fails the test rather than hangs it.
-const SurfaceWait = 10 * time.Second
+const SurfaceWait = Failsafe
 
 // HeldState is what a controller holds out of step, as a snapshot keeps it: an entry armed with a window, a boot order
 // deferred and believed, and a staged setting counted.

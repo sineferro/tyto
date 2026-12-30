@@ -17,11 +17,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/net/tlscert"
 	"github.com/sineferro/roost/start/admission"
 	"github.com/sineferro/roost/testing/admitted"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/tyto/internal/tlscert"
 )
 
 const (

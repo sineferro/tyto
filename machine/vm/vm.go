@@ -197,7 +197,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/files/dirlock"
 	"github.com/sineferro/roost/pci"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/machine"
@@ -372,7 +373,7 @@ type VM struct {
 	short    bool   // more cards were given than the VM holds
 	// layout is what is shown of Config.PCI, none until the program has been asked whether it has the devices.
 	layout pciLayout
-	lock   *os.File
+	lock   *dirlock.Held
 	once   sync.Once // ends the lock
 
 	ord   chan struct{} // one order at a time, which a launch that waited for its images takes too
@@ -563,8 +564,24 @@ func open(s Settings, c Config, goos, goarch, kvm string) (*VM, error) {
 	return v, nil
 }
 
-// prove runs the program once as the settings have it, and asks it for the devices that not every program has.
+// errHeld is an ErrStart for a disk, or the variables, that another process has a lock on.
+var errHeld = fmt.Errorf("%w: another process holds a disk or the variables", ErrStart)
+
+const (
+	heldWait  = 2 * time.Second // for the program of a VM that was killed to end, which it does after the VM
+	heldPause = 50 * time.Millisecond
+)
+
+// prove runs the program as the settings have it, and asks it for the devices that not every program has.
 func (v *VM) prove() error {
+	for until := time.Now().Add(heldWait); ; time.Sleep(heldPause) {
+		if err := v.proveOnce(); !errors.Is(err, errHeld) || time.Now().After(until) {
+			return err
+		}
+	}
+}
+
+func (v *VM) proveOnce() error {
 	p, err := v.spawn(proofStart, 0, backend.Boot{}, nil)
 	if err != nil {
 		return err
@@ -580,7 +597,7 @@ func (v *VM) prove() error {
 func (v *VM) lacks(p *proc) error {
 	var err error
 	switch {
-	case len(v.cfg.Slots) != 0 && !p.has(slotDevice):
+	case len(v.cfg.Slots) != 0 && !p.has(v.base, slotDevice):
 		err = ErrNoSlots
 	case v.cfg.Slots.functions():
 		err = v.takesFunctions(p)
@@ -588,7 +605,7 @@ func (v *VM) lacks(p *proc) error {
 	if err == nil {
 		err = v.askMetadata(p)
 	}
-	if err == nil && v.cfg.PCI != nil && slices.ContainsFunc(layoutDevices, func(d string) bool { return !p.has(d) }) {
+	if err == nil && v.cfg.PCI != nil && slices.ContainsFunc(layoutDevices, func(d string) bool { return !p.has(v.base, d) }) {
 		err = ErrNoPCI
 	}
 	switch {

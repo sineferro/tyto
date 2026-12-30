@@ -16,13 +16,12 @@ import (
 	"github.com/bougou/go-ipmi/pkg/server"
 	"github.com/bougou/go-ipmi/pkg/transport/udp"
 	"github.com/bougou/go-ipmi/pkg/types"
-	"github.com/sineferro/roost/clock"
-	"github.com/sineferro/roost/ipmi"
-	"github.com/sineferro/tyto/internal/rmcp"
-	"github.com/sineferro/tyto/testing/ipmiclient"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 )
 
-// TestServer has testing/ipmiclient, and through it internal/rmcp, go through every message of a session with go-ipmi's own
+// TestServer has libhootl's rmcptest, and through it rmcp, go through every message of a session with go-ipmi's own
 // managed system, under each cipher suite that serves. It has no HMAC-MD5, so suites 6, 7 and 8 are checked as a console
 // by the committed exchanges alone.
 func TestServer(t *testing.T) {
@@ -35,11 +34,11 @@ func TestServer(t *testing.T) {
 		}
 		for _, twoKey := range []bool{false, true} {
 			t.Run(fmt.Sprintf("suite %d two-key %v", id, twoKey), func(t *testing.T) {
-				suite, ok := ipmi.LookupSuite(id)
+				suite, ok := rmcp.LookupSuite(id)
 				if !ok {
 					t.Fatal("no such suite")
 				}
-				l := ipmiclient.Login{Suite: suite, Role: 0x14, User: "console-test", Password: string(password)}
+				l := rmcptest.Login{Suite: suite, Role: 0x14, User: "console-test", Password: string(password)}
 				var options []bmc.Option
 				if twoKey {
 					options = append(options, bmc.WithKG(bmcKey))
@@ -70,7 +69,7 @@ func TestServer(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				c := ipmiclient.New(dialed, clock.Real(), []byte("seed"))
+				c := rmcptest.New(dialed, clock.Real(), []byte("seed"))
 				defer c.Close()
 				ctx := t.Context()
 
@@ -78,7 +77,7 @@ func TestServer(t *testing.T) {
 					t.Errorf("a ping answered with %+v, %v", pong, err)
 				}
 				// The second byte says that RMCP+ data follows, and the fourth that the channel speaks RMCP+.
-				if d, err := c.Capabilities(ctx, ipmi.PrivilegeAdministrator); err != nil || len(d) != 8 || d[1]&0x80 == 0 ||
+				if d, err := c.Capabilities(ctx, rmcp.PrivilegeAdministrator); err != nil || len(d) != 8 || d[1]&0x80 == 0 ||
 					d[3]&0x02 == 0 {
 					t.Errorf("capabilities %x, %v", d, err)
 				}
@@ -87,7 +86,7 @@ func TestServer(t *testing.T) {
 					t.Errorf("cipher suites %x, %v", d, err)
 				}
 
-				if suite.Authentication != ipmi.AuthenticationNone {
+				if suite.Authentication != rmcp.AuthenticationNone {
 					wrong := l
 					wrong.Password = "wrong"
 					u, err := c.Setup(wrong)
@@ -100,7 +99,7 @@ func TestServer(t *testing.T) {
 					if _, err := u.RAKP1(ctx); !errors.Is(err, rmcp.ErrIntegrity) {
 						t.Errorf("RAKP Message 2 under a wrong password: %v", err)
 					}
-					if a, err := u.RAKP3(ctx); !errors.As(err, new(ipmiclient.StatusError)) {
+					if a, err := u.RAKP3(ctx); !errors.As(err, new(rmcptest.StatusError)) {
 						t.Errorf("RAKP Message 4 under a wrong password: %+v, %v", a, err)
 					}
 				}
@@ -109,7 +108,7 @@ func TestServer(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if a, err := u.Open(ctx); err != nil || a.Privilege != ipmi.PrivilegeAdministrator {
+				if a, err := u.Open(ctx); err != nil || a.Privilege != rmcp.PrivilegeAdministrator {
 					t.Fatalf("Open Session Response %+v, %v", a, err)
 				}
 				if a, err := u.RAKP1(ctx); err != nil || a.SystemGUID != guid {
@@ -122,7 +121,7 @@ func TestServer(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				const most = ipmi.PrivilegeAdministrator
+				const most = rmcp.PrivilegeAdministrator
 				if level, err := session.SetPrivilege(ctx, most); err != nil || level != most {
 					t.Errorf("privilege level %d, %v", level, err)
 				}

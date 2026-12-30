@@ -21,17 +21,17 @@ import (
 	"testing/iotest"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
+	"github.com/sineferro/libhootl/net/wire"
 	proto "github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/rmcp"
 	"github.com/sineferro/tyto/node/blueprint"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/testing/ipmiclient"
 	surf "github.com/sineferro/tyto/view/life"
 	"golang.org/x/sys/unix"
 )
@@ -44,7 +44,7 @@ func TestIPMISurface(t *testing.T) {
 	cfg := levelRig(t, "surface", ipmiWithLife)
 	cfg.Accounts = append(cfg.Accounts, nodeAdmin)
 	// open is a node with a session of each surface open.
-	open := func(t *testing.T) (*replay, *lan, *ipmiclient.Session, string) {
+	open := func(t *testing.T) (*replay, *lan, *rmcptest.Session, string) {
 		t.Helper()
 		r := modelServed(t, cfg)
 		l := lanOf(t, r)
@@ -168,8 +168,8 @@ func TestIPMISurface(t *testing.T) {
 	})
 }
 
+// Like TestIPMIListener, it is not run beside other tests.
 func TestIPMIAddress(t *testing.T) {
-	t.Parallel()
 	starts := func(t *testing.T, cfg rig, edit func(*Config)) (*Node, error) {
 		t.Helper()
 		res, err := cfg.Resolved(t)
@@ -236,7 +236,7 @@ func TestIPMIAddress(t *testing.T) {
 		free("closed")
 		for listener, taken := range map[string]func(*Config){
 			IPMIListener:  func(c *Config) { c.IPMIAddr = other.IPMIAddr().String() },
-			AdminListener: func(c *Config) { c.AdminAddr = other.AdminAddr().String() },
+			AdminListener: func(c *Config) { c.Admin.Address = other.AdminAddr().String() },
 		} {
 			what := "the port taken of the listener " + listener
 			_, err := starts(t, surface, func(c *Config) {
@@ -415,11 +415,11 @@ func TestIPMIRequestLog(t *testing.T) {
 	l.Works("a login", s)
 	r.ReadsAs(t, ipmiOperator)
 	testkit.Must(t, r.n.clk.Advance(time.Second))
-	if got, err := s.SetPrivilege(l.Ctx, proto.PrivilegeOperator); err != nil || got != proto.PrivilegeOperator {
+	if got, err := s.SetPrivilege(l.Ctx, rmcp.PrivilegeOperator); err != nil || got != rmcp.PrivilegeOperator {
 		t.Fatalf("Set Session Privilege Level: %d, %v", got, err)
 	}
 	_, err := l.C.Command(l.Ctx, 0x0a, 0x77, []byte("zz-data-zz")...)
-	if !errors.Is(err, ipmiclient.CompletionError(0xc1)) {
+	if !errors.Is(err, rmcptest.CompletionError(0xc1)) {
 		t.Errorf("a command that is not served: %v", err)
 	}
 	later := epoch.Add(time.Second)
@@ -476,7 +476,7 @@ func TestIPMIRequestLogKept(t *testing.T) {
 		t.Helper()
 		l := lanOf(t, r)
 		for range 4097 {
-			if _, err := l.C.Capabilities(l.Ctx, proto.PrivilegeUser); err != nil {
+			if _, err := l.C.Capabilities(l.Ctx, rmcp.PrivilegeUser); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -522,8 +522,8 @@ func (f *failing) Accept() (net.Conn, error) {
 	return f.Listener.Accept()
 }
 
+// It is not run beside other tests, one of which could take a port that a node lets go of here.
 func TestIPMIListener(t *testing.T) {
-	t.Parallel()
 	surface := levelRig(t, "surface")
 	// begun serves a node of the surface machine until the func it gives is called, which gives what Serve returned.
 	begun := func(t *testing.T, edit func(*Node)) (*replay, func()) {
@@ -575,12 +575,12 @@ func TestIPMIListener(t *testing.T) {
 			sizes = append(sizes, len(b))
 			return [][]byte{b}
 		}
-		unserved := ipmiclient.CompletionError(0xc1)
+		unserved := rmcptest.CompletionError(0xc1)
 		if _, err := l.C.Command(l.Ctx, 0x0a, 0x77, make([]byte, 1001)...); !errors.Is(err, unserved) {
 			t.Errorf("the longest datagram: %v", err)
 		}
 		l.C.Outgoing = func(b []byte) [][]byte { return [][]byte{append(b, 0)} }
-		if _, err := l.C.Command(l.Ctx, 0x0a, 0x77, make([]byte, 1001)...); !errors.Is(err, ipmiclient.ErrSilent) {
+		if _, err := l.C.Command(l.Ctx, 0x0a, 0x77, make([]byte, 1001)...); !errors.Is(err, rmcptest.ErrSilent) {
 			t.Errorf("one byte more: %v, want no answer", err)
 		}
 		if sizes[0] != 1024 {
@@ -689,11 +689,11 @@ func wantAtEvery(t *testing.T, addr string, hosts []string) {
 }
 
 // A port is kept as its socket had it, of one family or of both, and is shared with no other socket once it is bound again.
+// Like TestIPMIListener, it is not run beside other tests.
 func TestHoldPackets(t *testing.T) {
 	if !keepsPorts {
 		t.Skip("no port is kept")
 	}
-	t.Parallel()
 	for _, c := range []struct {
 		network, addr string
 		hosts         []string

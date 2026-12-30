@@ -9,12 +9,12 @@ import (
 	"strings"
 	"testing"
 
-	proto "github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/testing/ipmiclient"
 )
 
 // The commands of the counted family, and its codes for them.
@@ -36,7 +36,7 @@ const (
 var countedMaker = []byte{0x0c, 0x0b, 0x0a}
 
 // made is what a command under the maker's number answers after that number.
-func (l *lan) made(what string, s *ipmiclient.Session, code, command uint8, data ...byte) []byte {
+func (l *lan) made(what string, s *rmcptest.Session, code, command uint8, data ...byte) []byte {
 	l.T.Helper()
 	got, ours := bytes.CutPrefix(l.Answers(what, s, code, 0x2e, command, slices.Concat(countedMaker, data)...), countedMaker)
 	if !ours {
@@ -46,7 +46,7 @@ func (l *lan) made(what string, s *ipmiclient.Session, code, command uint8, data
 }
 
 // wantCard checks what the card's command says: whether it is there, its temperature, its serial number and a version.
-func (l *lan) wantCard(what string, s *ipmiclient.Session, there, temperature byte, serial string) {
+func (l *lan) wantCard(what string, s *rmcptest.Session, there, temperature byte, serial string) {
 	l.T.Helper()
 	want := slices.Concat([]byte{there, temperature, 0}, []byte(serial), make([]byte, 16-len(serial)), []byte{1, 0})
 	if got := l.made(what, s, 0, cardCommand); !bytes.Equal(got, want) {
@@ -129,7 +129,7 @@ func TestIPMIOEMActs(t *testing.T) {
 		v := machineAt(t, r.n, statekey.Region("host", statekey.Resets))
 		return v.Text
 	}
-	acts := func(what string, s *ipmiclient.Session, code uint8, resets bool) {
+	acts := func(what string, s *rmcptest.Session, code uint8, resets bool) {
 		t.Helper()
 		before := count()
 		if got := l.made(what, s, code, resetCommand, 1); len(got) > 0 {
@@ -139,7 +139,7 @@ func TestIPMIOEMActs(t *testing.T) {
 			t.Errorf("%s: the host's resets went from %q to %q", what, before, got)
 		}
 	}
-	s := l.As(replayAccount, proto.PrivilegeOperator)
+	s := l.As(replayAccount, rmcp.PrivilegeOperator)
 	acts("as a user", l.In(replayAccount), countedLevel, false)
 	acts("on", s, 0, true)
 	adminWant(t, r.n, 204, "POST", "/admin/v1/controller/lockdown", `{"controller":"bmc"}`)
@@ -157,7 +157,7 @@ func TestIPMIOEMGuards(t *testing.T) {
 		"        - {netFn: 0x34, command: 2, level: operator, act: nmi, code: 0x82, answer: [{value: \"07\"}]}\n"+
 		"        - {netFn: 0x34, command: 3, level: operator, act: \"on\"}\n")))
 	l := lanOf(t, r)
-	s := l.As(replayAccount, proto.PrivilegeOperator)
+	s := l.As(replayAccount, rmcp.PrivilegeOperator)
 	l.Answers("on, already", s, 0x81, 0x34, 1)
 	if got := l.Answers("an act with an answer", s, 0x82, 0x34, 2); !bytes.Equal(got, []byte{7}) {
 		t.Errorf("it answers % x", got)
@@ -182,7 +182,7 @@ func TestIPMIOEMIdentify(t *testing.T) {
 			"defaults:\n  ipmi: {oem: {from: manual, value: [{netFn: 0x34, command: 1, level: operator, write: {at: \""+
 				theSystem+"#/LocationIndicatorActive\", words: {\"true\": 1, \"false\": 0}}}]}}\n"))...))
 	l := lanOf(t, r)
-	s := l.As(replayAccount, proto.PrivilegeOperator)
+	s := l.As(replayAccount, rmcp.PrivilegeOperator)
 	adminWant(t, r.n, 204, "POST", "/admin/v1/controller/lockdown", `{"controller":"bmc"}`)
 	l.Answers("in lockdown", s, 0, 0x34, 1, 1)
 	if got := servedLiteral(t, r, theSystem, "/LocationIndicatorActive"); got != "true" {
@@ -196,7 +196,7 @@ func TestIPMIOEMStale(t *testing.T) {
 	r := modelServed(t, levelRig(t, "counted", machines.Replace(countedSet, "\nipmi:\n",
 		"\n  surface-life: {ipmi: {restart: 30s}}\nipmi:\n")))
 	l := lanOf(t, r)
-	s := l.As(replayAccount, proto.PrivilegeOperator)
+	s := l.As(replayAccount, rmcp.PrivilegeOperator)
 	signalHeld(t, r, "card1.temp0", "40")
 	ipmiSet(t, r.n, "stale", 204)
 	operated(t, r.n, "remove", `{"component":"card1"}`)
@@ -216,7 +216,7 @@ func TestIPMIOEMFault(t *testing.T) {
 	t.Parallel()
 	r := modelServed(t, levelRig(t, "counted"))
 	l := lanOf(t, r)
-	s := l.As(replayAccount, proto.PrivilegeOperator)
+	s := l.As(replayAccount, rmcp.PrivilegeOperator)
 	armed(t, r.n, `{"kind":"ipmi-code","netFn":50,"command":17,"code":195,"count":1}`)
 	l.Answers("another command", s, 0, countedOEM, boardCommand)
 	l.Answers("under the fault", s, 0xc3, countedOEM, rackCommand, racked("row 9")...)

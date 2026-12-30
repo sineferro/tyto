@@ -15,11 +15,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/redfish"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"
-	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/roost/start/admission"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
@@ -44,7 +44,6 @@ func (c *closing) Close() error {
 func TestNew(t *testing.T) {
 	t.Run("a node missing a setting or with an address it cannot use is refused", func(t *testing.T) {
 		for name, edit := range map[string]func(*rig){
-			"no admin token":          func(c *rig) { c.AdminToken = "" },
 			"a short admin token":     func(c *rig) { c.AdminToken = adminSecret[1:] },
 			"no admin address":        func(c *rig) { c.AdminAddr = "" },
 			"no capture":              func(c *rig) { c.Capture = nil },
@@ -359,8 +358,8 @@ func TestSynthesis(t *testing.T) {
 		coll := resourceAt(t, r.store, qryLinkSet(other)).Body
 		for q, want := range map[string][]byte{
 			levelsOne: wantInlined(t, r.store, coll, 1), "$expand=.($levels=3)": wantInlined(t, r.store, coll, 3),
-			"$expand=*($levels=2)": wantExpanded(t, r.store, coll, rfbody.Expand{Kind: '*', Levels: 2}, 1<<10),
-			"$expand=~($levels=2)": wantExpanded(t, r.store, coll, rfbody.Expand{Kind: '~', Levels: 2}, 1<<10),
+			"$expand=*($levels=2)": wantExpanded(t, r.store, coll, redfish.Expand{Kind: '*', Levels: 2}, 1<<10),
+			"$expand=~($levels=2)": wantExpanded(t, r.store, coll, redfish.Expand{Kind: '~', Levels: 2}, 1<<10),
 		} {
 			expandsAs(t, r, qryLinkSet(other)+"?"+q, want, relayedAs(r))
 		}

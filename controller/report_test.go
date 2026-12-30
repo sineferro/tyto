@@ -6,9 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/platform/statekey"
-	"github.com/sineferro/tyto/internal/nodeclock"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
 )
@@ -55,7 +54,7 @@ func TestReportsKeepRefreshesDueBeforeDroppedHistory(t *testing.T) {
 
 // A halted report takes no refresh on any instant the node's clock can reach.
 func TestReportsHaltedToTheClocksEnd(t *testing.T) {
-	at := nodeclock.Last.Add(-time.Hour)
+	at := clock.Last.Add(-time.Hour)
 	clk := clock.NewDriven(at)
 	m := machinetest.New(clk, map[statekey.Key]machine.Value{statekey.Quantity("q"): {Text: "1", Validity: machine.Valid}})
 	r, err := NewReports(m, clk, []Entry{{ID: "x", Of: "q", Every: time.Second, Captured: at}})

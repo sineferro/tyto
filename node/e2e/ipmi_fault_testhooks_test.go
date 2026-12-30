@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/testing/ipmiclient"
 )
 
 // What waits is lost at once as the process that held it ends, with no datagram to tell of that, and at the end of its wait
@@ -63,7 +63,7 @@ func TestIPMIDelayedLost(t *testing.T) {
 				t.Errorf("%s: logged at %v, want %v after it came", what, row.At, c.late)
 			}
 			p.Clk.Advance(p.C.Wait)
-			if err := nodetest.Within(t, done); !errors.Is(err, ipmiclient.ErrSilent) {
+			if err := nodetest.Within(t, done); !errors.Is(err, rmcptest.ErrSilent) {
 				t.Errorf("the command: %v, want no answer", err)
 			}
 		})

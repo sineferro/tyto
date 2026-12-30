@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/files/jsonwalk"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller/belief"
-	"github.com/sineferro/tyto/internal/jsonwalk"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -224,6 +224,10 @@ func TestDesyncState(t *testing.T) {
 			{"a count below zero", `"count":1`, `"count":-1`},
 			{"a validity no value has", `"validity":"valid"`, `"validity":"glowing"`},
 			{"a cause by nothing", `"by":"act"`, `"by":"chance"`},
+			{"a refusal of no id", `"refused":[]`,
+				`"refused":[{"id":0,"effect":"settings","outcome":"invalid","at":"2026-03-04T05:06:07Z"}]`},
+			{"a refusal of an effect the rules lack", `"refused":[]`,
+				`"refused":[{"id":9,"effect":"media","outcome":"invalid","at":"2026-03-04T05:06:07Z"}]`},
 			{"a deferred effect awaiting another event", `"until":"dc-cycle"`, `"until":"host-reset"`},
 		} {
 			t.Run(c.name, func(t *testing.T) {

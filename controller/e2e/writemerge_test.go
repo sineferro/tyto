@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/roost/redfish/rfbody"
+	"github.com/sineferro/libhootl/redfish"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
@@ -262,7 +262,7 @@ func FuzzPatchMerges(f *testing.F) {
 	f.Fuzz(func(t *testing.T, first, second string) {
 		whole, parts := nestedRig(t), nestedRig(t)
 		for _, body := range []string{first, second} {
-			if _, ok := rfbody.Sets([]byte(body)); !ok || body == "" {
+			if _, ok := redfish.ReadPatch([]byte(body)); !ok || body == "" {
 				continue
 			}
 			was, leaves := string(whole.read(protocolsAt).Body), leavesOf(t, "", body)

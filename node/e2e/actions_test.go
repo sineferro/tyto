@@ -82,6 +82,7 @@ func wantDarkForBoot(t *testing.T, r *replay, boot time.Duration) {
 }
 
 func TestMachineActs(t *testing.T) {
+	t.Parallel()
 	t.Run("T-ACTION-002", func(t *testing.T) {
 		t.Run("a mapped form does its act as the operator's AC cycle does", func(t *testing.T) {
 			acCycles := machines.Replace(phasedSet, "PowerCycle: dc-cycle", "PowerCycle: ac-cycle")

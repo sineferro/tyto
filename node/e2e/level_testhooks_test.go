@@ -357,57 +357,65 @@ func TestLevelOperator(t *testing.T) {
 	})
 	t.Run("T-MODEL-334", func(t *testing.T) {
 		const off = `{effect: power-off, outcome: deferred, until: host-reset}`
-		rig := func(t *testing.T) *replay {
-			t.Helper()
-			return modelServed(t, levelRig(t, "levels", desyncing(levelsL1, off), desyncing(levelsL2, off)))
+		for name, c := range map[string]struct {
+			method, path, body, waits string
+			landed                    func(*testing.T, *replay)
+		}{
+			"an entry armed while a move takes the state is armed at the new level": {"POST", "/admin/v1/desync/arm",
+				`{"controller":"bmc","effect":"power-off"}`, "node.desyncs.at", func(t *testing.T, r *replay) {
+					if got := desyncByName(t, r.n)["bmc"].Armed; len(got) != 1 {
+						t.Errorf("at the new level the BMC holds %+v armed, want the entry armed during the move", got)
+					}
+				}},
+			"an advance asked while a move takes the state steps the clock after it": {"POST", "/admin/v1/clock/advance",
+				`{"by":"10s"}`, "node.acted.Advance", func(t *testing.T, r *replay) {
+					at := epoch.Add(10 * time.Second).Format(time.RFC3339)
+					if got := adminWant(t, r.n, 200, "GET", "/admin/v1/clock", ""); !strings.Contains(got, at) {
+						t.Errorf("after the move the clock reads %s, want %s, the 10s asked during it on", got, at)
+					}
+				}},
+			"a session timeout set while a move takes the state waits for it, and reaches the new level": {"PUT",
+				"/admin/v1/controller/session-timeout", `{"seconds":45}`, "node.(*Node).setTimeout", timedOut},
+		} {
+			t.Run(name, func(t *testing.T) {
+				r := modelServed(t, levelRig(t, "levels", desyncing(levelsL1, off), desyncing(levelsL2, off)))
+				s := stopping(t, "saved")
+				acted := levelLater(r.n, "b2")
+				nodetest.Within(t, s.At["saved"])
+				done := make(chan struct{})
+				var sentErr error
+				var code int
+				var said string
+				go func() {
+					defer close(done)
+					code, said, sentErr = nodetest.AdminSent(r.n, c.method, c.path, c.body)
+				}()
+				if !parked(t, done, c.waits) {
+					t.Error("the act was carried out while the move held the state")
+				}
+				s.LetAll()
+				nodetest.Within(t, done)
+				testkit.Must(t, sentErr)
+				if code/100 != 2 {
+					t.Errorf("the act asked during the move = %d %s", code, said)
+				}
+				if got := nodetest.Within(t, acted); got != 204 {
+					t.Fatalf("the move = %d, want 204", got)
+				}
+				c.landed(t, r)
+			})
 		}
-		t.Run("an entry armed while a move takes the state is armed at the new level", func(t *testing.T) {
-			r := rig(t)
-			s := stopping(t, "saved")
-			acted := levelLater(r.n, "b2")
-			nodetest.Within(t, s.At["saved"])
-			done := make(chan struct{})
-			var sentErr error
-			go func() {
-				defer close(done)
-				_, _, sentErr = nodetest.AdminSent(r.n, "POST", "/admin/v1/desync/arm",
-					`{"controller":"bmc","effect":"power-off"}`)
-			}()
-			if !parked(t, done, "node.desyncs.at") {
-				t.Error("an arm was made while the move held the state")
-			}
-			s.LetAll()
-			nodetest.Within(t, done)
-			testkit.Must(t, sentErr)
-			if got := nodetest.Within(t, acted); got != 204 {
-				t.Fatalf("the act = %d, want 204", got)
-			}
-			if got := desyncByName(t, r.n)["bmc"].Armed; len(got) != 1 {
-				t.Errorf("at the new level the BMC holds %+v armed, want the entry armed during the move", got)
-			}
-		})
-		t.Run("an advance asked while a move takes the state steps the clock after it", func(t *testing.T) {
-			r := rig(t)
-			s := stopping(t, "saved")
-			acted := levelLater(r.n, "b2")
-			nodetest.Within(t, s.At["saved"])
-			done := make(chan struct{})
-			var sentErr error
-			go func() {
-				defer close(done)
-				_, _, sentErr = nodetest.AdminSent(r.n, "POST", "/admin/v1/clock/advance", `{"by":"10s"}`)
-			}()
-			if !parked(t, done, "node.acted.Advance") {
-				t.Error("the clock stepped while the move held the state")
-			}
-			s.LetAll()
-			nodetest.Within(t, done)
-			testkit.Must(t, sentErr)
-			if got := nodetest.Within(t, acted); got != 204 {
-				t.Errorf("the act = %d, want 204", got)
-			}
-		})
 	})
+}
+
+// timedOut wants a session made now to end by the operator's timeout of 45 seconds.
+func timedOut(t *testing.T, r *replay) {
+	t.Helper()
+	token := loginAt(t, r.n.RedfishAddr().String(), replayAccount)
+	r.clk.Advance(46 * time.Second)
+	if got := redfishDo(t, r.n, "GET", levelsHost, "", "X-Auth-Token", token); got.Status != 401 {
+		t.Errorf("a session made after the move is good at 46s = %d, want the timeout set during it, 45s", got.Status)
+	}
 }
 
 func TestLevelTimeout(t *testing.T) {
@@ -427,37 +435,7 @@ func TestLevelTimeout(t *testing.T) {
 			if got := nodetest.Within(t, acted); got != 204 {
 				t.Fatalf("the act = %d, want 204", got)
 			}
-			token := loginAt(t, r.n.RedfishAddr().String(), replayAccount)
-			r.clk.Advance(46 * time.Second)
-			if got := redfishDo(t, r.n, "GET", levelsHost, "", "X-Auth-Token", token); got.Status != 401 {
-				t.Errorf("a session made after the act is good at 46s = %d, want the timeout set during it, 45s", got.Status)
-			}
-		})
-		t.Run("a session timeout set while a move takes the state waits for it, and reaches the new level", func(t *testing.T) {
-			r := modelServed(t, levelsRig(t))
-			s := stopping(t, "saved")
-			acted := levelLater(r.n, "b2")
-			nodetest.Within(t, s.At["saved"])
-			done := make(chan struct{})
-			var sentErr error
-			go func() {
-				defer close(done)
-				_, _, sentErr = nodetest.AdminSent(r.n, "PUT", "/admin/v1/controller/session-timeout", `{"seconds":45}`)
-			}()
-			if !parked(t, done, "node.(*Node).setTimeout") {
-				t.Error("the session timeout was set while the move held the state")
-			}
-			s.LetAll()
-			nodetest.Within(t, done)
-			testkit.Must(t, sentErr)
-			if got := nodetest.Within(t, acted); got != 204 {
-				t.Fatalf("the act = %d, want 204", got)
-			}
-			token := loginAt(t, r.n.RedfishAddr().String(), replayAccount)
-			r.clk.Advance(46 * time.Second)
-			if got := redfishDo(t, r.n, "GET", levelsHost, "", "X-Auth-Token", token); got.Status != 401 {
-				t.Errorf("a session made after the act is good at 46s = %d, want the timeout set during it, 45s", got.Status)
-			}
+			timedOut(t, r)
 		})
 	})
 }

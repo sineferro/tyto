@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/sineferro/libhootl/files/bounded"
 	"github.com/sineferro/tyto/emulated/ffs"
 )
 
@@ -86,12 +87,7 @@ func (c *Controller) keepRead(i int, path string, sum [sha256.Size]byte) {
 }
 
 func kept(path string) (sum [sha256.Size]byte, ok bool) {
-	f, err := os.Open(path)
-	if err != nil {
-		return sum, false
-	}
-	defer f.Close()
-	b, err := io.ReadAll(io.LimitReader(f, sha256.Size+1))
+	b, err := bounded.File(path, sha256.Size)
 	if err != nil || len(b) != sha256.Size {
 		return sum, false
 	}

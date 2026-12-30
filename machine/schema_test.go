@@ -3,15 +3,13 @@
 package machine_test
 
 import (
-	"flag"
 	"testing"
 
+	"github.com/sineferro/libhootl/testing/update"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/tagdump"
 	"github.com/sineferro/tyto/machine"
 )
-
-var update = flag.Bool("update", false, "rewrite testdata/roost-schema.txt")
 
 const schemaGolden = "testdata/roost-schema.txt"
 
@@ -33,7 +31,7 @@ func TestRoostSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := tagdump.Golden(schemaGolden, out, *update); err != nil {
+	if err := tagdump.Golden(schemaGolden, out, update.Asked()); err != nil {
 		t.Error(err)
 	}
 }

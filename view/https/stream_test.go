@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -20,7 +21,8 @@ import (
 	"testing/iotest"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/controllertest"
 	"github.com/sineferro/tyto/view/fault"
@@ -104,7 +106,7 @@ func servedOn(t *testing.T, s *streamer, ln net.Listener, lim Limits) (addr stri
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- serve(ctx, ln, cert, s, fs, nil, clk, lim, func() { t.Error("an answer panicked") })
+		done <- Serve(ctx, ln, cert, s, fs, nil, lim, func() { t.Error("an answer panicked") })
 	}()
 	t.Cleanup(func() {
 		cancel()
@@ -126,6 +128,44 @@ func sendBody(t *testing.T, c io.Writer, n int) {
 	t.Helper()
 	send(t, c, postHead(int64(n)))
 	go func() { _, _ = io.WriteString(c, strings.Repeat("x", n)) }()
+}
+
+// halved is a connection that can end its own side alone, and notes how long it is read after that.
+type halved struct {
+	net.Conn
+	left time.Duration
+}
+
+func (*halved) CloseWrite() error { return nil }
+
+func (h *halved) SetReadDeadline(at time.Time) error {
+	h.left = time.Until(at)
+	return h.Conn.SetReadDeadline(at)
+}
+
+// A client that goes on sending holds its place for a second after its last answer, or for the guard where that is shorter.
+func TestLinger(t *testing.T) {
+	cert, err := Certificate(epoch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for guard, most := range map[time.Duration]time.Duration{time.Hour: time.Second, time.Millisecond: time.Millisecond} {
+		near, far := net.Pipe()
+		raw := &halved{Conn: near}
+		cn := &connection{raw: raw, conn: tls.Server(raw, &tls.Config{Certificates: []tls.Certificate{cert}}), guard: guard}
+		go func() {
+			defer far.Close()
+			_, _ = io.Copy(io.Discard, tls.Client(far, &tls.Config{InsecureSkipVerify: true}))
+		}()
+		if err := cn.conn.Handshake(); err != nil {
+			t.Fatal(err)
+		}
+		cn.end(nil, true)
+		if raw.left == 0 || raw.left > most {
+			t.Errorf("with a guard of %s the connection is read for %s more, want %s at most", guard, raw.left, most)
+		}
+		near.Close()
+	}
 }
 
 func TestStreamedBodies(t *testing.T) {
@@ -234,6 +274,57 @@ func TestStreamedBodies(t *testing.T) {
 		}
 		closedUnanswered(t, br, "the connection after a body left unread")
 	})
+
+	t.Run("a client that sends its whole body before it reads still gets the answer to a body left unread",
+		func(t *testing.T) {
+			const size = 5 << 20
+			s := &streamer{limit: limit, read: func(r *controller.Request) controller.Answer {
+				if r.Unread {
+					return controller.Answer{Status: 413}
+				}
+				_, _ = io.CopyN(io.Discard, r.Stream, 16)
+				return controller.Answer{Status: 401, Header: []wire.Header{{Name: "connection", Value: "keep-alive"}},
+					Body: []byte("no")}
+			}}
+			addr, _ := served(t, s, defaults)
+			for _, tt := range []struct{ name, head, want string }{
+				{"over the limit of a stream", postHead(size), "HTTP/1.1 413 Request Entity Too Large"},
+				{"over the limit of a buffered body", strings.Replace(postHead(size), upload, "/other", 1), "HTTP/1.1 200 OK"},
+				{"read in part", postHead(limit), "HTTP/1.1 401 Unauthorized"},
+				{"of no declared length", "POST " + upload + " HTTP/1.1\r\nHost: x\r\n\r\n", "HTTP/1.1 411 Length Required"},
+			} {
+				c := tlsDial(t, addr)
+				send(t, c, tt.head)
+				if _, err := io.WriteString(c, strings.Repeat("x", limit)); err != nil {
+					t.Errorf("%s: the body was cut off: %v", tt.name, err)
+					continue
+				}
+				br := bufio.NewReader(c)
+				head, _ := readAnswer(t, br)
+				closes := slices.Contains(head, "Connection: close")
+				if statusLine(head) != tt.want || !closes || slices.Contains(head, "connection: keep-alive") {
+					t.Errorf("%s: answered %q, want %s and that the connection closes", tt.name, head, tt.want)
+				}
+				closedUnanswered(t, br, "the connection after a body "+tt.name)
+			}
+		})
+
+	t.Run("a client that goes on sending after an answer to a body left unread does not keep its connection",
+		func(t *testing.T) {
+			addr, _ := served(t, &streamer{limit: limit}, Limits{Conns: 1, Guard: 50 * time.Millisecond})
+			c := tlsDial(t, addr)
+			send(t, c, postHead(limit+1))
+			readAnswer(t, bufio.NewReader(c))
+			for cut := false; !cut; {
+				_, err := io.WriteString(c, "x")
+				cut = err != nil
+			}
+			next := tlsDial(t, addr)
+			send(t, next, "GET /next HTTP/1.1\r\nHost: x\r\n\r\n")
+			if head, _ := readAnswer(t, bufio.NewReader(next)); statusLine(head) != "HTTP/1.1 200 OK" {
+				t.Errorf("the next connection is answered %q, want 200", head)
+			}
+		})
 
 	t.Run("an unread body that is itself a request is never answered as one", func(t *testing.T) {
 		s := &streamer{limit: limit, read: func(*controller.Request) controller.Answer {

@@ -19,10 +19,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/sineferro/roost/clock"
-	"github.com/sineferro/tyto/internal/nodeclock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/qemu/qmp"
 	"github.com/sineferro/tyto/internal/qemu"
-	"github.com/sineferro/tyto/internal/qemu/qmp"
 )
 
 const (
@@ -87,7 +86,7 @@ type run struct {
 	ours     bool // the controller ended it, or is about to, so its end is no loss
 	lost     bool
 	restarts int
-	noSSIF   bool   // the firmware refused to be read over SMBus; the holder of the in-band turn's
+	noSSIF   bool   // the firmware refused to be read over SMBus, which is logged; the holder of the in-band turn's
 	noSSIFIn uint64 // the resets seen before it was asked: another firmware may run after one more; the turn holder's too
 	over     bool   // it is a start over, after which a firmware that wipes its environment again boots as it is
 }
@@ -194,7 +193,7 @@ func (c *Controller) reset() {
 		c.relaunch(r, r.over)
 		return
 	}
-	_ = r.client.Execute("system_reset")
+	_ = r.client.Run(r.ctx, "system_reset", nil)
 }
 
 // end ends the run that is under way, if there is one, as the controller's own doing.
@@ -287,7 +286,8 @@ func (c *Controller) spawn(console bool, number uint64) (*run, error) {
 		return r, ErrStart
 	}
 	c.goroutine(r, func() { proc.Drain(func() { c.drain(proc, r.ring) }) })
-	client, err := qmp.New(proc.Monitor, c.cfg.Clock, func(e qmp.Event) { c.event(r, e) }, resetName)
+	client, err := qmp.New(r.ctx, proc.Monitor, qmp.Options{Clock: c.cfg.Clock,
+		Handler: func(e qmp.Event) { c.event(r, e) }})
 	if errors.Is(err, qmp.ErrLate) {
 		return r, ErrLate
 	}
@@ -490,7 +490,7 @@ func (c *Controller) launch(number uint64, restarts int, over, powered bool) {
 	if c.keepsDate() {
 		k.write() // before the firmware runs: detaching lets it, and so does the order after
 	}
-	if r.client.Execute("cont") != nil {
+	if r.client.Run(r.ctx, "cont", nil) != nil {
 		c.lose(r) // a process that does not go is of no use, whatever its monitor said
 		return
 	}
@@ -627,9 +627,8 @@ func (c *Controller) await(r *run, bound, tick clock.Timer, miss Kind) bool {
 
 // try asks once, for as long as tryBound on the controller's clock.
 func (c *Controller) try(r *run) bool {
-	ctx, cancel := context.WithCancel(r.ctx)
+	ctx, cancel := clock.WithTimeout(r.ctx, c.cfg.Clock, tryBound)
 	defer cancel()
-	defer c.cfg.Clock.AfterFunc(tryBound, cancel).Stop()
 	// The host is an address so that, as a client that reached the firmware by its address would, the poll names no server.
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://127.0.0.1/redfish/v1/", nil)
 	if err != nil {
@@ -662,7 +661,7 @@ func dialBacklog(ctx context.Context, clk clock.Clock, path string) (net.Conn, e
 		if !errors.Is(err, syscall.EAGAIN) || tries == backlogTries {
 			return conn, err
 		}
-		if nodeclock.Wait(ctx, clk, backlogStep) != nil {
+		if clock.Wait(ctx, clk, backlogStep) != nil {
 			return nil, err
 		}
 	}

@@ -60,6 +60,7 @@ func sentBack(t *testing.T, r *replay) {
 
 // A place whose member tells what its number is of has no copy of another kind of number, whatever the texts are.
 func TestIdentityOfOneText(t *testing.T) {
+	t.Parallel()
 	t.Run("a serial number that is a UUID", func(t *testing.T) {
 		r := modelServed(t, levelRig(t, "integrity", append(boxed("      UUID: "+unitUUID+"\n      Model: "+unitUUID+"\n"),
 			machines.Replace(integrityFile, "SerialNumber: SYN-NIC-0001", "SerialNumber: "+unitUUID))...))
@@ -128,6 +129,7 @@ func TestIdentityOfOneText(t *testing.T) {
 
 // A number that is given as it is stays, by whichever name, and leads and contradicts no other.
 func TestIdentityGivenAsItIs(t *testing.T) {
+	t.Parallel()
 	const old, next = "02:00:5E:00:20:01", "02:00:5E:00:30:03"
 	want := map[string]string{nicPort + "#/MACAddress": old, integrityBox + "#/MACAddress": next,
 		functionsAt + "/1#/InfiniBand/PermanentPortGUID": "02005e0300002001",
@@ -172,6 +174,7 @@ func TestIdentityGivenAsItIs(t *testing.T) {
 
 // What a client wrote over a number shows until that number changes, also where it changes as it follows another.
 func TestIdentityUnderSettingKept(t *testing.T) {
+	t.Parallel()
 	writes := func(t *testing.T, r *replay, path, member, text string) {
 		t.Helper()
 		if got := r.Fetch(t, "PATCH", path, fmt.Sprintf(`{%q:%q}`, member, text)); got.Status/100 != 2 {
@@ -180,7 +183,7 @@ func TestIdentityUnderSettingKept(t *testing.T) {
 		shows(t, "set by a client", r, map[string]string{path + "#/" + member: text})
 	}
 	t.Run("by what is told, sent back, and by another number", func(t *testing.T) {
-		r := modelServed(t, levelRig(t, "counted", boarded()...))
+		r := modelServed(t, levelRig(t, "counted", modelled()...))
 		writes(t, r, countedBMC, "Model", "a client's")
 		noEvent(t, "sent back", r, func() { sentBack(t, r) })
 		patched(t, r, `{"parts":{"card1":{"serial":"SYN-CRD-0001"},"chassis":{"serial":"SYN-CHS-0002"}}}`)
@@ -191,7 +194,7 @@ func TestIdentityUnderSettingKept(t *testing.T) {
 			machines.Replace(integrityFile, `body: {Name: Interface, MACAddress: "02:00:5E:00:20:01",`,
 				`body: {Name: Interface, MACAddress: "02:00:5E:00:20:01", PermanentMACAddress: "02:00:5E:00:20:03",`),
 			machines.Replace(integritySet, "  reset-keeps-sessions: {}\n",
-				"  reset-keeps-sessions: {}\n  stored-settings: {resources: ["+nicPort+"]}\n"),
+				"  reset-keeps-sessions: {}\n  stored-settings: {pointers: [{pointer: /PermanentMACAddress, kind: string}]}\n"),
 			machines.Replace(integrityFile, "  - path: "+nicPort+"\n    style: bmc\n    allow: GET\n",
 				"  - path: "+nicPort+"\n    style: bmc\n    allow: GET, PATCH\n"))...))
 		writes(t, r, nicPort, "PermanentMACAddress", "02:00:5E:00:70:03")
@@ -204,6 +207,7 @@ func TestIdentityUnderSettingKept(t *testing.T) {
 // A place without a row shows the number that the part has from the first change of one of its numbers on, whichever part is in
 // then, and the captured one before.
 func TestIdentityOfCopyAfterReplacement(t *testing.T) {
+	t.Parallel()
 	r := modelServed(t, levelRig(t, "counted", boarded()...))
 	card, model := cardAt+"#/SerialNumber", countedBMC+"#/Model"
 	replace := func(serial string) {
@@ -227,6 +231,7 @@ func TestIdentityOfCopyAfterReplacement(t *testing.T) {
 
 // A number that several places show at one bundle and some of them, or others too, at another is one number at both.
 func TestIdentityOfPlacesAcrossLevels(t *testing.T) {
+	t.Parallel()
 	const file, box, sys = "machines/levels.yaml", "/redfish/v1/Chassis/Self", "/redfish/v1/Systems/Self"
 	const next, last = "5e0c7a51-6d3e-4f82-9a17-c45e08d1f36b", "4d1c7a51-6d3e-4f82-9a17-c45e08d1f36b"
 	const plain = "    body: {Name: Chassis, Model: LEVELS-BOARD}\n"

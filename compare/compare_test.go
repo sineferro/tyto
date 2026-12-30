@@ -27,16 +27,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/files/jsondoc"
+	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/roost/capture"
-	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/format/capdir"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/program/exit"
-	"github.com/sineferro/roost/redfish"
 	"github.com/sineferro/roost/start/importer"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/roost/wire"
 )
 
 func TestLimitsFor(t *testing.T) {
@@ -171,7 +171,7 @@ func TestHeldAt(t *testing.T) {
 		body := `{"@odata.type":"#MetricReport.v1_5_2.MetricReport","MetricValues":[],` +
 			`"MetricValues":[{"Timestamp":"2026-01-01T00:09:00Z"}]}`
 		s, _, err := importer.ImportRecords([]answerer.Record{{Path: path, Status: 200, Body: []byte(body)}},
-			importer.Options{Defects: map[string]redfish.Fault{path: redfish.DuplicateName}})
+			importer.Options{Defects: map[string]jsondoc.Fault{path: jsondoc.DuplicateName}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -733,7 +733,7 @@ func diffedStandIn(t *testing.T, held, served map[string]string, broken string, 
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { d.Close() })
-	c := &wire.Client{Addr: target.Host, Dial: (&net.Dialer{}).DialContext, Clock: clock.Real(), Timeout: lim.Timeout,
+	c := &wire.Client{Addr: target.Host, Clock: clock.Real(), Timeout: lim.Timeout,
 		MaxBody: lim.MaxBody,
 		//nolint:gosec // the test's own stand-in
 		TLS: &tls.Config{InsecureSkipVerify: true}}

@@ -3,14 +3,12 @@
 package controller
 
 import (
-	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"slices"
 	"strings"
 
-	"github.com/sineferro/roost/redfish"
-	"github.com/sineferro/roost/redfish/rfbody"
-	"github.com/sineferro/roost/wire"
+	"github.com/sineferro/libhootl/files/jsondoc"
+	"github.com/sineferro/libhootl/net/wire"
 )
 
 // The bounds on what an action advertises: the bytes of an ActionInfo read, and the values one list holds.
@@ -31,13 +29,12 @@ func Advertised(src Recorded, owner, action, param string) ([]string, bool) {
 	var out []string
 	stated := false
 	at := "/Actions/#" + action + "/"
-	if span, err := rfbody.Locate(res.Body, at+param+"@Redfish.AllowableValues"); err == nil {
+	if span, err := jsondoc.Locate(res.Body, at+param+"@Redfish.AllowableValues"); err == nil {
 		stated = true
 		out = append(out, valuesIn(res.Body[span.Start:span.End])...)
 	}
 	var link string
-	if span, err := rfbody.Locate(res.Body, at+"@Redfish.ActionInfo"); err == nil &&
-		jsonv2.Unmarshal(res.Body[span.Start:span.End], &link) == nil && link != "" {
+	if jsondoc.Get(res.Body, at+"@Redfish.ActionInfo", &link) == nil && link != "" {
 		if vals, listed := infoValues(src, link, param); listed {
 			stated = true
 			out = append(out, vals...)
@@ -112,7 +109,6 @@ func (s *Sim) advertised(path string) bool {
 		tokens, act = append(tokens, "Oem"), oem
 	}
 	res, _ := s.src.Captured(owner)
-	span, err := rfbody.Locate(res.Body, redfish.Pointer(append(tokens, "#"+act, "target")...))
 	var target string
-	return err == nil && json.Unmarshal(res.Body[span.Start:span.End], &target) == nil && target == path
+	return jsondoc.Get(res.Body, jsondoc.Pointer(append(tokens, "#"+act, "target")...), &target) == nil && target == path
 }

@@ -42,6 +42,7 @@ functions:
 // The operator reads what a switch that is out takes from the host, and a move between a level with the layout and one without
 // it goes through meanwhile.
 func TestPCIBridge(t *testing.T) {
+	t.Parallel()
 	t.Run("T-HOST-113", func(t *testing.T) {
 		cfg := levelRig(t, "levels", bridged, machines.Write("platforms/levels/pci/host/one.yaml", bridgedPCI))
 		n := modelServed(t, cfg).n

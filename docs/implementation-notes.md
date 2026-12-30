@@ -9,21 +9,16 @@ links to, and wins where the two differ.
 
 ## Time: the clock
 
-**Guarantee.** No logic reads the wall clock. An advance, of a test's `Driven` clock or a node's `Scaled` one, steps
-through every instant a timer falls due on its way. See [package clock][roost: clock/doc.go] and, for `Scaled`,
-[package nodeclock](../internal/nodeclock/doc.go).
+**Guarantee.** No logic reads the wall clock. Time comes from [libhootl's package clock][libhootl: clock/doc.go]. An advance, of a
+test's `Driven` clock or a node's `Scaled` one, steps through every instant a timer falls due on its way.
 
-**Why.** Stepping makes an outcome independent of how finely time is advanced: a flash, a boot or a cut lands at its
-own instant whether the operator advances an hour once or a minute sixty times. Jumping straight to the target was
-rejected: it fired late timers at the wrong instant, and every feature grew its own correction for coarse steps.
+**Why.** A flash, a boot or a cut lands at its own instant whether the operator advances an hour once or a minute sixty times.
+How the clock does it is in [libhootl's notes][libhootl: the clock], and how a test waits before it advances in its
+[guide to such tests][libhootl: tests].
 
-**Trap.** A test that advances before the code under test has armed its timer flakes; it waits with
-`Driven.BlockUntil` first. `BlockUntil(n)` counts every pending timer, whoever armed it, so when another goroutine
-re-arms in reaction to a fire, one `BlockUntil` and one `Advance` over several deadlines races: advance one deadline at
-a time. A client with its own wall-clock timeouts runs on the wall clock, or one the operator's `clock-scale` act
-speeds up, since advancing
-virtual time under it tests timeouts it never set. Guards on tyto's own resources (socket deadlines, the pause between
-quick restarts, expand slots) stay on the wall clock on purpose: a node clock may stand still indefinitely.
+**Trap.** A client with its own wall-clock timeouts runs on the wall clock, or one the operator's `clock-scale` act speeds up,
+since advancing virtual time under it tests timeouts it never set. Guards on tyto's own resources (socket deadlines, the pause
+between quick restarts, expand slots) stay on the wall clock on purpose: a node clock may stand still indefinitely.
 
 ## Waiting on events, and the testhooks tag
 
@@ -41,26 +36,23 @@ A test that needs a hook goes in a file tagged `testhooks`; one left untagged fa
 vet. See
 [development.md](development.md#the-testhooks-tag-and-the-release-build).
 
-## Wire bytes: roost's wire
+## Wire bytes: libhootl's wire
 
-**Guarantee.** The Redfish view speaks HTTP/1.1 through roost's [wire][roost: wire/doc.go], as
-capture and record do, byte for byte and bounded.
+**Guarantee.** The Redfish view speaks HTTP/1.1 through libhootl's [wire][libhootl: net/wire/doc.go], as
+roost's capture and record do, byte for byte and bounded.
 
-**Why.** `net/http` canonicalises header names, loses their order and adds headers of its own, so it cannot
-serve a BMC's bytes back. The custom code is the price of byte-exact replay.
+**Why.** `net/http` changes the case and the order of headers and adds some, so it cannot serve a BMC's bytes back.
 
-**Trap.** Swapping in `net/http` "for simplicity" silently changes every served header. Two details are easy to lose:
-the answer to a HEAD has no body whatever its `Content-Length` says, so a client that read one would hang or misframe
-the next answer; and a chunked request is refused rather than half understood, since misframing it desynchronises the
-connection.
+**Trap.** Swapping in `net/http` "for simplicity" silently changes every served header. What else is easy to get wrong is in
+[libhootl's notes][libhootl: wire].
 
 ## One bounded parse path per input
 
 **Guarantee.** Each kind of input has one reader, bounded by bytes and by count: hand-written YAML through roost's
-[yamlfile][roost: yamlfile/doc.go]; BMC bodies through the strict decoders of roost's [redfish][roost: redfish/doc.go]
-and of its [redfish/rfbody][roost: redfish/rfbody/doc.go], which refuse a name given twice or count it for the caller to
-refuse; tyto's own JSON, such as a snapshot, through [internal/jsonwalk](../internal/jsonwalk/jsonwalk.go) within the
-bounds its caller names.
+[yamlfile][roost: yamlfile/doc.go]; BMC bodies through the strict decoders of libhootl's [redfish][libhootl: redfish/redfish.go]
+and [jsondoc][libhootl: files/jsondoc/jsondoc.go], which refuse a name given twice or count it for the caller to refuse; tyto's
+own JSON, such as a snapshot, through libhootl's [jsonwalk][libhootl: files/jsonwalk/jsonwalk.go] within the bounds its caller
+names.
 
 **Why.** A bound is only as good as the path that skips it. The second reader is the one nobody fuzzes, and the one a
 malfunctioning BMC's endless body finds.
@@ -230,9 +222,9 @@ with. Two carriers would let one pass while the other fails.
 
 ## Test layout
 
-**Guarantee.** `x_test.go` and `x_<aspect>_test.go` test `x.go`. Composition and end-to-end tests live in a test-only `<package>/e2e`, named
-for the behaviour they pin (`node/e2e`, `controller/e2e` and others). Helpers both sides need live once
-in a node-free `<package>test` package, such as [node/nodetest](../node/nodetest/doc.go).
+**Guarantee.** `x_test.go` and `x_<aspect>_test.go` test `x.go`. Composition and end-to-end tests live in a test-only
+`<package>/e2e`, named for the behaviour they pin (`node/e2e`, `controller/e2e` and others). Helpers both sides need live once in
+a node-free `<package>test` package, such as [node/nodetest](../node/nodetest/doc.go).
 
 **Why.** A reader looking for what pins `x.go` finds it beside it, and a composition test sees only the exported API, as
 a user does.
@@ -240,9 +232,13 @@ a user does.
 **Trap.** A test of node's unexported internals stays in `node`; one that needs a test-only export reaches it under
 `testhooks` only, and so runs only tagged. Prefer reading state through the operator API, which runs in both builds.
 
-[roost: clock/doc.go]: https://github.com/sineferro/roost/blob/main/clock/doc.go
+[libhootl: clock/doc.go]: https://github.com/sineferro/libhootl/blob/main/clock/doc.go
+[libhootl: files/jsondoc/jsondoc.go]: https://github.com/sineferro/libhootl/blob/main/files/jsondoc/jsondoc.go
+[libhootl: files/jsonwalk/jsonwalk.go]: https://github.com/sineferro/libhootl/blob/main/files/jsonwalk/jsonwalk.go
+[libhootl: net/wire/doc.go]: https://github.com/sineferro/libhootl/blob/main/net/wire/doc.go
+[libhootl: redfish/redfish.go]: https://github.com/sineferro/libhootl/blob/main/redfish/redfish.go
+[libhootl: tests]: https://github.com/sineferro/libhootl/blob/main/docs/guides/tests.md
+[libhootl: the clock]: https://github.com/sineferro/libhootl/blob/main/docs/implementation-notes.md#a-clock-that-is-advanced-clock
+[libhootl: wire]: https://github.com/sineferro/libhootl/blob/main/docs/implementation-notes.md#http-as-it-was-sent-netwire
 [roost: implementation-notes.md]: https://github.com/sineferro/roost/blob/main/docs/implementation-notes.md
-[roost: redfish/doc.go]: https://github.com/sineferro/roost/blob/main/redfish/doc.go
-[roost: redfish/rfbody/doc.go]: https://github.com/sineferro/roost/blob/main/redfish/rfbody/doc.go
-[roost: wire/doc.go]: https://github.com/sineferro/roost/blob/main/wire/doc.go
 [roost: yamlfile/doc.go]: https://github.com/sineferro/roost/blob/main/yamlfile/doc.go

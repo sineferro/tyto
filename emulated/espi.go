@@ -4,13 +4,14 @@ package emulated
 
 import (
 	"context"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/sineferro/libhootl/qemu/devices/espi"
 	"github.com/sineferro/roost/platform"
-	"github.com/sineferro/tyto/emulated/espi"
 	"github.com/sineferro/tyto/internal/qemu"
 )
 
@@ -47,6 +48,17 @@ func (c *Controller) findESPI() {
 	}
 }
 
+// lineHandler hands on the message of each record as one line, as the controller's log has lines alone.
+type lineHandler func(string)
+
+func (h lineHandler) Enabled(context.Context, slog.Level) bool { return true }
+func (h lineHandler) Handle(_ context.Context, r slog.Record) error {
+	h(r.Message)
+	return nil
+}
+func (h lineHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h lineHandler) WithGroup(string) slog.Handler      { return h }
+
 // joinESPI makes the chipset's end of the bus, with its flash, whose file is built by then.
 func (c *Controller) joinESPI() error {
 	if c.cfg.Recipe.ESPI == nil {
@@ -59,7 +71,7 @@ func (c *Controller) joinESPI() error {
 	if of.Now == nil {
 		of.Now = c.cfg.Clock.Now
 	}
-	cfg := espi.Config{Clock: c.cfg.Clock, Temperature: of.Temperature, Now: of.Now, Log: c.logLine}
+	cfg := espi.Config{Clock: c.cfg.Clock, Temperature: of.Temperature, Now: of.Now, Log: slog.New(lineHandler(c.logLine))}
 	if f := c.cfg.Recipe.ESPI.Flash; f != nil {
 		file, err := os.OpenFile(filepath.Join(c.cfg.Directory, chipsetName), os.O_RDWR, 0)
 		if err != nil {

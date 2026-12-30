@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/internal/qemu/qmp"
+	"github.com/sineferro/libhootl/qemu/qmp"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/backend"
 )

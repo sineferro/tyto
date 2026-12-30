@@ -7,7 +7,7 @@ package recorded
 import (
 	"iter"
 
-	"github.com/sineferro/roost/redfish"
+	"github.com/sineferro/libhootl/files/jsondoc"
 	"github.com/sineferro/roost/start/importer"
 )
 
@@ -22,5 +22,5 @@ type Store interface {
 	Query(path, query string) (importer.Resource, bool)
 	Probes() []importer.Probe
 	Queries() []importer.Resource
-	Defects() map[string]redfish.Fault
+	Defects() map[string]jsondoc.Fault
 }

@@ -8,10 +8,10 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sineferro/libhootl/files/jsondoc"
 	"github.com/sineferro/roost/identity"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/statekey"
-	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/capability"
 	"github.com/sineferro/tyto/machine"
@@ -155,7 +155,7 @@ func (mo *Model) began(at machine.Compared, path string, x Number) string {
 // captured are the texts that the node's capture has at pointers of the resource at path.
 func (mo *Model) captured(path string, pointers ...string) map[string]string {
 	r, _ := mo.tree.Source(mo.tree.Owner(path)).Captured(path)
-	shown, _ := rfbody.Fields(r.Body, pointers...)
+	shown, _ := jsondoc.Fields(r.Body, pointers...)
 	out := make(map[string]string, len(pointers))
 	for _, p := range pointers {
 		out[p] = strings.Trim(shown[p].Text, " ")

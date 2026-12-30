@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/roost/wire"
+	"github.com/sineferro/libhootl/net/wire"
 )
 
 func TestCapturedBodiesAreReadStrictly(t *testing.T) {

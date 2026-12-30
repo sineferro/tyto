@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/testing/await"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
 )
@@ -344,11 +345,7 @@ func TestPulses(t *testing.T) {
 			r.clk.AwaitArms(t, linesEvery, n+1)
 			f.SetPin("gpioG0", true)
 			r.clk.Advance(linesEvery / 2)
-			select {
-			case <-held:
-			case <-time.After(failsafe):
-				t.Fatal("the hold never reached its limit")
-			}
+			await.Within(t, held, "the limit of the hold")
 			r.tick()
 			r.noWord()
 		})

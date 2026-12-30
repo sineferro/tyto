@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/redfish"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/platform/statekey"
-	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
 )
@@ -90,7 +90,7 @@ func (s *sim) send(method, path, body string) controller.Answer {
 	s.t.Helper()
 	r := &controller.Request{Method: method, Path: path, Body: []byte(body)}
 	if method != "GET" {
-		if sets, ok := rfbody.Sets([]byte(body)); ok {
+		if sets, ok := redfish.ReadPatch([]byte(body)); ok {
 			r.Write = &controller.Write{Props: sets}
 		}
 	}

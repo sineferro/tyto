@@ -14,14 +14,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/net/wire"
+	"github.com/sineferro/libhootl/redfish"
 	"github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/platform/statekey"
-	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/belief"
 	"github.com/sineferro/tyto/controller/capability"
@@ -199,7 +200,7 @@ func (b *booter) made(w bootWorld) (*controller.Sim, error) {
 			Profile: family.Sessions})}
 	if !w.noIPMI {
 		opts = append(opts, controller.WithIPMI(controller.IPMISettings{
-			Levels: map[string]ipmi.Privilege{"Administrator": ipmi.PrivilegeAdministrator},
+			Levels: map[string]rmcp.Privilege{"Administrator": rmcp.PrivilegeAdministrator},
 			Chassis: controller.Chassis{Computer: "host", Boot: w.store, Acts: map[ipmitable.ChassisControl]platform.ResetAct{
 				ipmitable.PowerDown: platform.ActOff, chassisUp: platform.ActOn, chassisReset: platform.ActRestart}}}))
 	}
@@ -213,7 +214,7 @@ func (b *booter) sends(method, path, body string) controller.Answer {
 	b.t.Helper()
 	r := &controller.Request{Method: method, Path: path, Body: []byte(body), Header: []wire.Header{{Name: "Authorization",
 		Value: "Basic " + base64.StdEncoding.EncodeToString([]byte(bootAdmin.UserName+":"+bootAdmin.Password))}}}
-	if sets, ok := rfbody.Sets(r.Body); ok {
+	if sets, ok := redfish.ReadPatch(r.Body); ok {
 		r.Write = &controller.Write{Props: sets}
 	}
 	a := b.c.Do(b.t.Context(), r)

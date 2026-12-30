@@ -11,13 +11,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/net/wire"
+	"github.com/sineferro/libhootl/redfish"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/platform/statekey"
-	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
 	"github.com/sineferro/tyto/machine/null"
@@ -472,7 +472,7 @@ func TestClockDatesAnswers(t *testing.T) {
 		r := &Request{Method: c.method, Path: c.path, Body: []byte(c.body),
 			Header: []wire.Header{{Name: "X-Auth-Token", Value: token}}}
 		if c.body != "" {
-			props, _ := rfbody.Sets(r.Body)
+			props, _ := redfish.ReadPatch(r.Body)
 			r.Write = &Write{Props: props}
 		}
 		dated(c.method+" "+c.path, s.Do(t.Context(), r), c.want)

@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/clock/clocktest"
 	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/testing/stepclock"
 )
 
 // Split stores are of the one system that IPMI has the boot flags of: any other's override is the machine's.
@@ -48,7 +48,7 @@ func TestBootAsked(t *testing.T) {
 // The countdown of IPMI's boot flags ends at the time it tells of, whatever the clock is advanced by while its timer is armed.
 func TestBootCountArmedAsTheClockMoves(t *testing.T) {
 	for _, during := range []time.Duration{time.Minute, 20 * time.Second} {
-		clk := ran{stepclock.New(time.Unix(0, 0)), make(chan struct{}, 1)}
+		clk := ran{clocktest.NewStepping(time.Unix(0, 0)), make(chan struct{}, 1)}
 		s := &Sim{clk: clk, ipmi: IPMI{boot: bootOptions{count: &BootCount{}}}}
 		s.crashed.Store(true) // so that the countdown's end only has to be seen
 		clk.Next(during)

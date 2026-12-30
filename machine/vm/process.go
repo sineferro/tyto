@@ -16,9 +16,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/sineferro/libhootl/qemu/qmp"
 	"github.com/sineferro/roost/pci"
 	"github.com/sineferro/tyto/internal/qemu"
-	"github.com/sineferro/tyto/internal/qemu/qmp"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/backend"
 )
@@ -46,6 +46,8 @@ type proc struct {
 	off     bool    // its guest is off, or it is gone
 	out     bool    // an order or Close took it out of the VM, so a word of it that Tell refused is owed no more
 	stopped bool    // the VM stopped its guest, which has not been let go
+	halts   int     // how many stops the VM asked for that the program has not told of
+	halted  bool    // the program stopped its guest by itself
 	nothing bool    // its guest was given no devices and a copy of the variables, to find nothing to boot
 	asked   bool    // its boot was asked something in the variables, where it stands until the firmware takes it
 	taken   bool    // the firmware has been seen to start an entry
@@ -99,7 +101,7 @@ func (v *VM) launch(start, resets uint64, b backend.Boot, d *directBoot, stopped
 		v.mu.Unlock()
 		return
 	}
-	if err := p.client.Execute("cont"); err != nil {
+	if err := p.client.Run(v.base, "cont", nil); err != nil {
 		p.client.Close()
 	} else {
 		v.mu.Lock()
@@ -136,7 +138,9 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot, d *directBoot) (*proc, 
 		none := filepath.Join(v.cfg.Directory, noneFile)
 		v.st.mu.Lock()
 		v.st.unmet = nil
-		_ = v.st.copyTo(none)
+		if v.st.copyTo(none) != nil {
+			v.st.unmet = []string{NoStore}
+		}
 		v.st.mu.Unlock()
 		args = v.set.commandLine(none, nil)
 	default:
@@ -267,6 +271,9 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot, d *directBoot) (*proc, 
 			v.cur = nil
 		}
 		v.mu.Unlock()
+		if p.few.held {
+			err = errHeld
+		}
 		return nil, err
 	}
 	if <-p.Started; p.Err != nil {
@@ -276,7 +283,7 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot, d *directBoot) (*proc, 
 		v.goroutine(func() { v.typeTo(p) })
 	}
 	v.goroutine(func() { p.Drain(func() { v.read(p) }) })
-	c, err := qmp.New(v.tapConn(p), v.cfg.Clock, func(e qmp.Event) { v.event(p, e) })
+	c, err := qmp.New(v.base, v.tapConn(p), qmp.Options{Clock: v.cfg.Clock, Handler: func(e qmp.Event) { v.event(p, e) }})
 	if errors.Is(err, qmp.ErrLate) {
 		return fail(ErrLate, ungreeted)
 	}
@@ -327,6 +334,16 @@ func (v *VM) slotsUnserved(slots Slots) string {
 		causes = append(causes, fmt.Sprintf("slot %d: no program listens at %q%s", n, slot.sockets()[absent[0]], more))
 	}
 	return strings.Join(causes, "; ")
+}
+
+// mayHang adds to a cause that the program at one of slots may be behind it. QEMU waits for one that is there and does not
+// answer, and meanwhile neither greets nor answers itself.
+func mayHang(slots Slots) string {
+	var names []string
+	for _, n := range slices.Sorted(maps.Keys(slots)) {
+		names = append(names, fmt.Sprintf("slot %d", n))
+	}
+	return ": the program at a slot may hang (" + strings.Join(names, ", ") + ")"
 }
 
 // nameSlots names the slots without a program where p, which had them, is about to be told lost, and gives the cause that they
@@ -408,6 +425,10 @@ func (v *VM) lose(p *proc, cause string) {
 			v.ended()
 		}()
 		return
+	}
+	silent := cause == ungreeted || cause == endedEarly || cause == unanswering
+	if slots := v.fitted(p); silent && len(slots) > 0 && !p.nothing {
+		cause += mayHang(slots)
 	}
 	p.off, p.resets = true, p.ordered // a reset under way ends with the process
 	v.push(told{act: machine.GuestOff{Computer: v.cfg.Computer, Start: p.start, Resets: p.resets, Lost: true,

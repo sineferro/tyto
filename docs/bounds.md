@@ -12,7 +12,8 @@ model, and the rules that follow from it, are in [security](security.md#threat-m
 secret leaks from realistic BMC output.
 
 Values are cited by the constant or setting that holds them, `package.Name`. A lower-case name is unexported and is
-found in that package's sources. "Exit N" is the command's exit code.
+found in that package's sources. The packages `espi`, `gqlguard` and `qmp` are
+[libhootl](https://github.com/sineferro/libhootl)'s. "Exit N" is the command's exit code.
 
 ## Importing a capture
 
@@ -104,6 +105,9 @@ Its name is 1 to 64 characters.
 
 A restore is whole or changes nothing.
 
+Of a controller that no life of the node serves at the bundle, a snapshot has at most 65536 stored values, as many report entries
+and 32768 entries of logs (`node.asideBounds`). Of one that is served, it has no more than its rules allow.
+
 ## Consoles
 
 - The host's POST codes that wait for an emulated BMC's firmware: 256 (`emulated.maxPosts`), and each for 5 seconds
@@ -161,13 +165,15 @@ Where `serve --vm` runs a computer's host, the program's monitor and console are
 
 - A line of the monitor: 1 MiB (`qmp.maxLine`). An event's data: 4 KiB (`qmp.maxData`). Events waiting to be handled:
   1024 (`qmp.maxEvents`). Past any of them the stream breaks and the host is lost, as it is when a command
-  takes more than 10 seconds (`qmp.timeout`) or the greeting more than a minute (`qmp.greetTime`).
+  takes more than 10 seconds or the greeting more than a minute (the defaults of `qmp.Options`).
 - Words of the guest waiting to be told to the machine: 64 (`vm.maxTold`). Past it a guest's resets are dropped, and the
   oldest word of a firmware's boot gives way to a newer one.
 - Console text held for the machine: the last 64 KiB (`vm.maxText`), told at most 4 KiB at once (`vm.maxWrote`), and 1 MiB
   taken ahead of an event (`vm.maxSettle`). Text typed that the guest has not read: 4 KiB (`vm.maxTyped`). A line the
   console is watched for: 2 KiB (`vm.maxLine`); a longer one is dropped whole.
 - What the program writes to its standard error: the first 8 KiB of each run (`vm.maxStderr`).
+- The program of a VM that was killed, to let go of the disks as the next one opens: 2 seconds, tried again every 50 ms
+  (`vm.heldWait`, `vm.heldPause`).
 - PCIe slots: 8 (`vm.MaxSlots`). With any, the guest's memory, as large as ever, is shared memory. The program waits 5 seconds of
   its own for a device in a slot that does not answer: at its start, after which it ends, and at each access of the guest. A
   reset that waits so for longer than the monitor's 10 seconds loses the host.
@@ -246,9 +252,10 @@ A scenario is trusted roost data: these bounds keep a broken service or a mistak
 
 The operator is trusted: these bounds keep a mistake from exhausting the node.
 
-- Each file that `--admin-token-file`, `--admin-read-token-file`, `--admin-cert` or `--admin-key` names: 64 KiB
-  (`serve.maxAdminFile`). Past it, exit 2 at the start; while the node runs, the last good token or certificate stays in use.
-- The tokens that may only read: 64 (`serve.maxReadTokens`), as each request is compared with all of them. Past it, the same.
+- Each file that `--admin-token-file` or `--admin-read-token-file` names: 64 KiB (`secret.MaxFile` of libhootl), and each that
+  `--admin-cert` or `--admin-key` names: 1 MiB. Past it, exit 2 at the start; while the node runs, the last good token or
+  certificate stays in use.
+- The tokens that may only read: 64 (`secret.MaxTokens`), as each request is compared with all of them. Past it, the same.
 - A request body, for an act, a pin or a clock advance: 4 KiB (`operator.maxActBytes`). Past it, 413.
 - The links one `machine-links` sets: 256 (`operator.maxLinks`), past which it is a 400, in a body of 16 KiB
   (`operator.maxLinksBytes`, 64 bytes a link). Past it, 413.
@@ -259,26 +266,31 @@ The operator is trusted: these bounds keep a mistake from exhausting the node.
   schedule holds 8 MiB of bodies at most, and a read of `schedule` answers no more than that and what describes each entry.
 - A question in GraphQL: a body of 32 KiB (`operator.maxQuestionBytes`), past which it is a 413. Past the next ones it is a
   400: 16 operations and fragments in all, fields within fields 16 deep, 1000 fields with the fragments written out, 30000
-  visits of parts, keys, places and texts of lists, and some 2 MiB of answer (`maxDefinitions`, `maxDepth`, `maxFields`,
-  `maxVisits` and `maxAnswer` of `operator/graph`). A visit counts for one more with each 16 colons of the question outside its
-  texts, and with each 64 bytes of names longer than 20. On a made-up machine of 3000 keys, 5000 places and 2000
+  visits of parts, keys, places and texts of lists, and some 2 MiB of answer (`gqlguard.MaxDefinitions`,
+  `gqlguard.MaxDepth`, `gqlguard.MaxFields`, `gqlguard.MaxVisits` and `graph.maxAnswer`). A visit counts for
+  one more with each 16 colons of the question outside its texts, and with each 64 bytes of names longer than 20. On a made-up machine of 3000 keys, 5000 places and 2000
   numbers the dearest questions known that are answered took a tenth of a second and some 20 MB each, and nothing stays once
   they are answered.
   The GraphQL library checks a question against the schema before most of these limits count, and goes on when the client leaves.
-  So `dear` of `operator/graph` refuses before, as `too-much`, one with a name of over 255 bytes, one whose uses of variables,
+  So `gqlguard` refuses before, as `too-much`, one with a name of over 255 bytes, one whose uses of variables,
   spreads of fragments and lists, those of types too, come to over 1000, counted once for each operation and fragment, and one where they
   come to over 30000, counted once for each value in the variables and, but for the lists, for each text of the question. The dearest known that
   is checked, made for it, took 0.13 s and some 45 MB.
 - A restore body: 80 MiB (`machine.MaxSnapshot` and `node.maxDurable`, the machine's 64 MiB and the 16 MiB durable
   state). Past it, 413.
-  One restore body is held at a time.
+  A `restore/check` takes the same. One body of the two is held at a time, and the next is not read until then.
 - Pins: 256 (`pins.maxPins`), and 64 KiB of values in all (`pins.maxPinBytes`). Past either, 409.
 - One clock advance: 24 h (`operator.maxAdvance`).
-- Connections at once: 64 (`node.maxAdmin`). The next waits to be accepted.
-- Deadlines, set in `node.adminServer` as literals with no named constant:
+- Connections at once: 64. The next waits to be accepted. This limit, that of a head and the deadlines below, but for that of
+  a `restore`, are those of libhootl's `net/httpserver`.
+- The head of a request: 64 KiB. Past it, 431.
+- Deadlines:
   - 10 s to read a request's head, and as long for a TLS handshake;
   - 1 min to read the whole request, a restore's body included;
-  - 30 s for an idle connection.
+  - 10 s without a byte of the body of a `restore` or a `restore/check`, which others wait for (`operator.maxStall`);
+  - 30 s for an idle connection;
+  - 1 min for a client that reads nothing of its answer;
+  - 2 s for the calls that still run as the node stops. Then their connections are closed, and `serve` waits for each to end.
 
 What an advance costs grows with the signals that move, since the machine samples them at every second of the node's clock. An
 hour over 2000 signals, nearly all of them noise, takes about 0.85 s, some 0.24 ms a tick, so an advance of 24 h takes about
@@ -290,6 +302,9 @@ processor of 2025, which was busy with other work.
 - An image, pushed or in a form: the set's `maxImage`, 256 MiB by default and at most 4 GiB. It is hashed as it streams and
   never held; one declared over it is refused unread, and the connection closes. A body of no declared length is answered
   411 unread.
+- After an answer to a body that was not read whole, the connection takes what the client still sends and drops it, so that the
+  client can read the answer: for 1 second at most (`https.maxLinger`), or one guard where that is shorter. It counts as open
+  until then.
 - A form: at most 4 parts, a part's head 8 KiB, its parameters and an extension part 4 KiB, 16 targets of at most 256
   bytes, and 64 KiB of the form's own framing besides the image.
 - Reading an image: the guard renews at each read, and the whole may take no longer than its length at 1 MiB/s plus the
@@ -328,7 +343,7 @@ processor of 2025, which was busy with other work.
 
 - A log's entries: its model's `capacity`, at most 4096 (`platform.MaxLogCapacity`); logs per controller: 8
   (`platform.MaxLogs`). Past its capacity a log that wraps drops its oldest, and one that stops appends nothing. A
-  restore reads no more entries than the controller's logs hold together. A record that a client of IPMI adds is one entry
+  restore reads no more entries than the logs of a controller that is served hold together. A record that a client of IPMI adds is one entry
   of them, and holds 16 bytes.
 - A log that lists its entries whole, once it is no longer as captured: 8 MiB of its collection, or of a page of it where the
   family pages it (`node.expandBytes`). Past it, the answer is that to an expand past its bounds, and each entry is still

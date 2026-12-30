@@ -13,9 +13,10 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/sineferro/libhootl/files/bounded"
+	"github.com/sineferro/libhootl/files/jsonwalk"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/statekey"
-	"github.com/sineferro/tyto/internal/jsonwalk"
 	"github.com/sineferro/tyto/machine/backend"
 )
 
@@ -104,6 +105,12 @@ func (img *Image) Holds(k statekey.Key) bool {
 	return ok
 }
 
+// Value is what the image holds of k, and whether it holds it.
+func (img *Image) Value(k statekey.Key) (Value, bool) {
+	v, ok := img.vals[k]
+	return v, ok
+}
+
 // Prepare reads and checks a snapshot, changing nothing and publishing nothing. A snapshot may hold a signal's
 // validity its part's state does not allow, so the image holds each taken again.
 func (m *Core) Prepare(r io.Reader) (*Image, error) {
@@ -168,8 +175,9 @@ func (m *Core) install(img *Image, rest bool) {
 		events = append(events, Event{Seq: seq, Change: Change{Key: k, Value: v, Gone: !has}})
 	}
 	if events != nil {
-		m.publish(Batch{Cause: Command{From: Source{Kind: Operator}}, At: now, Events: events},
-			m.sig.lay.view(seq, img.vals))
+		restored := m.sig.lay.view(seq, img.vals)
+		restored.cuts = old.cuts
+		m.publish(Batch{Cause: Command{From: Source{Kind: Operator}}, At: now, Events: events}, restored)
 	}
 	sched := make([]pending, len(img.sched))
 	for i, p := range img.sched {
@@ -196,12 +204,12 @@ func (m *Core) install(img *Image, rest bool) {
 // read takes a snapshot off r within the limits and checks everything about it that does not depend on the
 // machine's present state. Every refusal is one of the package's errors and quotes nothing of the input.
 func (m *Core) read(r io.Reader) (*Image, error) {
-	data, err := io.ReadAll(io.LimitReader(r, int64(maxSnapshot)+1))
+	data, err := bounded.Read(r, int64(maxSnapshot))
 	switch {
+	case errors.Is(err, bounded.ErrTooLong):
+		return nil, ErrTooLarge
 	case err != nil:
 		return nil, ErrSnapshot
-	case len(data) > maxSnapshot:
-		return nil, ErrTooLarge
 	case !utf8.Valid(data):
 		return nil, ErrSnapshot
 	}

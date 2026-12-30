@@ -176,11 +176,10 @@ func (s *Sim) patch(target string, res Resource, body []Property, snap machine.I
 	rules := make([]WriteRule, len(props))
 	settings := make([]bool, len(props))
 	var unclassified []string
-	schema := schemaOf(res.Body)
+	typ := odataType(res.Body)
 	for i, p := range props {
 		settings[i] = s.settingAt(Place{target, p.Pointer}, held[i].isValue)
-		rules[i] = s.rule(Place{target, p.Pointer}, settings[i])
-		rules[i].ReadOnly = rules[i].ReadOnly || schemaReadOnly(schema, p.Pointer)
+		rules[i] = s.rule(Place{target, p.Pointer}, settings[i], typ)
 		if (rules[i].Class == WriteEffect || rules[i].Class == WriteActed) && !rules[i].ReadOnly {
 			unclassified = append(unclassified, name(p))
 		}
@@ -234,7 +233,7 @@ func (s *Sim) patch(target string, res Resource, body []Property, snap machine.I
 			stored = append(stored, p)
 		}
 	}
-	if b, ok := s.writeRules.Behaviour.(SoleActor); ok {
+	if b := s.writeRules.Behaviour; b != nil {
 		if sole, other := b.Sole(target, bound); sole != "" {
 			return conflicts(sole, other, false)
 		}
@@ -307,11 +306,11 @@ func (s *Sim) actBy(fam Behaviour, r *Request, snap machine.Instant) (Answer, bo
 // stated carries out a form the family's code states that is neither a POST of an action nor a PATCH of a resource, and
 // says whether the code took it; one it does not state, or with a body it cannot read, is left as where none is stated.
 func (s *Sim) stated(r *Request, snap machine.Instant) (Answer, bool) {
-	fa, ok := s.writeRules.Behaviour.(FormActor)
+	fam := s.writeRules.Behaviour
 	action := strings.Contains(r.Path, "/Actions/")
 	props := setProps(r.Write)
 	bare := len(props) == 0 && (r.Write != nil || len(bytes.TrimSpace(r.Body)) == 0)
-	if !ok || (r.Method != http.MethodPatch || !action) && (r.Method != http.MethodPost || action) ||
+	if fam == nil || (r.Method != http.MethodPatch || !action) && (r.Method != http.MethodPost || action) ||
 		!bare && !wellFormed(props) {
 		return Answer{}, false
 	}
@@ -319,7 +318,7 @@ func (s *Sim) stated(r *Request, snap machine.Instant) (Answer, bool) {
 	if action && s.acts(r.Path) && !s.advertised(r.Path) {
 		return Answer{}, false
 	}
-	acted := fa.Form(r.Method, r.Path, props, snap)
+	acted := fam.Form(r.Method, r.Path, props, snap)
 	if acted.Verdict == Unjudged {
 		return Answer{}, false
 	}

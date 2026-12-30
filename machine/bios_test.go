@@ -10,7 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/testing/await"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/backend"
@@ -38,13 +39,7 @@ func withBIOS(t *testing.T) (*machine.Core, *clock.Driven, asker) {
 
 func (a asker) next(t *testing.T) uint64 {
 	t.Helper()
-	select {
-	case n := <-a.asks:
-		return n
-	case <-time.After(10 * time.Second):
-		t.Fatal("the BIOS was never asked")
-	}
-	return 0
+	return await.Within(t, a.asks, "a question of the BIOS")
 }
 
 func answer(ask uint64, b machine.Boot) machine.Command {

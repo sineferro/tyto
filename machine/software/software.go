@@ -230,6 +230,7 @@ type run struct {
 	guard  *os.File  // tells the reaper to ask the program to end, and by its closing to end it
 	told   *os.File  // the reaper tells the program's process, then how it ended
 	done   chan struct{}
+	within time.Duration // the wait for the reaper to end the program once it is told to
 
 	ours    bool // an order ended it
 	pressed bool
@@ -241,7 +242,7 @@ func launch(path string, env []string) (*run, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &run{done: make(chan struct{})}
+	r := &run{done: make(chan struct{}), within: reaperWait}
 	var typed, wrote, orders, tell *os.File // the reaper's ends
 	defer func() {
 		for _, f := range []*os.File{typed, wrote, orders, tell} {
@@ -297,7 +298,7 @@ func (r *run) wait() string {
 // kill has the reaper end the program and all it started, and ends a reaper that does not.
 func (r *run) kill() {
 	r.guard.Close()
-	t := time.AfterFunc(reaperWait, func() { _ = r.reaper.Process.Kill() })
+	t := time.AfterFunc(r.within, func() { _ = r.reaper.Process.Kill() })
 	defer t.Stop()
 	<-r.done
 }

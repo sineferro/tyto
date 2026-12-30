@@ -9,11 +9,11 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/sineferro/libhootl/files/jsondoc"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/platform/statekey"
-	"github.com/sineferro/roost/redfish"
-	"github.com/sineferro/roost/redfish/rfbody"
+
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
 )
@@ -39,7 +39,7 @@ type staged struct {
 }
 
 // applyResults is where the current settings show the messages of an apply that failed.
-var applyResults = redfish.Pointer("@Redfish.Settings", "Messages")
+var applyResults = jsondoc.Pointer("@Redfish.Settings", "Messages")
 
 func buildStaged(s *Set, b *building, caps platform.Capabilities) error {
 	c := caps.StagedSettings
@@ -58,7 +58,7 @@ func buildStaged(s *Set, b *building, caps platform.Capabilities) error {
 			return err
 		}
 	}
-	tokens, ok := redfish.Tokens(cmp.Or(c.Attributes, "/Attributes"))
+	tokens, ok := jsondoc.Tokens(cmp.Or(c.Attributes, "/Attributes"))
 	res, captured := b.ctx.Source.Captured(live)
 	var settings struct {
 		Settings struct{ SettingsObject ref } `json:"@Redfish.Settings"`
@@ -73,11 +73,11 @@ func buildStaged(s *Set, b *building, caps platform.Capabilities) error {
 		object == "" && !below(b.ctx.System) && !below(live) {
 		return ErrConfig
 	}
-	at, err := rfbody.Locate(res.Body, cmp.Or(c.Attributes, "/Attributes"))
+	at, err := jsondoc.Locate(res.Body, cmp.Or(c.Attributes, "/Attributes"))
 	if err != nil {
 		return ErrConfig
 	}
-	ms, err := redfish.Members(res.Body[at.Start:at.End])
+	ms, err := jsondoc.Members(res.Body[at.Start:at.End])
 	if err != nil || len(ms) > maxMembers*16 {
 		return ErrConfig
 	}
@@ -104,11 +104,11 @@ func buildStaged(s *Set, b *building, caps platform.Capabilities) error {
 
 // pointer is where a setting sits in the current settings and the settings object.
 func (st *staged) pointer(name string) string {
-	return redfish.Pointer(append(slices.Clone(st.at), name)...)
+	return jsondoc.Pointer(append(slices.Clone(st.at), name)...)
 }
 
 func (st *staged) claims() []controller.Place {
-	out := []controller.Place{{Path: st.pending, Pointer: redfish.Pointer(st.at...)}}
+	out := []controller.Place{{Path: st.pending, Pointer: jsondoc.Pointer(st.at...)}}
 	for _, a := range st.attrs {
 		out = append(out, controller.Place{Path: st.live, Pointer: st.pointer(a)})
 	}
@@ -161,7 +161,7 @@ func (st *staged) readBack(a, v string) string {
 
 // attribute is the name of the setting a pointer into the settings object names.
 func (st *staged) attribute(pointer string) (string, bool) {
-	tokens, ok := redfish.Tokens(pointer)
+	tokens, ok := jsondoc.Tokens(pointer)
 	if !ok || len(tokens) != len(st.at)+1 || !slices.Equal(tokens[:len(st.at)], st.at) {
 		return "", false
 	}
@@ -284,7 +284,7 @@ func (st *staged) shown(path string, snap machine.Instant) []controller.Property
 		}
 	}
 	if len(attrs) > 1 {
-		out = append(out, controller.Property{Pointer: redfish.Pointer(st.at...), Value: append(attrs, '}')})
+		out = append(out, controller.Property{Pointer: jsondoc.Pointer(st.at...), Value: append(attrs, '}')})
 	}
 	return out
 }

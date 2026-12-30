@@ -15,8 +15,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/sineferro/tyto/internal/qemu"
-	"github.com/sineferro/tyto/internal/unixsocket"
+	"github.com/sineferro/libhootl/net/unixsocket"
 )
 
 // Card is a network card of the guest: the resource that the machine shows it as, and its MAC address.
@@ -141,7 +140,7 @@ func isDirectory(path string) bool {
 	return err == nil && fi.IsDir()
 }
 
-func socketPath(s string) bool { return filepath.IsAbs(s) && len(s) <= qemu.MaxSocket }
+func socketPath(s string) bool { return filepath.IsAbs(s) && len(s) <= unixsocket.MaxPath }
 
 // open says whether what n names outside can be had: its tap opens, or its socket can be made.
 func (n Network) open() error {

@@ -5,7 +5,7 @@ package controller
 import (
 	"io"
 
-	"github.com/sineferro/roost/wire"
+	"github.com/sineferro/libhootl/net/wire"
 )
 
 // Request is one protocol request as a view hands it over: the path and query undecoded, the body read in full.

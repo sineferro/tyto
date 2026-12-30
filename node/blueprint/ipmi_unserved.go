@@ -5,9 +5,8 @@ package blueprint
 import (
 	"fmt"
 
-	proto "github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/libhootl/net/rmcp"
 	"github.com/sineferro/roost/platform/profile"
-	"github.com/sineferro/tyto/internal/rmcp"
 )
 
 // SuitesError is a family of the BMC that states cipher suites and none that a node can offer.
@@ -27,7 +26,7 @@ func servable(family string, p profile.IPMI) (profile.IPMI, []Remark, error) {
 	}
 	var offered []profile.CipherSuite
 	for n, c := range p.CipherSuites.V {
-		if s, ok := proto.LookupSuite(*c.ID); ok && rmcp.Serves(s) {
+		if s, ok := rmcp.LookupSuite(*c.ID); ok && rmcp.Serves(s) {
 			offered = append(offered, c)
 			continue
 		}

@@ -23,7 +23,9 @@ func (v *VM) Do(o backend.Order) {
 	case backend.Kill:
 		v.stop(o.Start)
 	case backend.Reset:
-		v.reset(o)
+		if o.Start != proofStart {
+			v.reset(o)
+		}
 	case backend.Dark:
 		v.darken()
 	case backend.Lit:
@@ -179,6 +181,8 @@ func (v *VM) reset(o backend.Order) {
 		})
 		v.mu.Lock()
 		if !p.off || p.resets == resets {
+			stopped = stopped || p.halted // it is told in order, before the reset
+			p.halted = false
 			v.mu.Unlock()
 			if stopped {
 				v.exec(p, "cont")
@@ -241,6 +245,9 @@ func (v *VM) hold(start uint64, stop bool) {
 	ok := start == v.number && p != nil && !p.off && p.stopped != stop
 	if ok {
 		p.stopped = stop
+		if stop && !p.halted { // the program tells of no stop where the guest does not run
+			p.halts++
+		}
 	}
 	v.mu.Unlock()
 	if ok {
@@ -267,6 +274,6 @@ func (v *VM) exec(p *proc, command string) {
 	c := p.client
 	v.mu.Unlock()
 	if c != nil {
-		_ = c.Execute(command)
+		_ = c.Run(v.base, command, nil)
 	}
 }

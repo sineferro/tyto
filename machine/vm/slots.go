@@ -4,6 +4,7 @@ package vm
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -18,8 +19,9 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	"github.com/sineferro/tyto/internal/unixsocket"
-	"github.com/sineferro/tyto/internal/vfiouser"
+	"github.com/sineferro/libhootl/net/unixsocket"
+	"github.com/sineferro/libhootl/pcie/configspace"
+	"github.com/sineferro/libhootl/pcie/vfiouser"
 )
 
 // MaxSlots is the most PCIe slots a VM has.
@@ -305,20 +307,16 @@ const probeSocket = "vf.sock"
 func (v *VM) takesFunctions(p *proc) error {
 	path := filepath.Join(v.cfg.Directory, probeSocket)
 	_ = os.Remove(path) // what a VM that was killed left, as the directory is ours alone
-	l, err := net.Listen("unix", path)
+	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {
 		return &SocketError{path}
 	}
-	v.goroutine(func() {
-		c, err := l.Accept()
-		if err != nil {
-			return
-		}
-		defer c.Close()
-		_ = vfiouser.Endpoint(probeVendor, 1, probeClass).Serve(c) // until the program ends
+	v.goroutine(func() { // which serves the program until it ends
+		is := configspace.Description{Vendor: probeVendor, Device: 1, Class: probeClass, Speed: 1, Width: 1}
+		_ = vfiouser.Serve(context.Background(), l, vfiouser.Plain(is), nil)
 	})
 	port := "slot" + strconv.Itoa(slices.Min(slices.Collect(maps.Keys(v.cfg.Slots))))
-	err = p.client.Run("device_add", virtualFunction(port, "slotdev", 1, path))
+	err = p.client.Run(v.base, "device_add", virtualFunction(port, "slotdev", 1, path))
 	l.Close() // which ends the wait for a program that did not connect
 	if err != nil {
 		return ErrNoFunctions
@@ -342,6 +340,9 @@ const maxWarnings = 8
 // an address that is closed to it: a guest may have as many as it likes.
 const refusedWord = "Slirp: open_unix()"
 
+// heldWord is in the line with which the program ends where another process has a lock on a disk or on the variables.
+const heldWord = `Failed to get "write" lock`
+
 // fewWarnings passes on what the program writes to its standard error, a line at a time and without most of the warnings that
 // it repeats, which would fill the room there is before the reason that it ends for.
 type fewWarnings struct {
@@ -349,6 +350,7 @@ type fewWarnings struct {
 	line []byte
 	seen int
 	last bool // the last line was such a warning
+	held bool // another process holds a file that the program is to have for itself
 
 	flushing sync.Mutex // more than one may end a process
 }
@@ -363,6 +365,7 @@ func (w *fewWarnings) Write(b []byte) (int, error) {
 }
 
 func (w *fewWarnings) pass() {
+	w.held = w.held || bytes.Contains(w.line, []byte(heldWord))
 	again := bytes.Contains(w.line, []byte(placeWarning))
 	if again {
 		w.seen++
@@ -387,8 +390,8 @@ func (w *fewWarnings) flush() {
 }
 
 // has says whether the program that p runs has the type of device.
-func (p *proc) has(device string) bool {
-	types, _, _ := p.client.Query("qom-list-types", map[string]string{"implements": device}, "")
+func (p *proc) has(ctx context.Context, device string) bool {
+	types, _ := p.client.Query(ctx, "qom-list-types", map[string]string{"implements": device})
 	var found []json.RawMessage
 	return json.Unmarshal(types, &found) == nil && len(found) > 0
 }

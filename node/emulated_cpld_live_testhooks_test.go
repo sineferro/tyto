@@ -28,11 +28,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
+	"github.com/sineferro/tyto/emulated/cpld"
 	"github.com/sineferro/tyto/emulated/emutest"
-	"github.com/sineferro/tyto/emulated/i2c"
 	"github.com/sineferro/tyto/emulated/pldm"
 	"github.com/sineferro/tyto/machine"
 )
@@ -344,7 +344,7 @@ func TestLiveCPLD(t *testing.T) {
 	t.Run("T-EMUC-168", func(t *testing.T) {
 		env := liveEnv(t, liveQEMU, liveCPLD)
 		f := bootCounted(t, env[0], env[1])
-		port, ok := f.emulatedOf().Parts()[0].Device.(*i2c.CPLDConfig)
+		port, ok := f.emulatedOf().Parts()[0].Device.(*cpld.Port)
 		if !ok {
 			t.Fatal("the first part is no configuration port")
 		}

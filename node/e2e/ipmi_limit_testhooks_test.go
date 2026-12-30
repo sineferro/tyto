@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
-	proto "github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/net/rmcp"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller/ipmitable"
 )
@@ -33,16 +33,16 @@ func TestIPMILimitInValidity(t *testing.T) {
 				t.Errorf("%s, %s: %q, want %q", name, what, got, want)
 			}
 		}
-		set := func(level proto.Privilege) {
+		set := func(level rmcp.Privilege) {
 			testkit.Must(t, n.Sim().IPMITable(t.Context(), func() error { return nil }).SetChannel(
 				func(active, kept *ipmitable.ChannelAccess) bool {
-					active.Limit, kept.Limit = level, proto.PrivilegeCallback
+					active.Limit, kept.Limit = level, rmcp.PrivilegeCallback
 					return true
 				}))
 		}
 		_, before := n.Sim().IPMITable(t.Context(), nil).Channel()
 		shows("as stated", stated)
-		set(proto.PrivilegeUser)
+		set(rmcp.PrivilegeUser)
 		shows("set", "user from client")
 		set(before.Limit)
 		shows("set as stated", stated)

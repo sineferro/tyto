@@ -12,7 +12,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/format/roostdir"
 	"github.com/sineferro/roost/format/scenariofile"
 	"github.com/sineferro/roost/start/admission"
@@ -160,10 +160,8 @@ func powerIs(want string) func(*http.Response) bool {
 // awaitReady returns once the firmware answers path with a success that ok takes, or with an error once bound has passed.
 func (e *engine) awaitReady(ctx context.Context, clk clock.Clock, bound time.Duration, path string,
 	ok func(*http.Response) bool) error {
-	within, cancel := context.WithCancel(ctx)
+	within, cancel := clock.WithTimeout(ctx, clk, bound)
 	defer cancel()
-	end := clk.AfterFunc(bound, cancel)
-	defer end.Stop()
 	url := "https://" + e.cur.n.RedfishAddr().String() + path
 	for {
 		req, err := http.NewRequestWithContext(within, http.MethodGet, url, nil)
@@ -230,10 +228,8 @@ func settled(ctx context.Context, clk clock.Clock, n *node.Node) string {
 
 // settle returns once s is at rest and held says no power line is held, or with an error once agreeWithin has passed.
 func settle(ctx context.Context, clk clock.Clock, s settler, held func() bool) error {
-	within, cancel := context.WithCancel(ctx)
+	within, cancel := clock.WithTimeout(ctx, clk, agreeWithin)
 	defer cancel()
-	end := clk.AfterFunc(agreeWithin, cancel)
-	defer end.Stop()
 	for {
 		at, changed := s.Settled()
 		var again <-chan time.Time

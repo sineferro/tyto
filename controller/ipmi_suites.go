@@ -5,7 +5,7 @@ package controller
 import (
 	"slices"
 
-	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/libhootl/net/rmcp"
 	"github.com/sineferro/tyto/controller/ipmitable"
 )
 
@@ -30,15 +30,15 @@ func (i *IPMI) takesLevels(k *SuiteLevels) bool {
 }
 
 func validLevels(levels []byte) bool {
-	return len(levels) == ipmi.MostSuites/2 && !slices.ContainsFunc(levels, func(two byte) bool {
-		return ipmi.Privilege(max(two&0x0f, two>>4)) > ipmi.PrivilegeOEM
+	return len(levels) == rmcp.MostSuites/2 && !slices.ContainsFunc(levels, func(two byte) bool {
+		return rmcp.Privilege(max(two&0x0f, two>>4)) > rmcp.PrivilegeOEM
 	})
 }
 
 // setLevels takes the data of the parameter: a reserved byte, and the levels.
 func (s *Sim) setLevels(data []byte) error {
 	switch {
-	case len(data) != 1+ipmi.MostSuites/2:
+	case len(data) != 1+rmcp.MostSuites/2:
 		return ipmitable.ErrLength
 	case data[0] != 0 || !validLevels(data[1:]):
 		return ipmitable.ErrField

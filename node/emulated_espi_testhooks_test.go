@@ -15,12 +15,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/qemu/devices/espi/espitest"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/emulated/emutest"
-	"github.com/sineferro/tyto/emulated/espi/espitest"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine"
 )
@@ -71,6 +71,7 @@ func inPost(v machine.Instant) bool { return !bootIs("")(v) && !bootIs(statekey.
 func act(e *emuNode, a machine.Act) { e.n.Machine().Do(machine.Command{From: byOperator(), Act: a}) }
 
 func TestEmulatedESPI(t *testing.T) {
+	t.Parallel()
 	power := func(op machine.PowerOp) machine.Act { return machine.Power{Computer: "host", Op: op} }
 	reset := func(c machine.ResetClass) machine.Act { return machine.Reset{Target: "host", Class: c} }
 	t.Run("T-EMUC-197", func(t *testing.T) {

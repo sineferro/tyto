@@ -14,7 +14,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/program/exit"
 	"github.com/sineferro/roost/testing/testkit"
 )
@@ -24,7 +24,16 @@ type signalling struct{ sig syscall.Signal }
 
 func (s signalling) Write(p []byte) (int, error) { return len(p), syscall.Kill(os.Getpid(), s.sig) }
 
+// heeded has the process no longer ignore a hangup, as it does where the tests run under nohup: a Notify undoes an Ignore for
+// good.
+func heeded() {
+	c := make(chan os.Signal, 1)
+	signal.Notify(c, syscall.SIGHUP)
+	signal.Stop(c)
+}
+
 func TestServeEnded(t *testing.T) {
+	heeded()
 	t.Setenv("TYTO_ADMIN_TOKEN", adminSecret)
 	dump := rootDump(t)
 	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP} {
@@ -44,11 +53,7 @@ func TestServeEnded(t *testing.T) {
 	}
 	t.Run("a hangup is left ignored where the run was started so, as nohup does", func(t *testing.T) {
 		signal.Ignore(syscall.SIGHUP)
-		t.Cleanup(func() { // a Notify alone undoes an Ignore for good
-			c := make(chan os.Signal, 1)
-			signal.Notify(c, syscall.SIGHUP)
-			signal.Stop(c)
-		})
+		t.Cleanup(heeded)
 		if got := ending(); slices.Contains(got, os.Signal(syscall.SIGHUP)) || len(got) != 2 {
 			t.Errorf("the run ends on %v", got)
 		}
@@ -89,7 +94,7 @@ func TestServeSocketLeft(t *testing.T) {
 	if _, admin, _ := launched(t, "", line...); admin != "unix:"+sock {
 		t.Errorf("serve listens on %s in place of the socket that was left, want unix:%s", admin, sock)
 	}
-	if code, _, stderr := ranServe(t, "", line...); code != 2 || !strings.Contains(stderr, "cannot listen on --admin-addr\n") {
+	if code, _, stderr := ranServe(t, "", line...); code != 2 || !strings.Contains(stderr, "has the socket open") {
 		t.Errorf("a second run on the socket of one that serves: exit %d, %q", code, stderr)
 	}
 	c, err := net.Dial("unix", sock)

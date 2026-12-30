@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/roost/testing/machines"
-	"github.com/sineferro/roost/wire"
 )
 
 // The date of each manager that a node serves runs with the clock of the controller that answers for it, a relayed one's too,

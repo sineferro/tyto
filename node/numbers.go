@@ -7,10 +7,10 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sineferro/libhootl/files/jsondoc"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/statekey"
-	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node/blueprint"
@@ -62,7 +62,7 @@ func (n *Node) numbersAt(path string, unowned bool) map[string]string {
 	for _, x := range named {
 		pointers = append(pointers, x.Pointer)
 	}
-	shown, _ := rfbody.Fields(n.lifeNow().ctl.Body(path, n.model.m.View()), pointers...)
+	shown, _ := jsondoc.Fields(n.lifeNow().ctl.Body(path, n.model.m.View()), pointers...)
 	out := map[string]string{}
 	for name, x := range named {
 		f := shown[x.Pointer]

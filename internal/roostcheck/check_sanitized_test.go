@@ -54,7 +54,7 @@ func TestCheckRoostSanitized(t *testing.T) {
 		}
 		t.Run("a capture the checkout does not hold is listed by its set, and the roost is taken", func(t *testing.T) {
 			absent, err := CheckRoost(t.Context(), absentRoost(t))
-			if want := []string{setOf("stage") + " names a capture this checkout does not hold"}; err != nil ||
+			if want := []string{setOf("stage") + " lists what is not in captures/sanitized: /captures/0"}; err != nil ||
 				!slices.Equal(absent, want) {
 				t.Errorf("CheckRoost = %v, %v; want %v listed and no error", absent, err, want)
 			}

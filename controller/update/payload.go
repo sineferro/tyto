@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sineferro/roost/wire"
+	"github.com/sineferro/libhootl/net/wire"
 )
 
 // Payload is what a Task shows of the request that made it. It holds nothing that could be a secret of the client's.

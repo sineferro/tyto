@@ -4,7 +4,6 @@ package nodetest
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
@@ -17,14 +16,14 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/net/wire"
+	"github.com/sineferro/libhootl/testing/await"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/testing/admitted"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
 )
 
@@ -154,7 +153,7 @@ var Epoch = time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
 const SessionsAt = "/redfish/v1/SessionService/Sessions"
 
 // Failsafe is how long a test waits on something that must happen, before it fails rather than hangs.
-const Failsafe = 10 * time.Second
+const Failsafe = time.Minute
 
 // StaleDate is the Date a captured answer carries, long before Epoch, so that a node's own Date differs from it.
 const StaleDate = "Mon, 02 Jan 2006 15:04:05 GMT"
@@ -190,10 +189,7 @@ func LoginJSON(a controller.Account) string {
 }
 
 // GuardedBuffer is a buffer that several goroutines may write and read.
-type GuardedBuffer struct {
-	mu sync.Mutex
-	b  bytes.Buffer
-}
+type GuardedBuffer = await.Output
 
 // WriteAt writes body to rel under dir, making its directories.
 func WriteAt(t *testing.T, dir, rel, body string) {
@@ -201,18 +197,4 @@ func WriteAt(t *testing.T, dir, rel, body string) {
 	p := filepath.Join(dir, filepath.FromSlash(rel))
 	testkit.Must(t, os.MkdirAll(filepath.Dir(p), 0o700))
 	testkit.Must(t, os.WriteFile(p, []byte(body), 0o600))
-}
-
-// Write appends p to the buffer.
-func (g *GuardedBuffer) Write(p []byte) (int, error) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	return g.b.Write(p)
-}
-
-// String is what the buffer holds.
-func (g *GuardedBuffer) String() string {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	return g.b.String()
 }

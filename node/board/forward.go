@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/tyto/emulated/forward"
 	"github.com/sineferro/tyto/view/fault"
 	"github.com/sineferro/tyto/view/https"
@@ -48,7 +48,7 @@ func (e *Controller) carry(ctx context.Context, c net.Conn) {
 	case ok && f.Kind == https.Hang:
 		e.hold(ctx, c, faults, id)
 		return
-	case ok && f.Kind == https.Latency && !surf.Wait(ctx, faults.Clock(), f.Delay):
+	case ok && f.Kind == https.Latency && clock.Wait(ctx, faults.Clock(), f.Delay) != nil:
 		forward.Abort(c)
 		return
 	}

@@ -4,6 +4,7 @@ package e2e_test
 
 import (
 	"encoding/json"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -75,6 +76,12 @@ func (f *famDouble) Action(path string, props []controller.Property, _ machine.I
 	return controller.ActionOutcome{Verdict: controller.Passed, Act: machine.Media{Computer: "host", Slot: "VirtualMedia1",
 		Image: image}, Keep: []controller.StoredValue{{Place: controller.Place{Path: slotPath, Pointer: "/Image"}, Value: q}}}
 }
+
+func (*famDouble) Form(string, string, []controller.Property, machine.Instant) controller.ActionOutcome {
+	return controller.ActionOutcome{}
+}
+
+func (*famDouble) Sole(string, []controller.Property) (sole, other string) { return "", "" }
 
 // signedImage is an address that a family refuses, whose login is longer than what a refusal quotes.
 var signedImage = "ftp://u:" + strings.Repeat(leak, 40) + "@files.invalid/a.iso?sig=" + leak
@@ -272,42 +279,33 @@ func TestActionPathWrites(t *testing.T) {
 	}
 }
 
-// A property the pinned DMTF schema of a resource's type marks read-only is refused as not writable, whatever the
-// family's data classes it, and is not recorded.
+// A property that the DMTF schema of a resource's type marks read-only is refused as not writable and is not recorded, in any
+// version of the schema. Where the family's data says that a client may write it, the write lands.
 func TestSchemaFlags(t *testing.T) {
-	typed := func(version string) captured {
-		tree := writeTree()
-		tree[sys1] = allowing("GET, PATCH", strings.Replace(systemBody(sys1, advertised1), `{"@odata.id"`,
-			`{"@odata.type":"#ComputerSystem.`+version+`.ComputerSystem","@odata.id"`, 1))
-		return tree
-	}
-	props := map[controller.Place]controller.WriteRule{{Path: sys1, Pointer: "/Boot/BootOptions"}: {
-		Class: controller.WriteBound}}
-	for k, v := range properties {
-		props[k] = v
-	}
+	props := maps.Clone(properties)
+	props[controller.Place{Path: sys1, Pointer: "/Boot/BootOptions"}] = controller.WriteRule{Class: controller.WriteBound}
 	for _, f := range families {
-		w := writeRigOn(t, f, typed("v1_25_0"))
-		ws := writesWith(f.forms, w.binder)
-		ws.Properties = props
-		binder := w.binder
-		w = writeRigOn(t, f, typed("v1_25_0"), controller.WithWrites(ws))
-		w.binder = binder
-		w.wantRefusal("a PATCH of a property the schema marks read-only", w.write("PATCH", sys1,
-			`{"Boot":{"BootOptions":"x"}}`), f.forms.NotWritable, "Boot/BootOptions")
-		w.wantRefusal("a PATCH of a property within one the schema marks read-only", w.write("PATCH", sys1,
-			`{"Boot":{"BootOptions":{"@odata.id":"x","Extra":1}}}`), f.forms.NotWritable, "Boot/BootOptions/Extra")
-		w.wantUnmodelled("PATCHes of read-only properties")
-		if calls := w.binder.called(); len(calls) != 0 {
-			t.Errorf("%s: a read-only property reached the binder: %+v", f.name, calls)
-		}
-		w.wantDone("a PATCH of a property the schema leaves writable", w.write("PATCH", sys1,
-			`{"Boot":{"BootSourceOverrideTarget":"Pxe"}}`))
+		for _, version := range []string{"v1_5_0", "v1_25_0"} {
+			tree := writeTree()
+			tree[sys1] = allowing("GET, PATCH", strings.Replace(systemBody(sys1, advertised1), `{"@odata.id"`,
+				`{"@odata.type":"#ComputerSystem.`+version+`.ComputerSystem","@odata.id"`, 1))
+			w := writeRigOn(t, f, tree)
+			w.wantRefusal("a PATCH of a property the schema marks read-only", w.write("PATCH", sys1,
+				`{"Boot":{"BootOptions":"x"}}`), f.forms.NotWritable, "Boot/BootOptions")
+			w.wantRefusal("a PATCH of a property within one the schema marks read-only", w.write("PATCH", sys1,
+				`{"Boot":{"BootOptions":{"@odata.id":"x","Extra":1}}}`), f.forms.NotWritable, "Boot/BootOptions/Extra")
+			w.wantUnmodelled("PATCHes of read-only properties")
+			if calls := w.binder.called(); len(calls) != 0 {
+				t.Errorf("%s: a read-only property reached the binder: %+v", f.name, calls)
+			}
+			w.wantDone("a PATCH of a property the schema leaves writable", w.write("PATCH", sys1,
+				`{"Boot":{"BootSourceOverrideTarget":"Pxe"}}`))
 
-		other := writeRigOn(t, f, typed("v1_0_0"))
-		ws.Behaviour = acting{other.binder}
-		other = writeRigOn(t, f, typed("v1_0_0"), controller.WithWrites(ws))
-		other.wantDone("the same PATCH on a schema version not vendored", other.write("PATCH", sys1,
-			`{"Boot":{"BootOptions":"x"}}`))
+			ws := writesWith(f.forms, w.binder)
+			ws.Properties = props
+			says := writeRigOn(t, f, tree, controller.WithWrites(ws))
+			says.wantDone("a PATCH of a read-only property the family says a client may write", says.write("PATCH", sys1,
+				`{"Boot":{"BootOptions":"x"}}`))
+		}
 	}
 }

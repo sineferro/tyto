@@ -17,15 +17,14 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/node"
-	"github.com/sineferro/tyto/node/nodetest"
-
+	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/testing/fixtures"
 	"github.com/sineferro/roost/testing/machines"
-	"github.com/sineferro/roost/wire"
+	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/node"
+	"github.com/sineferro/tyto/node/nodetest"
 )
 
 const pinnedNumber = "250"
@@ -162,12 +161,12 @@ func TestReportPins(t *testing.T) {
 
 // fetchAs sends method on target with h and body, and returns the answer, from any goroutine; ctx ending ends it.
 func fetchAs(ctx context.Context, c *wire.Client, method, target, body string, h ...wire.Header) (*wire.Response, error) {
-	req := &wire.Request{Method: method, Target: target, Proto: "HTTP/1.1",
+	req := &wire.Request{Method: method, Target: target,
 		Headers: append([]wire.Header{{Name: "Host", Value: "bmc"}}, h...)}
 	if body != "" {
 		req.Headers = append(req.Headers, wire.Header{Name: "Content-Type", Value: "application/json"},
 			wire.Header{Name: "Content-Length", Value: strconv.Itoa(len(body))})
-		req.Body = strings.NewReader(body)
+		req.Body = []byte(body)
 	}
 	var got []byte
 	resp, _, err := c.Do(ctx, req, func(_ *wire.Response, b io.Reader) error {

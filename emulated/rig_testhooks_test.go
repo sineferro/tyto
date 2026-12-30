@@ -23,6 +23,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/clock/clocktest"
+	"github.com/sineferro/libhootl/testing/await"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/emulated/emutest"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
@@ -87,11 +89,7 @@ func (s *service) at(t *testing.T, c *Controller) {
 // hit waits until the service has been asked once more than it was.
 func (s *service) hit(t *testing.T) {
 	t.Helper()
-	select {
-	case <-s.hits:
-	case <-time.After(failsafe):
-		t.Fatal("the service was not asked")
-	}
+	await.Within(t, s.hits, "a request to the service")
 }
 
 type told struct {
@@ -104,11 +102,11 @@ type told struct {
 type rig struct {
 	t     *testing.T
 	prog  *qemutest.Program
-	clk   *emutest.Spy
+	clk   *clocktest.Spy
 	svc   *service
 	dir   string
 	image string
-	log   lockedBuffer
+	log   await.Output
 	words chan told
 	kcs   *kcsBMC // the firmware's side of the KCS channel, where a test plays it
 	mute  bool    // no service is played at the forward, where the test plays its own
@@ -123,7 +121,7 @@ type rig struct {
 func newRig(t *testing.T) *rig {
 	t.Helper()
 	p := qemutest.NewProgram(t)
-	r := &rig{t: t, prog: p, clk: emutest.NewSpy(epoch), svc: newService(t), dir: filepath.Join(p.Root, "bmc"),
+	r := &rig{t: t, prog: p, clk: clocktest.NewSpy(epoch), svc: newService(t), dir: filepath.Join(p.Root, "bmc"),
 		words: make(chan told, 64), sig: make(chan struct{})}
 	r.image = filepath.Join(t.TempDir(), "image")
 	if err := os.WriteFile(r.image, emutest.Image(), 0o640); err != nil {

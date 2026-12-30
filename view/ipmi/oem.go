@@ -6,9 +6,9 @@ import (
 	"errors"
 	"slices"
 
+	"github.com/sineferro/libhootl/net/rmcp"
 	"github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/tyto/controller/ipmitable"
-	"github.com/sineferro/tyto/internal/rmcp"
 )
 
 // OEM is what Config.OEM reads and does, each command by its place there.
@@ -23,7 +23,7 @@ type OEM interface {
 // OEMCommand is a row of the OEM and group-extension commands: the requests that it takes, and the level they need.
 type OEMCommand struct {
 	ipmi.OEMMatch
-	Level ipmi.Privilege
+	Level rmcp.Privilege
 	Code  uint8 // the completion code of what it answers
 	Runs  bool  // it does something, and answers once that is done
 	Guard uint8

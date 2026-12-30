@@ -17,7 +17,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sineferro/roost/wire"
+	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/tyto/controller"
 	surf "github.com/sineferro/tyto/view/life"
 )
@@ -58,13 +58,12 @@ func endToEnd(h []wire.Header, drop ...string) []wire.Header {
 }
 
 // Relay sends req to the firmware's service in the BMC's name and gives its answer, over a connection kept from an earlier one
-// where one is idle. It fails where the firmware does not answer, or gives no whole answer.
+// where one is idle. It fails where the firmware does not answer, or gives no whole answer. Trailers are not passed on.
 func (e *Controller) Relay(ctx context.Context, req *controller.Request) (controller.Answer, error) {
 	if e.sf.Status().State != surf.Up {
 		return controller.Answer{}, errDown
 	}
-	idem := req.Method == http.MethodGet || req.Method == http.MethodHead
-	out := &wire.Request{Method: req.Method, Target: req.Path, Proto: "HTTP/1.1", Once: !idem}
+	out := &wire.Request{Method: req.Method, Target: req.Path}
 	if req.RawQuery != "" {
 		out.Target += "?" + req.RawQuery
 	}
@@ -73,20 +72,19 @@ func (e *Controller) Relay(ctx context.Context, req *controller.Request) (contro
 		login := base64.StdEncoding.EncodeToString([]byte(e.user + ":" + e.password))
 		out.Headers = append(out.Headers, wire.Header{Name: "Authorization", Value: "Basic " + login})
 	}
-	out.Body, out.Length = bytes.NewReader(req.Body), int64(len(req.Body))
-	if req.Stream != nil {
-		out.Body, out.Length = req.Stream, req.Length
-	}
-	if out.Length > 0 {
-		out.Headers = append(out.Headers, wire.Header{Name: "Content-Length", Value: strconv.FormatInt(out.Length, 10)})
-	}
 	ctx, client, err := e.asks.take(ctx, e.client)
 	if err != nil {
 		return controller.Answer{}, err
 	}
 	defer e.asks.give(client)
-	if out.Once {
-		_ = client.Close() // a write is never sent twice, so it never meets a kept connection the firmware may have dropped
+	if out.Body, err = bodyOf(ctx, req); err != nil {
+		return controller.Answer{}, err
+	}
+	if len(out.Body) > 0 {
+		out.Headers = append(out.Headers, wire.Header{Name: "Content-Length", Value: strconv.Itoa(len(out.Body))})
+	}
+	if req.Method != http.MethodGet && req.Method != http.MethodHead {
+		_ = client.Close() // on a new connection a write is never sent twice, nor lost to one the firmware has dropped
 	}
 	var body bytes.Buffer
 	resp, _, err := client.Do(ctx, out, func(_ *wire.Response, r io.Reader) error {
@@ -97,6 +95,21 @@ func (e *Controller) Relay(ctx context.Context, req *controller.Request) (contro
 		return controller.Answer{}, err
 	}
 	return controller.Answer{Status: resp.Status, Header: endToEnd(resp.Headers), Body: body.Bytes()}, nil
+}
+
+// bodyOf is the body of req, a streamed one read whole. The end of ctx ends the read.
+func bodyOf(ctx context.Context, req *controller.Request) ([]byte, error) {
+	if req.Stream == nil {
+		return req.Body, nil
+	}
+	if req.Abort != nil {
+		defer context.AfterFunc(ctx, req.Abort)()
+	}
+	b, err := io.ReadAll(io.LimitReader(req.Stream, req.Length))
+	if err == nil && int64(len(b)) < req.Length {
+		err = io.ErrUnexpectedEOF
+	}
+	return b, err
 }
 
 // client is a new client of the firmware's service.

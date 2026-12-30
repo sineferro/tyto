@@ -12,11 +12,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/files/jsonwalk"
+	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/jsonwalk"
 	"github.com/sineferro/tyto/machine/machinetest"
 )
 
@@ -287,6 +287,8 @@ func TestSettings(t *testing.T) {
 				w.wantDone("both raised together", w.write("PATCH", accountService,
 					fmt.Sprintf(`{"MinPasswordLength":%d,"MaxPasswordLength":%d}`, hi+1, hi+2)))
 				w.wantPolicy("both raised together", "both", p.with("MinPasswordLength", hi+1, "MaxPasswordLength", hi+2))
+				w.wantDone("a minimum equal to the maximum written before", w.write("PATCH", accountService,
+					fmt.Sprintf(`{"MinPasswordLength":%d}`, hi+2)))
 			}
 		})
 		t.Run("a maximum of zero holds no maximum", func(t *testing.T) {

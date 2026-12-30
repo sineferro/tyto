@@ -12,8 +12,9 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/ingest/replica"
 	"github.com/sineferro/tyto/node/nodetest"
 )
@@ -108,6 +109,33 @@ func TestModelRestart(t *testing.T) {
 		}
 		if !strings.Contains(log.String(), "starts as composed") {
 			t.Errorf("the log %q, want the refusal named", log.String())
+		}
+	})
+	t.Run("a restart leaves out a value that its controller cannot hold, names its place and keeps the rest", func(t *testing.T) {
+		m := machines.Named(t, "relay")
+		cfg := modelledCfg(t, m, m.Bundles(t)[0])
+		var log guardedBuffer
+		cfg.Log = &log
+		classes := map[controller.Place]controller.WriteRule{{Path: m.System(), Pointer: "/AssetTag"}: {
+			Class: controller.WriteStored}}
+		withClasses(t, classes)
+		r, _ := stoppable(t, cfg, clock.NewDriven(epoch))
+		was := servedLiteral(t, r, m.System(), "/AssetTag")
+		if got := r.Fetch(t, "PATCH", m.System(), `{"AssetTag":"rack-7"}`); got.Status/100 != 2 {
+			t.Fatalf("PATCH = %d %s", got.Status, got.Body)
+		}
+		adminWant(t, r.n, 204, "POST", "/admin/v1/controller/lockdown", `{"controller":"bmc"}`)
+		clear(classes) // which the controller of the next life is made by
+		r = crashOnce(t, r)
+		if got := servedLiteral(t, r, m.System(), "/AssetTag"); got != was {
+			t.Errorf("AssetTag is %s after the restart, want the captured %s", got, was)
+		}
+		if !r.n.current().Save().Lockdown {
+			t.Error("the lockdown is lost with the value left out")
+		}
+		if got := log.String(); !strings.Contains(got, m.System()+"#/AssetTag") || strings.Contains(got, "rack-7") ||
+			strings.Contains(got, "starts as composed") {
+			t.Errorf("the log %q, want the place of the value left out named, and not the value", got)
 		}
 	})
 	t.Run("a restart that panics taking what a controller hands on goes on with it composed, and lists it", func(t *testing.T) {

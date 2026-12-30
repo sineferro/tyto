@@ -17,7 +17,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/platform"
 )
 
@@ -170,20 +170,10 @@ func (s *Surface) status() Status {
 	return st
 }
 
-// Wait waits d on clk and reports false where ctx ended first.
-func Wait(ctx context.Context, clk clock.Clock, d time.Duration) bool {
-	t := clk.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-t.C():
-		return true
-	case <-ctx.Done():
-		return false
-	}
-}
-
 // Wait waits d on the surface's clock, as a slow surface delays what it answers, and reports false where ctx ended first.
-func (s *Surface) Wait(ctx context.Context, d time.Duration) bool { return Wait(ctx, s.clk, d) }
+func (s *Surface) Wait(ctx context.Context, d time.Duration) bool {
+	return clock.Wait(ctx, s.clk, d) == nil
+}
 
 // Changed is closed when the state is next set, caused, ended by the clock or reset, whatever it was set from. A waiter
 // takes it before it reads Status, or a change between the two is missed.

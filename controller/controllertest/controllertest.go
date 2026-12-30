@@ -7,7 +7,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/sineferro/roost/wire"
+	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/tyto/controller"
 )
 

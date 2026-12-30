@@ -8,9 +8,9 @@ import (
 	"path/filepath"
 	"syscall"
 	"testing"
-	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/testing/await"
 	"github.com/sineferro/roost/format/marker"
 	"github.com/sineferro/roost/program/exit"
 	"github.com/sineferro/roost/testing/testkit"
@@ -53,13 +53,9 @@ func TestReplayNamesADirectory(t *testing.T) {
 			err := invoked(t.Context(), Env{Stdout: &out, Stderr: &errs, Clock: clock.NewDriven(epoch)}, args...)
 			done <- ran{exit.Code(err), out.String(), errs.String()}
 		}()
-		select {
-		case r := <-done:
-			if r.code != 2 || r.stdout != "" || r.stderr != noDirectory {
-				t.Errorf("a FIFO: exit %d, stdout %q, stderr %q; want 2 and %q", r.code, r.stdout, r.stderr, noDirectory)
-			}
-		case <-time.After(failsafe):
-			t.Fatal("serve did not return for a FIFO")
+		r := await.Within(t, done, "the end of serve for a FIFO")
+		if r.code != 2 || r.stdout != "" || r.stderr != noDirectory {
+			t.Errorf("a FIFO: exit %d, stdout %q, stderr %q; want 2 and %q", r.code, r.stdout, r.stderr, noDirectory)
 		}
 	})
 	t.Run("a marked directory is refused as unsanitized, exit 4", func(t *testing.T) {

@@ -7,10 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/controller/update"
-	"github.com/sineferro/tyto/internal/nodeclock"
 	"github.com/sineferro/tyto/operator"
 )
 
@@ -27,7 +26,7 @@ func threeControllers() *Node {
 	pl.Hardware.Components = map[string]platform.Component{"gpu1": fwOf, "nic1": fwOf, "board1": fwOf}
 	pl.Hardware.Wiring = map[string]platform.Wiring{"one": {Flash: []string{"gpu*"}}, "none": {Flash: []string{"nic1"}}}
 	return &Node{model: &model{pl: pl}, ledger: update.NewLedger(),
-		clk: nodeclock.NewScaled(clock.NewDriven(time.Unix(0, 0)))}
+		clk: clock.NewScaled(clock.NewDriven(time.Unix(0, 0)))}
 }
 
 func TestRefuseArming(t *testing.T) {
@@ -63,6 +62,20 @@ func TestRefuseArming(t *testing.T) {
 			}
 		})
 	}
+	t.Run("what an emulated controller alone could use is not armed", func(t *testing.T) {
+		n := threeControllers()
+		n.behind = &emulatedBMC{n: n, id: "two"}
+		if _, err := n.updates().Refusals.Arm(update.Arming{Form: "b"}); !errors.Is(err, errNoRefusal) {
+			t.Errorf("a form only the emulated one states = %v, want %v", err, errNoRefusal)
+		}
+		if _, err := n.updates().Refusals.Arm(update.Arming{Form: "a"}); err != nil {
+			t.Errorf("a form a simulated one states = %v, want it armed", err)
+		}
+		delete(n.model.pl.Sets, "one")
+		if _, err := n.updates().Refusals.Arm(update.Arming{Form: "b"}); !errors.Is(err, operator.ErrConflict) {
+			t.Errorf("a node whose emulated controller alone takes updates = %v, want a conflict", err)
+		}
+	})
 	t.Run("a node whose controllers take no update arms nothing and clears nothing", func(t *testing.T) {
 		n := threeControllers()
 		n.model.pl.Sets = map[string]*platform.Set{"none": {}}

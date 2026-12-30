@@ -6,9 +6,10 @@ import (
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 
+	"github.com/sineferro/libhootl/files/jsonwalk"
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/belief"
-	"github.com/sineferro/tyto/internal/jsonwalk"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -44,8 +45,15 @@ func writeSnapshot(m []byte, controllers map[string]controller.Durable, desync m
 	return jsonv2.Marshal(s, jsonv2.Deterministic(true))
 }
 
-// bounds are the most entries a controller's state may hold: values in its store, and report entries.
-type bounds struct{ store, reports, logs int }
+// bounds are the most entries a controller's state may hold: values in its store, report entries and entries in its logs.
+type bounds struct {
+	store, reports, logs int
+	aside                bool // the snapshot need not name it
+}
+
+// asideBounds are those of a controller that the level does not serve, whose rules the node has not at hand. The level that
+// serves it checks the state whole.
+var asideBounds = bounds{store: 1 << 16, reports: 1 << 16, logs: platform.MaxLogs * platform.MaxLogCapacity, aside: true}
 
 // maxDurable is the most bytes a restore's body may hold beside the machine's snapshot: the controllers' states, which
 // are also bounded entry by entry.
@@ -117,9 +125,26 @@ func readSnapshot(b []byte, limits map[string]bounds, desyncs map[string]bool) (
 	if err == nil {
 		err = w.End()
 	}
-	if err != nil || !seen["machine"] || !seen["controllers"] || format != 1 ||
-		len(out.controllers) != len(limits) || len(b)-len(out.machine) > maxDurable {
+	for id, lim := range limits {
+		if _, named := out.controllers[id]; !named && !lim.aside {
+			return saved{}, errSnapshot
+		}
+	}
+	if err != nil || !seen["machine"] || !seen["controllers"] || format != 1 || len(b)-len(out.machine) > maxDurable {
 		return saved{}, errSnapshot
 	}
 	return out, nil
+}
+
+// machinePart is the machine's part of the snapshot b, and nothing where it has none that can be read.
+func machinePart(b []byte) (part []byte) {
+	w := jsonwalk.New(b)
+	_ = w.Members(maxFormat, func(name string) error {
+		v, err := w.Raw(machine.MaxSnapshot)
+		if name == "machine" {
+			part = v
+		}
+		return err
+	})
+	return part
 }

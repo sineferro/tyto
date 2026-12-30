@@ -16,7 +16,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/program/cli"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
@@ -26,8 +26,8 @@ import (
 	"github.com/sineferro/tyto/testing/gopin"
 )
 
-// TestGoIPMI runs the tests of the module that holds roost's ipmi to go-ipmi, in place, since they read this one. They
-// are skipped, as unfetched says, where their modules cannot be fetched, which only their build needs.
+// TestGoIPMI runs the tests of the module that holds libhootl's rmcp, roost's ipmi and view/ipmi to go-ipmi, in place, since
+// they read this one. They are skipped, as unfetched says, where their modules cannot be fetched, which only their build needs.
 //
 // The module replaces this one by the tree, so a bump of a dependency here asks it for newer indirect versions. Go runs
 // on a copy of its go.mod and go.sum and may raise those, leaving the tree as it is; go-ipmi itself stays at the version
@@ -90,8 +90,13 @@ func TestGoIPMI(t *testing.T) {
 	if got := strings.TrimSpace(string(listed)); got != pinned {
 		t.Fatalf("go-ipmi moved from the pin %s to %s", pinned, got)
 	}
+	hootl, err := run("list", "-modfile="+modfile, "-m", "-f", "{{.Dir}}", "github.com/sineferro/libhootl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exchanges := filepath.Join(strings.TrimSpace(string(hootl)), "net", "rmcp", "testdata", "goipmi.jsonl")
 	at, admin := ipmiNode(t)
-	served = append(served, "GOIPMI_NODE="+at, "GOIPMI_ADMIN="+admin)
+	served = append(served, "GOIPMI_NODE="+at, "GOIPMI_ADMIN="+admin, "GOIPMI_EXCHANGES="+exchanges)
 	if _, err := run("test", "-modfile="+modfile, "-count=1", "."); err != nil {
 		t.Error(err)
 	}

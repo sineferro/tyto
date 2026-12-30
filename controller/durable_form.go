@@ -11,12 +11,12 @@ import (
 	"slices"
 	"time"
 
-	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/libhootl/files/jsonwalk"
+	"github.com/sineferro/libhootl/net/rmcp"
 	"github.com/sineferro/roost/ipmi/sel"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller/ipmitable"
-	"github.com/sineferro/tyto/internal/jsonwalk"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -372,7 +372,7 @@ func ReadDurable(w *jsonwalk.Walk, store, reports, logs int) (Durable, error) {
 			d.Suites = &SuiteLevels{}
 			octets := func(to *[]byte) func() error {
 				return func() error {
-					text, err := w.Text(2*ipmi.MostSuites + 2)
+					text, err := w.Text(2*rmcp.MostSuites + 2)
 					if err == nil {
 						*to, err = hex.DecodeString(text)
 					}

@@ -19,8 +19,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
-	"github.com/sineferro/roost/wire"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/net/wire"
+	"github.com/sineferro/libhootl/testing/await"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/controllertest"
 	"github.com/sineferro/tyto/view/fault"
@@ -116,7 +117,7 @@ func rigged(t *testing.T, seed string, lim Limits) *rig {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- serve(ctx, ln, cert, c, fs, nil, clk, lim, func() { t.Error("an answer panicked") })
+		done <- Serve(ctx, ln, cert, c, fs, nil, lim, func() { t.Error("an answer panicked") })
 	}()
 	var once sync.Once
 	var served error
@@ -715,11 +716,7 @@ func faultKinds(t *testing.T) {
 			if got := r.c.seen(); !reflect.DeepEqual(got, []step{{"do", "/x", "hang", 0}}) {
 				t.Errorf("the controller saw %+v, want the request answered, marked hang", got)
 			}
-			select {
-			case <-released:
-			case <-time.After(failsafe):
-				t.Error("the held answer was never done: the hang holds what the controller lent it")
-			}
+			await.Within(t, released, "the end of the held answer, which gives back what the controller lent it")
 			// A held connection can only run out its client's deadline; one let go would end at once.
 			if err := hung.SetReadDeadline(time.Now().Add(100 * time.Millisecond)); err != nil {
 				t.Fatal(err)

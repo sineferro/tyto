@@ -93,7 +93,8 @@ The computer's power, its POST and its boot progress stay the machine's. The gue
 
 What the guest does of its own accord, turn itself off or reset, the machine takes as the computer's own act. A program
 that is killed from outside, or crashes, is a power loss to the computer, and the run's `failures` lists it. The program ends
-with the node, whichever way the node ends, on Linux.
+with the node, whichever way the node ends, on Linux. It can also stop the guest by itself and stay, as after an error of KVM: the
+log says so, the computer stays on, and the guest goes on at the next reset.
 
 ### Orders from another program
 
@@ -228,8 +229,9 @@ slots:
 The number is the slot's, 1 to 8, and `%n` in a path the node's number. The two programs may start in either order, but the other
 one has to listen when the computer is powered on, or the host does not start and the run's divergences name the slot. It has to
 take a new connection at each power-on, as a power-off ends the last. If it dies while the guest runs, the device is dead to the
-guest until the next power-on, and a reset may end the host, which the divergences then put down to the slot. The guest's memory
-is shared with it.
+guest until the next power-on, and a reset may end the host, which the divergences then put down to the slot. If it lives and does not
+answer, as in a debugger, the guest gets slow, and a start or a reset can lose the host after ten seconds at most: the divergences
+then name the slots whose program may hang. The guest's memory is shared with it.
 
 A device that is a part of the machine, as a network card, follows it with `part`: pull the card, and the guest loses the device.
 With `control` its program is told the serial number, part number and addresses that the machine has for the part, so that the
@@ -354,7 +356,8 @@ as the install begins and starts it once it ends, from the disks as they were.
 ## The directory and its lock
 
 Node *i* of `--count` keeps its files in `directory/node-i`, made with mode 0700 and locked while the node runs. A second node, or
-a second tyto, on the same directory refuses to start. Give the node a new directory when the machine's drives change.
+a second tyto, on the same directory refuses to start. One that starts right after another was killed waits up to two seconds for the
+QEMU of that one to end. Give the node a new directory when the machine's drives change.
 
 ## What the node refuses on a VM host
 

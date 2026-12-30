@@ -16,13 +16,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
-	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/tyto/internal/rmcp"
 	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/testing/ipmiclient"
 	surf "github.com/sineferro/tyto/view/life"
 )
 
@@ -36,6 +35,7 @@ func ipmiHolds(t *testing.T, what string, n *Node, want int) {
 
 // Sessions that ended are gone from what the node tells before anything comes after.
 func TestIPMISessionsGone(t *testing.T) {
+	t.Parallel()
 	r := modelServed(t, levelRig(t, "surface", append(ipmiSwitchable("true"), ipmiWithLife)...))
 	snap := nodetest.AdminRead(t, r.n, "/admin/v1/snapshot")
 	posts := func(path, body string) func() {
@@ -159,12 +159,12 @@ func playedLogin(t *testing.T, r *replay, tape [][]byte) (out, in [][]byte) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
-	c := ipmiclient.New(ipmiDialled(t, r.n), clock.NewDriven(time.Unix(0, 0)), []byte("recorded"))
+	c := rmcptest.New(ipmiDialled(t, r.n), clock.NewDriven(time.Unix(0, 0)), []byte("recorded"))
 	t.Cleanup(func() { c.Close() }) // not before, as the node knows a console by its port, which another would then get
 	if tape == nil {
 		c.Outgoing = func(b []byte) [][]byte { out = append(out, slices.Clone(b)); return [][]byte{b} }
 		c.Incoming = func(b []byte) { in = append(in, slices.Clone(b)) }
-		if _, err := c.Login(ctx, ipmiclient.Login{Suite: cipherSuite(17), Role: 0x14, User: replayAccount.UserName,
+		if _, err := c.Login(ctx, rmcptest.Login{Suite: cipherSuite(17), Role: 0x14, User: replayAccount.UserName,
 			Password: replayAccount.Password}); err != nil {
 			t.Fatalf("the login recorded: %v", err)
 		}
@@ -299,7 +299,7 @@ func TestIPMICrash(t *testing.T) {
 			if unit == "redfish" {
 				tried(t, addr, "/redfish/v1")
 			} else {
-				u, err := lanOf(t, r).C.Setup(ipmiclient.Login{Suite: cipherSuite(17), Role: 0x14, User: "x"})
+				u, err := lanOf(t, r).C.Setup(rmcptest.Login{Suite: cipherSuite(17), Role: 0x14, User: "x"})
 				testkit.Must(t, err)
 				_, _ = u.Open(l.Ctx)
 				_, _ = u.RAKP1(l.Ctx)
@@ -460,7 +460,7 @@ func TestIPMIAccountsNow(t *testing.T) {
 			t.Fatalf("before %s the account is unknown", c.what)
 		}
 		c.act()
-		if !u.Login(true) || u.Standing() != ipmi.PrivilegeOperator {
+		if !u.Login(true) || u.Standing() != rmcp.PrivilegeOperator {
 			t.Errorf("after %s the account has no login or not the level of its role", c.what)
 		}
 		if got := r.Fetch(t, "DELETE", paths[1], ""); got.Status/100 != 2 {
@@ -479,7 +479,7 @@ func TestIPMIAccountsNow(t *testing.T) {
 		}
 	}
 	u, _ := a.User(made.UserName)
-	if u.Standing == nil || u.Standing() != ipmi.PrivilegeOperator {
+	if u.Standing == nil || u.Standing() != rmcp.PrivilegeOperator {
 		t.Fatal("the account made again has not the level of its role")
 	}
 	snap := snapshotOf(t, r.n)
@@ -488,7 +488,7 @@ func TestIPMIAccountsNow(t *testing.T) {
 		t.Fatal("the snapshot holds no operator")
 	}
 	adminWant(t, r.n, 204, "POST", "/admin/v1/restore", lowered)
-	if got := u.Standing(); got != ipmi.PrivilegeUser {
+	if got := u.Standing(); got != rmcp.PrivilegeUser {
 		t.Errorf("an account of a lower role stands at level %d, want that of a user", got)
 	}
 }
@@ -629,7 +629,7 @@ func TestIPMIEndedLife(t *testing.T) {
 	go func() { _, err := s.Command(l.Ctx, 0x06, 0x3d, 0); answered <- err }()
 	nodetest.Within(t, barred)
 	release()
-	if err := nodetest.Within(t, answered); !errors.Is(err, ipmiclient.ErrSilent) {
+	if err := nodetest.Within(t, answered); !errors.Is(err, rmcptest.ErrSilent) {
 		t.Errorf("a command in a session of the life that crashed: %v, want no answer", err)
 	}
 	if code := nodetest.Within(t, moved); code == 204 {

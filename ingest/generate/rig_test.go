@@ -13,17 +13,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/net/wire"
+	"github.com/sineferro/libhootl/redfish"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/platform/statekey"
-	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/roost/start/importer"
 	"github.com/sineferro/roost/start/quantity"
 	"github.com/sineferro/roost/testing/fixtures"
 	"github.com/sineferro/roost/testing/machines"
-	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/machine"
@@ -190,7 +190,7 @@ func compose(t *testing.T, sp recipe, scripted bool, seed uint64) *rig {
 	cb.Report = reports.Read
 	read := func(q profile.Queries) controller.Option {
 		return controller.WithQueries(controller.Reads{Queries: q, From: storeReads{r},
-			Bounds: rfbody.Bounds{Bodies: 1 << 10, Bytes: 16 << 20}, Bounded: func() {}})
+			Bounds: redfish.ExpandLimits{Bodies: 1 << 10, Bytes: 16 << 20}, Bounded: func() {}})
 	}
 	relay := r.p.Relays[string(rid)]
 	r.relayCtl, err = controller.New(source{r, rid}, relay.Errors, r.m, r.clk, controller.WithBinding(cb),

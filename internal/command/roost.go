@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/format/roostdir"
 	"github.com/sineferro/roost/program/cli"
 	"github.com/sineferro/roost/program/commands"

@@ -15,11 +15,11 @@ import (
 	"time"
 	_ "time/tzdata"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/net/wire"
+	"github.com/sineferro/libhootl/redfish"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/platform/statekey"
-	"github.com/sineferro/roost/redfish/rfbody"
-	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
@@ -386,7 +386,7 @@ func (reader) Conditional(path, tag string) (controller.Resource, bool) {
 func reads(r reader) controller.Option {
 	served := profile.Value[profile.Rule]{V: profile.Rule{Support: profile.Served}}
 	return controller.WithQueries(controller.Reads{From: r,
-		Bounds: rfbody.Bounds{Bodies: 64, Bytes: 1 << 20}, Bounded: func() {},
+		Bounds: redfish.ExpandLimits{Bodies: 64, Bytes: 1 << 20}, Bounded: func() {},
 		Queries: profile.Queries{Expand: map[string]profile.Value[profile.Expansion]{"": {V: profile.Expansion{Levels: 2}}},
 			Select: served, Only: served}})
 }

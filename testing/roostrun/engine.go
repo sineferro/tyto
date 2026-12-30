@@ -14,7 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/api/endpoint"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/format/roostdir"
 	"github.com/sineferro/roost/format/scenariofile"
 	"github.com/sineferro/roost/start/admission"
@@ -64,8 +65,9 @@ func serve(ctx context.Context, rs *admission.Resolved, at time.Time, level func
 // serveOn is serve on clk, with the node's settings changed by with where that is not nil.
 func serveOn(ctx context.Context, rs *admission.Resolved, clk clock.Clock, level func(string) (*admission.Resolved, error),
 	with func(*node.Config)) (*served, error) {
-	cfg := node.Config{RedfishAddr: testkit.Loopback(), AdminAddr: testkit.Loopback(),
-		IPMIAddr: testkit.Loopback(), AdminToken: adminToken, Seed: []byte("roostrun"), Accounts: []controller.Account{{
+	cfg := node.Config{RedfishAddr: testkit.Loopback(),
+		Admin:    endpoint.Config{Address: testkit.Loopback(), Token: adminToken},
+		IPMIAddr: testkit.Loopback(), Seed: []byte("roostrun"), Accounts: []controller.Account{{
 			UserName: adminUser, Password: adminPass, RoleID: "Administrator"}}, Level: level}
 	if with != nil {
 		with(&cfg)

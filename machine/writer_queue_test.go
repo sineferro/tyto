@@ -16,10 +16,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/clock/clocktest"
+	"github.com/sineferro/libhootl/testing/await"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/testing/stepclock"
 )
 
 var (
@@ -39,6 +40,7 @@ func causes(b []machine.Batch) []machine.Command {
 }
 
 func TestQueue(t *testing.T) {
+	t.Parallel()
 	t.Run("T-MODEL-214", func(t *testing.T) {
 		t.Run("a transition due at a step applies before commands from two writers at that step, which keep their order",
 			func(t *testing.T) {
@@ -164,11 +166,7 @@ func concurrentWriters(t *testing.T) {
 	}
 	finished := make(chan struct{})
 	go func() { wg.Wait(); close(stop); rg.Wait(); close(finished) }()
-	select {
-	case <-finished:
-	case <-time.After(2 * time.Minute):
-		t.Fatal("the writers never finished: a deadlock")
-	}
+	await.Within(t, finished, "the end of the writers")
 	close(errs)
 	for e := range errs {
 		t.Error(e)
@@ -187,9 +185,9 @@ func concurrentWriters(t *testing.T) {
 				if s.Version != fmt.Sprintf("w%d-%d", g, len(mine)) {
 					t.Fatalf("writer %d's batches out of order: %s after %d of its own", g, s.Version, len(mine))
 				}
-				if lastSeq(x) > seen[g][len(mine)] {
+				if x.Last() > seen[g][len(mine)] {
 					t.Fatalf("writer %d did not see its own write %s: batch ends at %d, its view at %d", g,
-						s.Version, lastSeq(x), seen[g][len(mine)])
+						s.Version, x.Last(), seen[g][len(mine)])
 				}
 				mine = append(mine, i)
 			}
@@ -224,11 +222,11 @@ func whole(m machine.Machine, initial map[statekey.Key]machine.Value) string {
 	if !ok {
 		return "history was dropped"
 	}
-	i := slices.IndexFunc(b, func(x machine.Batch) bool { return lastSeq(x) > s.Seq() })
+	i := slices.IndexFunc(b, func(x machine.Batch) bool { return x.Last() > s.Seq() })
 	if i < 0 {
 		i = len(b)
 	}
-	if s.Seq() != 0 && (i == 0 || lastSeq(b[i-1]) != s.Seq()) {
+	if s.Seq() != 0 && (i == 0 || b[i-1].Last() != s.Seq()) {
 		return fmt.Sprintf("view at %d is not at a batch boundary", s.Seq())
 	}
 	want := replay(initial, b[:i])
@@ -684,7 +682,7 @@ func TestArmFromNow(t *testing.T) {
 // some. The clock runs a due function inside an advance, so one run inside the arming would wait on the writer from it.
 func TestTransitionArmedAsTheClockMoves(t *testing.T) {
 	for _, during := range []time.Duration{2 * time.Second, time.Second} {
-		clk := stepclock.New(epoch)
+		clk := clocktest.NewStepping(epoch)
 		m := build(t, rigOpts{clk: clk, hw: twinHardware(), state: twinOff(),
 			delays: map[string]machine.Delays{"host": {On: 2 * time.Second}}})
 		seq := m.View().Seq()

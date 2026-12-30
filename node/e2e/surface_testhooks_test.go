@@ -14,14 +14,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"
 	surf "github.com/sineferro/tyto/view/life"
-
-	"github.com/sineferro/roost/platform/statekey"
-	"github.com/sineferro/roost/testing/machines"
-	"github.com/sineferro/roost/wire"
 )
 
 // darkCrashed is a node whose BMC's own image a cut flash left dark, and whose surface the load of two requests that the
@@ -102,24 +101,22 @@ func statusWith(r *replay, method, path, body string) int {
 func TestSurfaceStuckServed(t *testing.T) {
 	t.Parallel()
 	rigs := surfaceRigs(t)
-	t.Run("a stuck surface at the node", func(t *testing.T) {
-		t.Run("the controller logs nothing of a request held while stuck", func(t *testing.T) {
-			r := modelServed(t, rigs(oneRequest))
-			if got := r.Fetch(t, "GET", "/redfish/v1"); got.Status != 200 {
-				t.Fatalf("GET before the hold = %d", got.Status)
-			}
-			logged := len(requestsAt(t, r.n))
-			done := make(chan int, 1)
-			go func() { done <- r.StatusOf("GET", "/redfish/v1") }()
-			awaitSurface(t, r.n, surf.Stuck) // the request fired the trigger, and meets the state it set
-			if n := len(requestsAt(t, r.n)); n != logged {
-				t.Errorf("the controller logged %d requests while stuck, want the %d before", n, logged)
-			}
-			wantSet(t, r.n, "up", "")
-			if code := nodetest.Within(t, done); code != 200 {
-				t.Errorf("the held request answered %d once the surface was up, want 200", code)
-			}
-		})
+	t.Run("the controller logs nothing of a request held while stuck", func(t *testing.T) {
+		r := modelServed(t, rigs(oneRequest))
+		if got := r.Fetch(t, "GET", "/redfish/v1"); got.Status != 200 {
+			t.Fatalf("GET before the hold = %d", got.Status)
+		}
+		logged := len(requestsAt(t, r.n))
+		done := make(chan int, 1)
+		go func() { done <- r.StatusOf("GET", "/redfish/v1") }()
+		awaitSurface(t, r.n, surf.Stuck) // the request fired the trigger, and meets the state it set
+		if n := len(requestsAt(t, r.n)); n != logged {
+			t.Errorf("the controller logged %d requests while stuck, want the %d before", n, logged)
+		}
+		wantSet(t, r.n, "up", "")
+		if code := nodetest.Within(t, done); code != 200 {
+			t.Errorf("the held request answered %d once the surface was up, want 200", code)
+		}
 	})
 }
 
@@ -164,32 +161,30 @@ func hostPower(t *testing.T, r *replay) string {
 func TestSurfaceTriggersServed(t *testing.T) {
 	t.Parallel()
 	rigs := surfaceRigs(t)
-	t.Run("triggers at the node", func(t *testing.T) {
-		t.Run("the connection that makes more than the count open meets the state, and again once up", func(t *testing.T) {
-			r := modelServed(t, rigs("{restart: 45s, triggers: [{when: {connections: 2}, state: stuck}]}"))
-			answered(t, r.n) // each left open, to count among those the listener holds
-			answered(t, r.n)
-			wantState(t, r.n, "up")
-			hs := startedTLS(t, r.n)
-			st := awaitSurface(t, r.n, surf.Stuck)
-			if st.Cause != (surf.Cause{By: surf.ByTrigger}) {
-				t.Errorf("the surface is stuck by %+v, want trigger 0", st.Cause)
-			}
-			row := wantState(t, r.n, "stuck")
-			if row.By != "trigger" || row.Trigger == nil || *row.Trigger != 0 || row.Until != nil {
-				t.Errorf("status lists %+v, want stuck by trigger 0, with no end", row)
-			}
-			wantSet(t, r.n, "up", "")
-			if err := <-hs; err != nil {
-				t.Errorf("the connection that fired the trigger was not handshaken once the surface was up: %v", err)
-			}
-			hs = startedTLS(t, r.n)
-			if again := awaitSurface(t, r.n, surf.Stuck); !again.Since.Equal(st.Since) || again.Cause.By != surf.ByTrigger {
-				t.Errorf("the surface is %+v after the trigger fired again", again)
-			}
-			wantSet(t, r.n, "up", "")
-			<-hs
-		})
+	t.Run("the connection that makes more than the count open meets the state, and again once up", func(t *testing.T) {
+		r := modelServed(t, rigs("{restart: 45s, triggers: [{when: {connections: 2}, state: stuck}]}"))
+		answered(t, r.n) // each left open, to count among those the listener holds
+		answered(t, r.n)
+		wantState(t, r.n, "up")
+		hs := startedTLS(t, r.n)
+		st := awaitSurface(t, r.n, surf.Stuck)
+		if st.Cause != (surf.Cause{By: surf.ByTrigger}) {
+			t.Errorf("the surface is stuck by %+v, want trigger 0", st.Cause)
+		}
+		row := wantState(t, r.n, "stuck")
+		if row.By != "trigger" || row.Trigger == nil || *row.Trigger != 0 || row.Until != nil {
+			t.Errorf("status lists %+v, want stuck by trigger 0, with no end", row)
+		}
+		wantSet(t, r.n, "up", "")
+		if err := <-hs; err != nil {
+			t.Errorf("the connection that fired the trigger was not handshaken once the surface was up: %v", err)
+		}
+		hs = startedTLS(t, r.n)
+		if again := awaitSurface(t, r.n, surf.Stuck); !again.Since.Equal(st.Since) || again.Cause.By != surf.ByTrigger {
+			t.Errorf("the surface is %+v after the trigger fired again", again)
+		}
+		wantSet(t, r.n, "up", "")
+		<-hs
 	})
 }
 

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/libhootl/api/gqlguard"
 	"github.com/sineferro/tyto/operator"
 )
 
@@ -114,7 +115,7 @@ func TestTheLargestMachineCanBeAsked(t *testing.T) {
 		"names of types by more names": strings.Replace(dearest["names of types"], "Place {",
 			"Place {a: __typename b: __typename ", 1),
 	} {
-		if data, err := Ask(t.Context(), m, question, "", nil); data != nil || !errors.Is(err, operator.ErrMuch) {
+		if data, err := Ask(t.Context(), m, question, "", nil); data != nil || !errors.Is(err, gqlguard.ErrMuch) {
 			t.Errorf("%s: %d bytes and %v", name, len(data), err)
 		}
 	}

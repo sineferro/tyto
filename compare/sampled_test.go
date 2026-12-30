@@ -8,9 +8,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/roost/format/roostdir"
 	"github.com/sineferro/roost/program/exit"
 	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/machine/signal"
 )
 
@@ -112,6 +114,25 @@ func TestRunStated(t *testing.T) {
 				t.Errorf("Run = %v, told of %q; want the set to differ at %q", err, told, c.want)
 			}
 		})
+	}
+}
+
+// The bundles of a tree share its signals, so a set is compared by what the tree states, and not by what the compare of the
+// set before it made of that.
+func TestSetsShareSignals(t *testing.T) {
+	t.Parallel()
+	r, err := roostdir.Open(machines.Crafted(t, machines.Replace("platforms/relay/hardware.yaml",
+		`{from: "noise(24.5, 0.5)"`, `{from: "noise(26.5, 0.5)"`)))
+	testkit.Must(t, err)
+	defer r.Close()
+	sets, err := setsOf(r)
+	testkit.Must(t, err)
+	i := slices.IndexFunc(sets, func(s set) bool { return s.name == "relay/bmc/L1" })
+	want := []Difference{{"platforms/relay/hardware.yaml", "/signals/chassis.inlet0/from", Outside}}
+	for _, time := range []string{"first", "second"} {
+		if got, err := compared(t.Context(), r, sets[i], clock.Real()); err != nil || !slices.Equal(got, want) {
+			t.Errorf("the %s compare gives %v, %v; want %v", time, got, err, want)
+		}
 	}
 }
 

@@ -18,11 +18,11 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/sineferro/libhootl/files/jsondoc"
 	"github.com/sineferro/roost/characterize"
 	"github.com/sineferro/roost/format/machinefile"
 	"github.com/sineferro/roost/format/roostdir"
 	"github.com/sineferro/roost/platform"
-	"github.com/sineferro/roost/redfish"
 	"github.com/sineferro/roost/start/admission"
 	"github.com/sineferro/roost/start/importer"
 	"github.com/sineferro/roost/testing/authortest"
@@ -749,7 +749,7 @@ func TestScaffoldDeclaresDefects(t *testing.T) {
 		}
 		t.Run("the body is declared, and check, gaps and compare take the capture", func(t *testing.T) {
 			dir := broken(t)
-			want := []platform.Defect{{Path: at, Breaks: redfish.DuplicateName}}
+			want := []platform.Defect{{Path: at, Breaks: jsondoc.DuplicateName}}
 			if got := tree(t, dir).Sets["bmc"].Primary().Defects; !reflect.DeepEqual(got, want) {
 				t.Errorf("the capture's entry declares %+v, want %+v", got, want)
 			}

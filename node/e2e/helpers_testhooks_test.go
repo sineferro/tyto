@@ -11,15 +11,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/node"
-	"github.com/sineferro/tyto/node/nodetest"
-	surf "github.com/sineferro/tyto/view/life"
-
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/node"
+	"github.com/sineferro/tyto/node/nodetest"
+	surf "github.com/sineferro/tyto/view/life"
 )
 
 // supervisedConfig is the settings of the node supervised serves.

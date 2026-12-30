@@ -7,8 +7,7 @@ import (
 	"net/netip"
 	"time"
 
-	"github.com/sineferro/roost/ipmi"
-	"github.com/sineferro/tyto/internal/rmcp"
+	"github.com/sineferro/libhootl/net/rmcp"
 )
 
 // session is an open session. Everything of it is its own: its keys, its window of the console's sequence numbers, and the
@@ -18,13 +17,13 @@ type session struct {
 	handle       uint8  // which of the places there are it takes
 	user         string
 	userID       uint8
-	level, limit ipmi.Privilege
+	level, limit rmcp.Privilege
 	from         netip.AddrPort // of the console's last packet, which may move
 	last         time.Time      // of that packet
 	cipher       rmcp.Cipher
 	window       rmcp.Window
 	answered     uint32 // the last sequence number it answered with
-	standing     func() ipmi.Privilege
+	standing     func() rmcp.Privilege
 }
 
 func (e *Engine) sessionOf(id uint32) *session {

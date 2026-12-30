@@ -14,13 +14,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/qemu/devices/i2c"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/emulated/emutest"
-	"github.com/sineferro/tyto/emulated/i2c"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node/board"
@@ -85,6 +85,7 @@ func hostOff(t *testing.T, e *emuNode) {
 }
 
 func TestEmulatedParts(t *testing.T) {
+	t.Parallel()
 	t.Run("a sensor follows its signal in the part's scale, and not answering where the card has no power", func(t *testing.T) {
 		e, c := partsRig(t, "4KiB")
 		sensor := c.Parts()[0].Device
@@ -192,6 +193,7 @@ func TestEmulatedParts(t *testing.T) {
 }
 
 func TestEmulatedClockChip(t *testing.T) {
+	t.Parallel()
 	t.Run("a node's clock chip", func(t *testing.T) {
 		p := qemutest.NewProgram(t)
 		img := filepath.Join(t.TempDir(), "image")
@@ -293,6 +295,7 @@ func (v darkCard) Value(k statekey.Key) (machine.Value, bool) {
 }
 
 func TestEmulatedPowerParts(t *testing.T) {
+	t.Parallel()
 	t.Run("T-EMUC-121", func(t *testing.T) {
 		e, part := pmbusRig(t)
 		shows := func(what string, cmd byte, want uint16) {
@@ -330,7 +333,7 @@ func TestEmulatedPowerParts(t *testing.T) {
 		e.n.Machine().Do(machine.Command{From: byOperator(),
 			Act: machine.Fault{Target: "card1", Name: statekey.FaultAbsent, Clear: true}})
 		partsSettle(t, "the part back with its card", func() bool { _, ok := word(part, 0x79); return ok })
-		if board.PowerOf(platform.RecipeI2C{Of: "card1"}, darkCard{e.n.Machine().View()}).Present {
+		if _, present := board.PowerOf(platform.RecipeI2C{Of: "card1"}, darkCard{e.n.Machine().View()}); present {
 			t.Error("the part of a dark card is there")
 		}
 	})

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
@@ -78,6 +78,7 @@ func rigClass(s machine.Instant) string {
 
 // AC loss on the only feed takes every region down in one batch, parent first, then children by id, depth first.
 func TestACLoss(t *testing.T) {
+	t.Parallel()
 	t.Run("T-MODEL-216", func(t *testing.T) {
 		t.Run("the whole cascade is one batch with one cause and instant", func(t *testing.T) {
 			m := build(t, rigOpts{})

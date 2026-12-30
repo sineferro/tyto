@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"os"
 	"reflect"
@@ -14,16 +13,14 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"testing/synctest"
 	"time"
 	"weak"
 
 	"github.com/graph-gophers/graphql-go/ast"
-
+	"github.com/sineferro/libhootl/api/gqlguard"
+	"github.com/sineferro/libhootl/testing/update"
 	"github.com/sineferro/tyto/operator"
 )
-
-var rewrite = flag.Bool("update", false, "rewrite the reference of the schema")
 
 func text(s string) *string { return &s }
 
@@ -119,12 +116,14 @@ func ask(t testing.TB, m Machine, question string) map[string]any {
 	return answer.Machine
 }
 
-func mistakes(err error) []operator.Mistake {
-	all, _ := errors.AsType[operator.Mistakes](err)
+func mistakes(err error) []gqlguard.Mistake {
+	all, _ := errors.AsType[gqlguard.Mistakes](err)
 	return all
 }
 
-func typeOf(name string) ast.NamedType { return parsed().AST().Types[name] }
+func typeOf(name string) ast.NamedType {
+	return parsed().AST().Types[name]
+}
 
 func leads(f *ast.FieldDefinition) string { return strings.Trim(f.Type.String(), "[]!") }
 
@@ -372,7 +371,7 @@ func TestSchemaIsWritten(t *testing.T) {
 	const file = "../../docs/reference/schema.graphql"
 	want := "# What POST /admin/v1/graphql can be asked. The code makes this file: go test ./operator/graph -update.\n\n" +
 		Schema()
-	if *rewrite {
+	if update.Asked() {
 		if err := os.WriteFile(file, []byte(want), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -423,27 +422,27 @@ func TestLimits(t *testing.T) {
 		want           error
 	}{
 		{"as deep as may be", round(6, "board {kind}"), nil},
-		{"one deeper", round(6, "board {board {kind}}"), operator.ErrDeep},
-		{"round and round", `{machine {components {...F}}} fragment F on Component {board {...F}}`, operator.ErrDeep},
+		{"one deeper", round(6, "board {board {kind}}"), gqlguard.ErrDeep},
+		{"round and round", `{machine {components {...F}}} fragment F on Component {board {...F}}`, gqlguard.ErrDeep},
 		{"what a client reads the schema by", reads, nil},
 		{"the schema again and again", "{__schema {types {" + numbered(100, "n%d: fields {name type {name}} ") + "}}}",
-			operator.ErrMuch},
-		{"too many fields", "{machine {state {" + strings.Repeat("key ", 1000) + "}}}", operator.ErrMuch},
+			gqlguard.ErrMuch},
+		{"too many fields", "{machine {state {" + strings.Repeat("key ", 1000) + "}}}", gqlguard.ErrMuch},
 		{"fragments that double", `{machine {components {...F0}}} ` + func() (all string) {
 			for i := range 12 {
 				all += fmt.Sprintf("fragment F%d on Component {...F%d ...F%d} ", i, i+1, i+1)
 			}
 			return all + "fragment F12 on Component {kind}"
-		}(), operator.ErrMuch},
+		}(), gqlguard.ErrMuch},
 		{"as many definitions as may be", chain(16), nil},
-		{"one more", chain(17), operator.ErrMuch},
-		{"many operations", numbered(200, "query q%d {...F}") + shared, operator.ErrMuch},
-		{"many without a name", strings.Repeat("{...F}", 200) + shared, operator.ErrMuch},
+		{"one more", chain(17), gqlguard.ErrMuch},
+		{"many operations", numbered(200, "query q%d {...F}") + shared, gqlguard.ErrMuch},
+		{"many without a name", strings.Repeat("{...F}", 200) + shared, gqlguard.ErrMuch},
 		{"a type of lists within lists", "query ($k: " + strings.Repeat("[", 900) + "Int" + strings.Repeat("]", 900) + ") {" +
-			strings.Repeat("...F ", 100) + "} " + shared, operator.ErrMuch},
+			strings.Repeat("...F ", 100) + "} " + shared, gqlguard.ErrMuch},
 		{"every key by way of every other", `{machine {state {owner {... on Component {` +
 			strings.Repeat("state {owner {... on Component {", 6) + "kind" + strings.Repeat("}}}", 6) + "}}}}}",
-			operator.ErrMuch},
+			gqlguard.ErrMuch},
 	} {
 		data, err := Ask(t.Context(), all(), c.question, "", nil)
 		if !errors.Is(err, c.want) || (data == nil) != (c.want != nil) {
@@ -453,112 +452,16 @@ func TestLimits(t *testing.T) {
 	}
 }
 
-// The library looks at a question again for each of its definitions, before any other limit counts.
-func TestDefinitionsAreCounted(t *testing.T) {
-	many := strings.Repeat("{x}", 40)
-	for _, c := range []struct {
-		name, question string
-		want           int
-	}{
-		{"none", "", 0},
-		{"of every sort", "{a} query b {c {d}} mutation {e} subscription {f} fragment g on H {i}", 5},
-		{"side by side", many, 40},
-		{"objects of a default", `query($a: T = {b: {c: 1}}, $d: [T] = [{b: 1} {b: 2}]) @e(f: {g: 1}) {h}`, 1},
-		{"objects of an argument", `{a(b: {c: {d: 1}}) @e(f: {g: 1}) {h}}`, 1},
-		{"braces in a text", `{a(b: "}{ \"}{ \\") {c}} {d}`, 2},
-		{"braces with escapes", `{a(b: "\u{41}\u{0001F600}") {c}} {d}`, 2},
-		{"braces in a comment", "{a #}{}{ \"\n} #\r{b}", 2},
-		{"braces in a block of text", `{a(b: """}{ " "" \""" }{""") {c}} {d}`, 2},
-		{"after an empty block", `"""""" query a {b} """""" query c {d}`, 2},
-		{"after a block that ends in a backslash", `"""\\""" """ query a {b} {c}`, 2},
-		{"between blocks", `""" """` + many + `""" """`, 40},
-		{"after a text that opens a block", `"a"""" """` + many + `""" """`, 40},
-		{"after a text that opens a block over lines", "\"a\"\"\n\"\"\"" + many, 40},
-		{"after a text with a carriage return", "\"\r\"\"\"\"\"" + many, 40},
-		{"between blocks with a quote in each", `""" " """` + many + `""" " """`, 40},
-		{"after a comment with quotes", "#\"\"\"\n" + many, 40},
-	} {
-		if got := definitions(c.question); got != c.want {
-			t.Errorf("%s: %d definitions, want %d", c.name, got, c.want)
-		}
-	}
-}
-
-// What the library would check for long is refused before it begins, and a large question of a usual form is not.
-func TestDear(t *testing.T) {
-	uses := func(n int) string { return "{" + strings.Repeat("a(k: $k) ", n) + "}" }
-	// n operations, each with the variable, that share a fragment
-	several := func(n int, of string, used int) (all string) {
-		for i := range n {
-			all += fmt.Sprintf("query q%d($k: %s) {...F} ", i, of)
-		}
-		return all + "fragment F on Query " + uses(used)
-	}
-	many := func(n int) map[string]any { return map[string]any{"k": slices.Repeat([]any{"card1"}, n)} }
-	for _, c := range []struct {
-		name, question string
-		variables      map[string]any
-		want           bool
-	}{
-		{"thousands of values", "query ($k: [String!]) " + uses(3), many(5000), false},
-		{"many uses of a variable", "query ($k: [String!]) " + uses(990), nil, false},
-		{"more of them", "query ($k: [String!]) " + uses(1000), nil, true},
-		{"many uses in several operations", several(9, "Int", 80), nil, false},
-		{"more there", several(9, "Int", 120), nil, true},
-		{"lists within lists, in several", several(9, strings.Repeat("[", 120)+"Int"+strings.Repeat("]", 120), 1), nil, true},
-		{"many spreads", strings.Repeat("{...F}", 9) + "fragment F on Query {" + strings.Repeat("...F ", 120) + "}", nil, true},
-		{"many uses of many values", "query ($k: [String!]) " + uses(200), many(200), true},
-		{"of values within values", "query ($k: [String!]) " + uses(200),
-			map[string]any{"k": []any{map[string]any{"in": many(200)["k"]}}}, true},
-		{"many spreads of many texts", "{" + strings.Repeat("...F ", 200) + "} fragment F on Query {a(k: [" +
-			strings.Repeat(`"" `, 200) + "])}", nil, true},
-		{"a long name", "query " + strings.Repeat("q", 255) + "{a}", nil, false},
-		{"a longer one", "query " + strings.Repeat("q", 256) + "{a}", nil, true},
-		{"a long text", `{a(k: "` + strings.Repeat("$k ... [", 2000) + `")}`, nil, false},
-	} {
-		if got := dear(c.question, c.variables); got != c.want {
-			t.Errorf("%s: %t, want %t", c.name, got, c.want)
-		}
-	}
-}
-
-// However a question is written, the library finds no more definitions in it than are counted. It names each operation without a
-// name beside another, and each fragment that nothing uses.
-func FuzzDefinitions(f *testing.F) {
-	for _, text := range []string{"{a} {b}", `"a"""" {x} """ """ {y} {z}`, "\"a\"\"\n\"\"\" {x} {y}",
-		"\"\"\"\\\"\"\"\"\"\" {x} {y}",
-		`query($a: T = {b: "}{"}) {c} fragment F on T {d}`, "#\"\"\"\n{a} #{\r{b}",
-		`"\u{41}\"" query {a} {b(c: "\uD83D\uDE00}{")}`,
-		`"" "" {x} {y}`, "\ufeff{a} {b}", "\"\r\"\"\"\"\"{a}{b}"} {
-		f.Add(text)
-	}
-	f.Fuzz(func(t *testing.T, text string) {
-		if len(text) > 500 {
-			return
-		}
-		n := definitions(text)
-		defer func() { _ = recover() }() // of a text that it cannot read
-		q := about(all(), text, func(error) {})
-		found := 0
-		for _, e := range parsed().Exec(context.WithValue(t.Context(), asked{}, q), text, "", nil).Errors {
-			if e.Rule == "LoneAnonymousOperationRule" || e.Rule == "NoUnusedFragmentsRule" {
-				found++
-			}
-		}
-		if n < found {
-			t.Errorf("%q has %d definitions, and %d are counted", text, found, n)
-		}
-	})
-}
-
 // A visit is of a part, a key, a place or a text, however little is asked of it, and other names make it count for more.
 func TestVisitsAreCounted(t *testing.T) {
 	visits := func(question string, variables map[string]any) int64 {
-		q := about(all(), question, func(error) {})
-		if a := parsed().Exec(context.WithValue(t.Context(), asked{}, q), question, "", variables); len(a.Errors) > 0 {
-			t.Fatal(question, a.Errors)
+		var spent *gqlguard.Budget
+		_, err := parsed().Ask(t.Context(), func(b *gqlguard.Budget) any { spent = b; return about(all(), b) }, question, "",
+			variables)
+		if err != nil {
+			t.Fatal(question, err)
 		}
-		return maxVisits - q.left.Load()
+		return spent.Visited()
 	}
 	card := func(ask string) string { return `{machine {component(name: "card1") {` + ask + `}}}` }
 	for _, c := range []struct {
@@ -656,31 +559,6 @@ func TestOnlyWhatIsAskedForIsMade(t *testing.T) {
 	}
 }
 
-// While one part is read no other is, so a question takes one processor at most, however many it could have.
-func TestAQuestionIsWalkedByOne(t *testing.T) {
-	parsed()
-	synctest.Test(t, func(t *testing.T) {
-		m := all()
-		shows := m.Presentation
-		var q *question
-		var meanwhile int64
-		m.Presentation = func() operator.MachinePresentation {
-			before := q.left.Load()
-			synctest.Wait() // until nothing goes on but what waits for this
-			meanwhile = before - q.left.Load()
-			return shows()
-		}
-		question := `{machine {functions {id}` + numbered(300, ` n%d: component(name: "card1") {kind}`) + `}}`
-		q = about(m, question, func(error) {})
-		if a := parsed().Exec(context.WithValue(t.Context(), asked{}, q), question, "", nil); len(a.Errors) > 0 {
-			t.Fatal(a.Errors)
-		}
-		if meanwhile != 0 {
-			t.Errorf("%d visits were made while one part was read", meanwhile)
-		}
-	})
-}
-
 func TestMistakes(t *testing.T) {
 	for _, c := range []struct {
 		name, question, operation string
@@ -704,7 +582,7 @@ func TestMistakes(t *testing.T) {
 		}
 	}
 	_, err := Ask(t.Context(), all(), "{\n  machine {token}}", "", nil)
-	if told := mistakes(err); len(told) != 1 || !slices.Equal(told[0].Locations, []operator.Location{{Line: 2, Column: 12}}) {
+	if told := mistakes(err); len(told) != 1 || !slices.Equal(told[0].Locations, []gqlguard.Location{{Line: 2, Column: 12}}) {
 		t.Errorf("a mistake is at %+v", told)
 	}
 	data, err := Ask(t.Context(), all(), `query a($n: String!) {machine {component(name: $n) {kind}}} query b {__typename}`, "a",
@@ -750,7 +628,7 @@ func FuzzAsk(f *testing.F) {
 		if (data == nil) == (err == nil) || data != nil && !json.Valid(data) {
 			t.Errorf("%q is answered with %s, %v", text, data, err)
 		}
-		if err != nil && mistakes(err) == nil && !errors.Is(err, operator.ErrDeep) && !errors.Is(err, operator.ErrMuch) {
+		if err != nil && mistakes(err) == nil && !errors.Is(err, gqlguard.ErrDeep) && !errors.Is(err, gqlguard.ErrMuch) {
 			t.Errorf("%q: %v", text, err)
 		}
 	})

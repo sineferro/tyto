@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/binding"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/start/quantity"
@@ -143,14 +144,14 @@ func overrideHolds(t *testing.T, rs []quantity.Resource) {
 	}
 	// The override wins at its place, and the inferred row stays beside it for review.
 	want := quantity.Row{Path: inferred.Path, Pointer: inferred.Pointer, Controller: inferred.Controller,
-		Rule: quantity.StatedRule, Source: "q:stated.one", Surface: inferred.Surface, Form: quantity.IntString,
-		Transform: quantity.Floor, At: inferred.At, Kind: inferred.Kind}
+		Rule: quantity.StatedRule, Source: "q:stated.one", Surface: inferred.Surface, Form: binding.IntString,
+		Transform: binding.Floor, At: inferred.At, Kind: inferred.Kind}
 	if at[inferred.Place()] != want || !slices.Equal(b.Overridden, []quantity.Row{inferred}) {
 		t.Errorf("at the overridden place %+v, overridden %+v;\nwant %+v and the inferred %+v",
 			at[inferred.Place()], b.Overridden, want, inferred)
 	}
 	// A stated row at a place nothing bound adds a row and overrides nothing.
-	if r := at[unbound]; r.Rule != quantity.StatedRule || r.Source != "q:stated.two" || r.Form != quantity.AsCaptured {
+	if r := at[unbound]; r.Rule != quantity.StatedRule || r.Source != "q:stated.two" || r.Form != binding.AsCaptured {
 		t.Errorf("at an unbound place %+v, want the stated row as captured", r)
 	}
 	if len(b.Rows) != len(plain.Rows)+1 {

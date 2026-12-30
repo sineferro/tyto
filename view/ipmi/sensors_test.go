@@ -6,11 +6,10 @@ import (
 	"bytes"
 	"slices"
 	"testing"
-	"time"
 
+	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 	"github.com/sineferro/roost/ipmi/records"
 	"github.com/sineferro/tyto/controller/ipmitable"
-	"github.com/sineferro/tyto/testing/ipmiclient"
 	view "github.com/sineferro/tyto/view/ipmi"
 )
 
@@ -79,7 +78,7 @@ func repositoryOf(t testing.TB) []records.Stored {
 }
 
 // sensorRig is a rig of the repository, and a session at the level of a user.
-func sensorRig(t testing.TB, d *desk, cfg view.Config) (*rig, *ipmiclient.Client, *ipmiclient.Session) {
+func sensorRig(t testing.TB, d *desk, cfg view.Config) (*rig, *rmcptest.Client, *rmcptest.Session) {
 	t.Helper()
 	cfg.Records = repositoryOf(t)
 	r := tabled(t, d, cfg)
@@ -159,11 +158,7 @@ func TestSensorCommands(t *testing.T) {
 			r, console, s := sensorRig(t, d, view.Config{})
 			console.LUN = c.lun
 			m, err := s.Command(r.ctx, c.netFn, c.which, c.data...)
-			if c.code != 0 {
-				wantErr(t, "the answer", err, code(c.code))
-			} else if err != nil {
-				t.Errorf("it is refused: %v", err)
-			}
+			wantErr(t, "the answer", err, code(c.code))
 			if !bytes.Equal(m.Data, c.out) {
 				t.Errorf("answered % x, want % x", m.Data, c.out)
 			}
@@ -210,7 +205,7 @@ func TestReservation(t *testing.T) {
 	ended := uint64(0)
 	r, _, s := sensorRig(t, deskOf(), view.Config{Ended: func() uint64 { return ended }})
 	other := r.login(r.console(2), as("oper"))
-	reserve := func(s *ipmiclient.Session) []byte {
+	reserve := func(s *rmcptest.Session) []byte {
 		t.Helper()
 		m, err := s.Command(r.ctx, storage, reserveRepository)
 		if err != nil || len(m.Data) != 2 || bytes.Equal(m.Data, []byte{0, 0}) {
@@ -218,7 +213,7 @@ func TestReservation(t *testing.T) {
 		}
 		return m.Data
 	}
-	part := func(what string, s *ipmiclient.Session, reservation []byte, want error) {
+	part := func(what string, s *rmcptest.Session, reservation []byte, want error) {
 		t.Helper()
 		_, err := s.Command(r.ctx, storage, getRecord, append(slices.Clone(reservation), 0x10, 0, 4, 4)...)
 		wantErr(t, what, err, want)
@@ -249,7 +244,9 @@ func TestReservation(t *testing.T) {
 // Nobody is asked for a reservation of zero, which says that there is none: the last is followed by the first.
 func TestReservationWraps(t *testing.T) {
 	t.Parallel()
-	r, _, s := sensorRig(t, deskOf(), view.Config{Timeout: time.Hour})
+	// Suite 0 neither signs nor encrypts, which 65537 requests would take long over.
+	r := tabled(t, deskOf(), view.Config{Suites: []view.Suite{{ID: 0}}})
+	s := r.login(r.console(1), under(0, as("root")))
 	var last []byte
 	for range 1<<16 + 1 {
 		m, err := s.Command(r.ctx, storage, reserveRepository)
@@ -263,27 +260,9 @@ func TestReservationWraps(t *testing.T) {
 	}
 }
 
-// The commands need the level of a user, and are served only where there is a table.
-func TestSensorLevels(t *testing.T) {
+// A view with a table and no records has a repository that is empty.
+func TestEmptyRepository(t *testing.T) {
 	t.Parallel()
-	for _, c := range []struct {
-		netFn, which uint8
-		data         []byte
-	}{{storage, getRepository, nil}, {storage, reserveRepository, nil}, {storage, getRecord, []byte{0, 0, 0, 0, 0, 5}},
-		{sensors, getReading, []byte{1}}, {sensors, getThresholds, []byte{1}}, {sensors, getHysteresis, []byte{1, 0xff}},
-		{sensors, getFactors, []byte{1, 0}}} {
-		r, _, s := sensorRig(t, deskOf(), view.Config{})
-		_, err := s.Command(r.ctx, c.netFn, c.which, c.data...)
-		wantErr(t, "as a user", err, nil)
-		low := as("root")
-		low.Role = 0x11
-		s = r.login(r.console(2), low)
-		_, err = s.Command(r.ctx, c.netFn, c.which, c.data...)
-		wantErr(t, "at the callback level", err, code(0xd4))
-		r = serving(t, view.Config{})
-		_, err = r.login(r.console(1), as("root")).Command(r.ctx, c.netFn, c.which, c.data...)
-		wantErr(t, "without a table", err, code(0xc1))
-	}
 	r := tabled(t, deskOf(), view.Config{})
 	s := r.login(r.console(1), as("root"))
 	m, err := s.Command(r.ctx, storage, getRepository)

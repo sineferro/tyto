@@ -9,12 +9,12 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/redfish"
 	proto "github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"
-	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/roost/start/admission"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/capability"
@@ -237,12 +237,12 @@ func reached(rules map[string]profile.Value[profile.Expansion], r controller.Rea
 	out map[string]profile.Value[profile.Expansion]) {
 	out = maps.Clone(rules)
 	for _, c := range r.Expands() {
-		q, err := rfbody.ParseQuery(c.Query)
+		q, err := redfish.ParseQuery(c.Query)
 		res, ok := r.Resource(c.Path)
 		if err != nil || q.Expand == nil || !ok || res.Defect || c.Answer.Status/100 != 2 {
 			continue
 		}
-		name := rfbody.TypeNamespace(res.Body)
+		name := redfish.ResourceTypeOf(res.Body)
 		if e, ok := out[name]; ok && name != "" && q.Expand.Levels >= e.V.Levels {
 			e.From = profile.Capture
 			out[name] = e

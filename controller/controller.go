@@ -12,13 +12,12 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/net/wire"
+	"github.com/sineferro/libhootl/redfish"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/platform/statekey"
-	"github.com/sineferro/roost/redfish/rfbody"
-	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller/update"
-	"github.com/sineferro/tyto/internal/nodeclock"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -107,7 +106,7 @@ func New(src Recorded, errs profile.Errors, m machine.Machine, clk clock.Clock, 
 		binding: set.binding, tagSeed: set.tagSeed, pins: set.pins, pinWrites: set.pinWrites, writeRules: set.writes,
 		reports: set.reports, priv: readPrivileges(src), boot: set.boot, id: set.id, own: set.own, part: set.part,
 		first:    set.first,
-		rebooted: set.rebooted, guard: set.guard, clk: nodeclock.Guarded(clk, set.guard),
+		rebooted: set.rebooted, guard: set.guard, clk: clock.Guarded(clk, set.guard),
 		clock: &wallClock{m: m, of: set.clockOf}, acCycle: set.acCycle, asOwn: set.asOwn}
 	if s.part != "" {
 		s.out = statekey.Faulted(s.part, statekey.FaultAbsent)
@@ -356,7 +355,7 @@ func (s *Sim) Answer(ctx context.Context, r *Request, view View) Answer {
 		if grown && len(a.Body) > s.reads.Bounds.Bytes { // many entries, each whole
 			s.reads.Bounded()
 			done := a.Done
-			a = s.queryRefusal(expansion(s.reads.Queries, rfbody.TypeNamespace(res.Body)).Refusal, r, a)
+			a = s.queryRefusal(expansion(s.reads.Queries, redfish.ResourceTypeOf(res.Body)).Refusal, r, a)
 			a.Done = done
 		}
 	case r.Method == http.MethodGet || res.Status/100 != 2:

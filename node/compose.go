@@ -5,13 +5,12 @@ package node
 import (
 	"slices"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/start/admission"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/ingest/recorded"
-	"github.com/sineferro/tyto/internal/nodeclock"
 	"github.com/sineferro/tyto/node/blueprint"
 	surf "github.com/sineferro/tyto/view/life"
 )
@@ -33,7 +32,7 @@ func (n *Node) compose(res *admission.Resolved, t *recorded.Tree, mo *model, num
 	}
 	l := newLife(n.index)
 	l.codes = c.PostCodes
-	clk := nodeclock.Guarded(n.clk, n.guard(l, "surface")) // the controllers guard their own
+	clk := clock.Guarded(n.clk, n.guard(l, "surface")) // the controllers guard their own
 	shared := []controller.Option{controller.WithPins(t.Pins(n.pins), n.cfg.PinWrites), controller.WithItself(n.itself)}
 	relays, err := n.relays(l, c, t, mo, seed, clk, shared)
 	if err != nil {

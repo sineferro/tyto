@@ -10,18 +10,17 @@ import (
 	"fmt"
 	"io"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/files/jsondoc"
+	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"
-	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/roost/start/importer"
 	"github.com/sineferro/roost/testing/admitted"
 	"github.com/sineferro/roost/testing/fixtures"
 	"github.com/sineferro/roost/testing/machines"
-	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/operator"
@@ -60,12 +59,14 @@ func (r *Replay) Credentials() []wire.Header {
 // Request is method on target as r's account sends it: its credentials, then the headers hs, then body as JSON when
 // one is given.
 func (r *Replay) Request(method, target string, hs []wire.Header, body ...string) *wire.Request {
-	req := &wire.Request{Method: method, Target: target, Proto: "HTTP/1.1",
+	// The node closes a connection after an answer to an upload that it did not read whole, and does not announce it: the next
+	// request may go out just before.
+	req := &wire.Request{Method: method, Target: target, Resend: true,
 		Headers: slices.Concat([]wire.Header{{Name: "Host", Value: "bmc"}}, r.Credentials(), hs)}
 	if len(body) > 0 {
 		req.Headers = append(req.Headers, wire.Header{Name: "Content-Type", Value: "application/json"},
 			wire.Header{Name: "Content-Length", Value: fmt.Sprint(len(body[0]))})
-		req.Body = strings.NewReader(body[0])
+		req.Body = []byte(body[0])
 	}
 	return req
 }
@@ -102,7 +103,6 @@ func (r *Replay) StatusOf(method, path string) int {
 func (r *Replay) Later(t *testing.T, method, path string, body ...string) <-chan int {
 	t.Helper()
 	c, req := WireClient(t, r.Client.Addr), r.Request(method, path, r.Extra, body...)
-	req.Once = true
 	got := make(chan int, 1)
 	go func() { got <- statusFrom(c, req) }()
 	return got
@@ -127,7 +127,7 @@ func ServedLiteral(t *testing.T, r Replayed, path, pointer string) string {
 	if got.Status != 200 {
 		t.Fatalf("GET %s = %d %s", path, got.Status, got.Body)
 	}
-	at, err := rfbody.Locate(got.Body, pointer)
+	at, err := jsondoc.Locate(got.Body, pointer)
 	if err != nil {
 		t.Fatalf("%s holds nothing at %s: %s", path, pointer, got.Body)
 	}

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/testing/await"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine/backend"
 )
@@ -65,7 +66,7 @@ func (s *said) until(what string) {
 
 // nmiReplay is a VM whose program plays the recorded run of a guest that is sent an NMI, started, and with the guest's first
 // count read at its console: the VM, its process, the console and what the tap wrote.
-func nmiReplay(t *testing.T) (*rig, *VM, *fake, *said, *lockedBuffer) {
+func nmiReplay(t *testing.T) (*rig, *VM, *fake, *said, *await.Output) {
 	t.Helper()
 	r := newRig(t)
 	path, err := filepath.Abs(filepath.Join("testdata", "nmi.rec"))
@@ -75,7 +76,7 @@ func nmiReplay(t *testing.T) (*rig, *VM, *fake, *said, *lockedBuffer) {
 	r.configure(fakeConf{Recording: path})
 	console := newSaid(t)
 	c := r.config()
-	var out lockedBuffer
+	var out await.Output
 	c.Tap = &Tap{Out: &out, Guest: "made up", Console: console.write}
 	v := r.openWith(c)
 	v.Do(order(backend.Start, 1))
@@ -127,7 +128,7 @@ func TestReplayMissesACommand(t *testing.T) {
 
 // What the console says before the program's greeting gives its version is kept until the head is written, which comes first.
 func TestTapHeadComesFirst(t *testing.T) {
-	var out lockedBuffer
+	var out await.Output
 	tap := &Tap{Out: &out, Guest: "made up"}
 	tap.line(map[string]any{"console": "early"})
 	if out.String() != "" {
