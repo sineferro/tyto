@@ -8,7 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/testing/await"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
@@ -82,7 +83,7 @@ func (w waiter) ends(t *testing.T, id int) string {
 		if is := w.state(id); is != "running" {
 			return is
 		}
-		within(t, w.moves, "the Task did not end")
+		await.Within(t, w.moves, "the end of the Task")
 	}
 }
 
@@ -99,15 +100,6 @@ func (w waiter) state(id int) string {
 		}
 	}
 	return "gone"
-}
-
-func within(t *testing.T, c <-chan struct{}, or string) {
-	t.Helper()
-	select {
-	case <-c:
-	case <-time.After(10 * time.Second):
-		t.Fatal(or)
-	}
 }
 
 func unwatched() <-chan struct{} {
@@ -155,7 +147,7 @@ func TestAwait(t *testing.T) {
 			if got := w.ends(t, task.ID); got != c.ends {
 				t.Errorf("the Task ends as %s, want %s", got, c.ends)
 			}
-			within(t, unwatched(), "what watched for the Task still does")
+			await.Within(t, unwatched(), "what watched for the Task to stop")
 		})
 	}
 	t.Run("a value in effect already, and one that nothing stages, are waited for by none", func(t *testing.T) {
@@ -164,7 +156,7 @@ func TestAwait(t *testing.T) {
 		if a, b := w.await("true"), w.await("false"); a.Running || a.Exception || b.Running || !b.Exception {
 			t.Errorf("the Tasks are %+v and %+v, want one completed and one in an exception", a, b)
 		}
-		within(t, unwatched(), "a Task that had ended is watched for")
+		await.Within(t, unwatched(), "no watch of a Task that had ended")
 	})
 }
 
@@ -218,9 +210,9 @@ func TestAwaitReset(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			w := newWaiter(t)
 			was := w.await("true")
-			within(t, w.m.asked, "nothing watches for the Task")
+			await.Within(t, w.m.asked, "something to watch for the Task")
 			end(w.Runner)
-			within(t, unwatched(), "what watched for the Task still does")
+			await.Within(t, unwatched(), "what watched for the Task to stop")
 			if got := w.Tasks(); len(got) != 0 {
 				t.Errorf("the controller holds the Tasks %+v, want none", got)
 			}
@@ -236,7 +228,7 @@ func TestAwaitCarried(t *testing.T) {
 	from, to := newWaiter(t), newWaiter(t)
 	to.cfg = from.cfg
 	id := from.await("true").ID
-	within(t, from.m.asked, "nothing watches for the Task")
+	await.Within(t, from.m.asked, "something to watch for the Task")
 	to.Carry(from.Runner)
 	if again := to.await("true"); again.ID != id || !again.Running {
 		t.Errorf("carried over, the value is answered with %+v, want Task %d, running", again, id)
@@ -245,7 +237,7 @@ func TestAwaitCarried(t *testing.T) {
 	if got := to.ends(t, id); got != "completed" {
 		t.Errorf("the Task ends as %s, want completed", got)
 	}
-	within(t, unwatched(), "the controller left still watches for the Task")
+	await.Within(t, unwatched(), "the controller left to stop watching for the Task")
 
 	from, to = newWaiter(t), newWaiter(t)
 	id = from.await("true").ID

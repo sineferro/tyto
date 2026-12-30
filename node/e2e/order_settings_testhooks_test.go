@@ -29,6 +29,7 @@ func orderedMachine(t *testing.T, body, more string) *machines.M {
 // A system that takes its boot order at its settings resource holds it there until the next POST, and shows it from then; its
 // own write goes on being taken at once.
 func TestBootOrderAtSettings(t *testing.T) {
+	t.Parallel()
 	const (
 		system, settings = "/redfish/v1/Systems/1", "/redfish/v1/Systems/1/Settings"
 		first, second    = `["Boot0001","Boot0002"]`, `["Boot0002","Boot0001"]`

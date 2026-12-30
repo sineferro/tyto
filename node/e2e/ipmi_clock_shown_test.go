@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/node/nodetest"
 )
 
@@ -238,7 +238,7 @@ func TestClockTasks(t *testing.T) {
 			req := r.Request("POST", "/redfish/v1/UpdateService/update", r.Extra)
 			req.Headers = append(req.Headers, wire.Header{Name: "Content-Type", Value: "application/octet-stream"},
 				wire.Header{Name: "Content-Length", Value: strconv.Itoa(len(c.image))})
-			req.Body = strings.NewReader(c.image)
+			req.Body = []byte(c.image)
 			got := r.Send(t, req)
 			wantDate(t, "the answer", got, epoch.Add(time.Hour))
 			type made struct {

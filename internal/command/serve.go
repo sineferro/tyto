@@ -114,27 +114,32 @@ process that left its process group. It runs as you do, in no sandbox. The snaps
 answer 409 while the computer is on or changing its power. A program that is not found or may not be run ends the start
 with exit 2.
 
-The operator API's token is read from TYTO_ADMIN_TOKEN or from the file --admin-token-file names, never both, and holds
-at least 16 bytes, white space at its end not counted. Where neither gives it and --admin-addr is a loopback address
-(127.0.0.1 or ::1, not a name) or unix:<path>, one is drawn for the run and printed once on standard output, as
-"token <value>" after the addresses; on any other address it must be given. The file is read again at each request, so a
-new token takes the place of the old while the node runs; where the file is gone or no good by then, the last good token
-stays in use, and standard error says so once.
+The operator API's token is read from TYTO_ADMIN_TOKEN or from the file --admin-token-file names, never both, and has at
+least 16 characters, printable ASCII with no space among them. A file that is not there is made, mode 0600, with a new
+token. Where neither is given and --admin-addr is a loopback address (127.0.0.1 or ::1) or unix:<path>, a token is drawn
+for the run and printed once on standard output, as "token <value>" after the addresses; on any other address it must be
+given. The file is read again at each request, so a new token takes the place of the old while the node runs; where the
+file is gone or no good by then, the last good token stays in use, and standard error says so once for each reason.
 
 Other tokens may only read: one from TYTO_ADMIN_READ_TOKEN, or up to 64 from the file --admin-read-token-file names, one
-per line, where an empty line and one that begins with # are passed over. Each holds at least 16 bytes, and none is the
+per line, where an empty line and one that begins with # are passed over. Each is as the one above, and none is the
 admin's or there twice. That file is read again at each request too: a token whose line is gone has ended, and the
 others go on. Such a token is enough for the reads but for snapshot, snapshot/taken and schedule, and for graphql; any
 other call answers it with 403, read-only. It is told no seed, and no value of a setting, an image's address or a pin.
 
-Keep the operator listener off any network the tool under test can reach: loopback (the default) or unix:<path>; status
-reports exposure otherwise, TLS or not. A clock advance steps at most 24 hours.
+Keep the operator listener off any network the tool under test can reach: loopback (the default) or unix:<path>, the
+whole path of a socket that its owner alone can open. A name, as localhost:9443, is no address. status reports exposure
+otherwise, TLS or not. A clock advance steps at most 24 hours.
 
-The operator listener speaks plain HTTP, or, given --admin-cert and --admin-key, TLS with that one certificate on every node
-of the run. It asks for no client certificate. Both files are read again at each connection, as the token's is at each
-request, and a pair that is gone or no good by then leaves the last good one in use.
+A signal that ends the run gives the calls of the operator API that still run 2 seconds to answer. The run then waits until each
+of them has ended.
 
-A file of credentials that its group or others can read or write is refused with exit 2: that of --accounts, of
+The operator listener speaks plain HTTP, or, given --admin-cert and --admin-key, TLS with that one certificate on every
+node of the run. It asks for no client certificate, and a unix socket takes neither file. Both files are read again
+at each connection, as the token's is at each request, and a pair that is gone or no good by then leaves the last good
+one in use.
+
+A file of credentials that its group or others can read or write is refused with exit 4: that of --accounts, of
 --admin-token-file, of --admin-read-token-file and of --admin-key, and that of --vm where it holds hmc-password. The
 group of a file that root owns may read it, as Kubernetes mounts a secret. --insecure-files takes them all.
 
@@ -173,7 +178,7 @@ refused.`
 var serveExits = []exit.Row{
 	{Kind: exit.OK, Words: "stopped by a signal, or by the end of standard input"},
 	{Kind: exit.Usage, Words: "usage error: a bad flag, setting or address"},
-	{Kind: exit.Policy, Words: "the input is refused"},
+	{Kind: exit.Policy, Words: "the input is refused, or a file of credentials is open to its group or others"},
 	{Kind: exit.Internal, Words: "internal error"},
 }
 

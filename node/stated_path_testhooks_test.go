@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/testing/admitted"
 	"github.com/sineferro/roost/testing/machines"
@@ -107,6 +107,7 @@ func TestStatedByPathKept(t *testing.T) {
 }
 
 func TestStatedByPathRefused(t *testing.T) {
+	t.Parallel()
 	const secret = "3c:6d:66:00:40:08"
 	one := func(path, name, text string) given { return given{1: {path: {name: text}}} }
 	for name, c := range map[string]struct {

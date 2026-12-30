@@ -5,8 +5,8 @@ package node
 import (
 	"time"
 
-	"github.com/sineferro/roost/clock"
-	"github.com/sineferro/roost/redfish/rfbody"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/redfish"
 	"github.com/sineferro/tyto/controller"
 )
 
@@ -22,6 +22,6 @@ const (
 
 // expands are the bounds that the controllers of one life hold every expand to.
 func (n *Node) expands() controller.Reads {
-	return controller.Reads{Bounds: rfbody.Bounds{Bodies: expandBodies, Bytes: expandBytes},
+	return controller.Reads{Bounds: redfish.ExpandLimits{Bodies: expandBodies, Bytes: expandBytes},
 		Bounded: func() { n.refusedExpands.Add(1) }, Expanding: controller.NewTokens(expandSlots, clock.Real(), expandWait)}
 }

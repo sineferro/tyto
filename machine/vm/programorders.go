@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -17,6 +16,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/files/bounded"
 	"github.com/sineferro/tyto/internal/fetch"
 	"github.com/sineferro/tyto/machine"
 )
@@ -279,9 +280,8 @@ func (v *VM) askOrder(within context.Context, last *uint64) (programOrder, error
 		allowed += ordersWait
 		query = "?after=" + strconv.FormatUint(*last, 10) + "&wait=" + strconv.Itoa(int(ordersWait/time.Second)) + "s"
 	}
-	ctx, cancel := context.WithCancel(within)
+	ctx, cancel := clock.WithTimeout(within, v.cfg.Clock, allowed)
 	defer cancel()
-	defer v.cfg.Clock.AfterFunc(allowed, cancel).Stop()
 	r, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://computer"+ordersPath+query, http.NoBody)
 	if err != nil {
 		return programOrder{}, errNoAnswer
@@ -299,8 +299,11 @@ func (v *VM) askOrder(within context.Context, last *uint64) (programOrder, error
 	case answer.StatusCode != http.StatusOK:
 		return programOrder{}, errNonsense
 	}
-	body, err := io.ReadAll(io.LimitReader(answer.Body, maxAnswer+1))
-	if err != nil {
+	body, err := bounded.Read(answer.Body, maxAnswer)
+	switch {
+	case errors.Is(err, bounded.ErrTooLong):
+		return programOrder{}, errNonsense
+	case err != nil:
 		return programOrder{}, errNoAnswer
 	}
 	return parseProgramOrder(body)

@@ -21,10 +21,10 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
+	"github.com/sineferro/libhootl/files/jsondoc"
 	"github.com/sineferro/roost/identity"
 	"github.com/sineferro/roost/platform/statekey"
-	"github.com/sineferro/roost/redfish"
-	"github.com/sineferro/roost/redfish/rfbody"
+
 	"github.com/sineferro/roost/sanitize/classed"
 	"github.com/sineferro/roost/start/importer"
 	"github.com/sineferro/tyto/ingest/recorded"
@@ -180,7 +180,7 @@ func Places(s recorded.Store) []Place {
 		for _, t := range ts {
 			written[t.start] = !t.number && !strings.Contains(t.member, "@odata.")
 		}
-		_ = rfbody.VisitStrict(r.Body, maxTexts, func(pointer []byte, kind byte, at redfish.Span) error {
+		_ = jsondoc.VisitTrusted(r.Body, maxTexts, func(pointer []byte, kind byte, at jsondoc.Span) error {
 			if kind != '"' || !written[at.Start+1] {
 				return nil
 			}

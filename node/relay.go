@@ -195,7 +195,7 @@ func (r *relay) revive(ctx context.Context, factory bool) error {
 	r.n.end(string(r.id), old) // what it carried over from another level since its panic is no one's after its reset
 	old.Stop()                 // a follower begun for it while it was down would otherwise run beside the new one's
 	if ok {
-		if rc.Restore(h.kept) != nil {
+		if r.n.salvage(string(r.id), rc, h.kept) != nil {
 			r.n.log("%s: its state could not be given back after its reset; it starts as composed", r.id)
 		}
 		r.n.carry(h.unmodelled, h.unlisted, h.dropped) // its log goes with it

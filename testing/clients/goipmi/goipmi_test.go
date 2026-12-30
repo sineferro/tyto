@@ -14,16 +14,20 @@ import (
 
 	"github.com/bougou/go-ipmi/pkg/client"
 	"github.com/bougou/go-ipmi/pkg/types"
-	"github.com/sineferro/roost/ipmi"
-	"github.com/sineferro/tyto/internal/rmcp"
+	"github.com/sineferro/libhootl/net/rmcp"
 )
 
+// TestCommittedExchanges holds the file that the tests of libhootl's rmcp read, at GOIPMI_EXCHANGES, to what this command prints.
 func TestCommittedExchanges(t *testing.T) {
+	path, named := os.LookupEnv("GOIPMI_EXCHANGES")
+	if !named {
+		t.Skip("no file is named")
+	}
 	var out bytes.Buffer
 	if err := write(&out); err != nil {
 		t.Fatal(err)
 	}
-	committed, err := os.ReadFile("../../../internal/rmcp/testdata/goipmi.jsonl")
+	committed, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,7 +37,7 @@ func TestCommittedExchanges(t *testing.T) {
 }
 
 // system is the managed system's end of one session, as little of it as go-ipmi's client asks for, spoken through
-// internal/rmcp alone.
+// rmcp alone.
 type system struct {
 	user, bmc rmcp.Key
 	hand      rmcp.Handshake
@@ -115,13 +119,13 @@ func (s *system) setup(p rmcp.Packet) (uint8, []byte, error) {
 		if err != nil {
 			return 0, nil, err
 		}
-		if !slices.Equal(m.Authentication, []ipmi.Authentication{suite.Authentication}) ||
-			!slices.Equal(m.Integrity, []ipmi.Integrity{suite.Integrity}) ||
-			!slices.Equal(m.Confidentiality, []ipmi.Confidentiality{suite.Confidentiality}) {
+		if !slices.Equal(m.Authentication, []rmcp.Authentication{suite.Authentication}) ||
+			!slices.Equal(m.Integrity, []rmcp.Integrity{suite.Integrity}) ||
+			!slices.Equal(m.Confidentiality, []rmcp.Confidentiality{suite.Confidentiality}) {
 			return 0, nil, fmt.Errorf("proposed %+v", m)
 		}
 		s.hand.ConsoleID = m.ConsoleID
-		b, err := rmcp.OpenResponse{Tag: m.Tag, Privilege: ipmi.PrivilegeAdministrator, ConsoleID: m.ConsoleID,
+		b, err := rmcp.OpenResponse{Tag: m.Tag, Privilege: rmcp.PrivilegeAdministrator, ConsoleID: m.ConsoleID,
 			SystemID: systemID, Authentication: suite.Authentication, Integrity: suite.Integrity,
 			Confidentiality: suite.Confidentiality}.MarshalBinary()
 		return rmcp.PayloadOpenResponse, b, err
@@ -163,7 +167,7 @@ func (s *system) setup(p rmcp.Packet) (uint8, []byte, error) {
 func TestClient(t *testing.T) {
 	password, bmcKey := fill("password", 20), fill("bmc key", 20)
 	for id := range uint8(0xff) {
-		suite, ok := ipmi.LookupSuite(id)
+		suite, ok := rmcp.LookupSuite(id)
 		if !ok || !rmcp.Serves(suite) {
 			if slices.Contains([]uint8{0, 1, 2, 3, 6, 7, 8, 15, 16, 17}, id) {
 				t.Errorf("no cipher suite %d", id)

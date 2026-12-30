@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/net/wire"
+	"github.com/sineferro/libhootl/redfish"
 	"github.com/sineferro/roost/platform/profile"
-	"github.com/sineferro/roost/redfish/rfbody"
-	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
@@ -148,7 +148,7 @@ func (a qans) tag() string {
 }
 
 // qbound is how much an answer may inline, unless a test sets it.
-var qbound = rfbody.Bounds{Bodies: 64, Bytes: 1 << 20}
+var qbound = redfish.ExpandLimits{Bodies: 64, Bytes: 1 << 20}
 
 // qheld is a capture holding each of bodies as a 200 under its tag.
 func qheld(bodies map[string]string) held {
@@ -164,7 +164,7 @@ func qsim(t *testing.T, bodies, asked map[string]string, q profile.Queries, opts
 	return qsimOver(t, qheld(bodies), reader{bodies: bodies, asked: asked}, q, qbound, opts...)
 }
 
-func qsimOver(t *testing.T, src controller.Recorded, rd reader, q profile.Queries, b rfbody.Bounds,
+func qsimOver(t *testing.T, src controller.Recorded, rd reader, q profile.Queries, b redfish.ExpandLimits,
 	opts ...controller.Option) *qrig {
 	t.Helper()
 	clk := clock.NewDriven(epoch)

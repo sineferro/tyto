@@ -9,9 +9,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/qemu/devices/espi"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/emulated"
-	"github.com/sineferro/tyto/emulated/espi"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -48,14 +49,13 @@ func (w *wires) at() (*machine.Core, uint64, <-chan struct{}) {
 	return w.core, w.seq, w.next
 }
 
-// followComputer keeps the wires of the eSPI bus at the computer the BMC powers, until ctx ends. It goes through every batch
-// of the machine's, so that a reset or a power cycle that is over by the time it looks is still seen. It waits for no lock of the
-// node's, as a request of the host's waits for it. What the machine no longer has the batches of is one reset, where its computer
-// was reset or lost its power in them. Each state goes to set.
+// followComputer keeps the wires of the eSPI bus at the computer the BMC powers, until ctx ends. The machine counts its resets
+// and how often its power went, so that a reset or a power cycle that is over by the time this looks is still seen. It waits for
+// no lock of the node's, as a request of the host's waits for it. Each state goes to set.
 func (e *Controller) followComputer(ctx context.Context, set func(espi.Computer)) {
 	mo := e.node.Machine()
 	view := mo.View()
-	now, seq := follows{resets: resetsIn(mo, view)}.at(mo, view), view.Seq()
+	now, seq := follows{resets: resetsIn(mo, view), cuts: machine.PowerCuts(view, mo.Computer)}.at(mo, view), view.Seq()
 	for {
 		set(now.Computer)
 		e.wires.set(mo, seq)
@@ -68,38 +68,36 @@ func (e *Controller) followComputer(ctx context.Context, set func(espi.Computer)
 			}
 			batches, more, whole = mo.Events(seq)
 		}
-		switch {
-		case !whole:
-			view := mo.View()
-			now, seq = now.at(mo, view), view.Seq()
-		case len(batches) > 0:
-			for _, b := range batches {
-				now = after(now, mo, b)
-				seq = b.Events[len(b.Events)-1].Seq
-			}
-		default:
+		if len(batches) == 0 && whole {
 			// The machine has stopped: the node runs another where it moved, whose computer ran on, and none once it ends.
 			cur := e.node.Machine()
 			if cur.Core == mo.Core {
 				<-ctx.Done()
 				return
 			}
-			view := cur.View()
-			mo, now, seq = cur, now.at(cur, view), view.Seq()
+			mo = cur
+			now.cuts = machine.PowerCuts(mo.View(), mo.Computer) // each machine counts from its own beginning
 		}
+		view := mo.View()
+		now, seq = now.at(mo, view), view.Seq()
 	}
 }
 
-// follows is the computer as the wires are to show it, and the machine's own count of its resets then.
+// follows is the computer as the wires are to show it, and the machine's own counts then of its resets and of how often its power
+// went.
 type follows struct {
 	espi.Computer
 	resets string
+	cuts   uint64
 }
 
-// at is the computer that was now as view has it, by whatever it came to that.
+// at is the computer that was now as view has it, by whatever it came to that: any number of resets shows as one, as of cycles.
 func (now follows) at(mo Machine, view machine.Instant) follows {
 	if resets := resetsIn(mo, view); resets != now.resets {
 		now.Resets, now.resets = now.Resets+1, resets
+	}
+	if cuts := machine.PowerCuts(view, mo.Computer); cuts != now.cuts {
+		now.Cycles, now.cuts = now.Cycles+1, cuts
 	}
 	now.Power = powerOnBus(mo, view)
 	return now
@@ -110,34 +108,9 @@ func resetsIn(mo Machine, view machine.Instant) string {
 	return v.Text
 }
 
-// after is the computer that was now after the batch b: its power, and a count of its resets and of its power's cycles.
-func after(now follows, mo Machine, b machine.Batch) follows {
-	for _, ev := range b.Events {
-		switch ev.Key {
-		case statekey.Region(mo.Computer, statekey.PowerRegion):
-			was := now.Power
-			if now.Power = powerShown(ev.Value); now.Power == espi.Off && was != espi.Off {
-				now.Cycles++
-			}
-		case statekey.Region(mo.Computer, statekey.Resets):
-			now.Resets, now.resets = now.Resets+1, ev.Value.Text
-			// A cycle that takes no time leaves the power as it was at the batch's end.
-			if a, ok := b.Cause.Act.(machine.Reset); ok && a.Class != machine.HostReset {
-				now.Cycles++
-			}
-		}
-	}
-	return now
-}
-
+// powerOnBus is the power of the computer as its chipset shows it. One whose OS is stopping is on until it is off.
 func powerOnBus(mo Machine, view machine.Instant) espi.Power {
-	v, _ := view.Value(statekey.Region(mo.Computer, statekey.PowerRegion))
-	return powerShown(v)
-}
-
-// powerShown is the power of a computer's region as its chipset shows it. One whose OS is stopping is on until it is off.
-func powerShown(v machine.Value) espi.Power {
-	switch v.Text {
+	switch v, _ := view.Value(statekey.Region(mo.Computer, statekey.PowerRegion)); v.Text {
 	case statekey.PowerOn, statekey.PoweringOff:
 		return espi.On
 	case statekey.PoweringOn:
@@ -175,9 +148,8 @@ func (e *Controller) inBoot(ctx context.Context) {
 		return
 	}
 	mo := e.node.Machine()
-	ctx, cancel := context.WithCancel(ctx)
+	ctx, cancel := clock.WithTimeout(ctx, e.clk, bootWait)
 	defer cancel()
-	defer e.clk.AfterFunc(bootWait, cancel).Stop()
 	e.wires.reached(ctx, mo.Core, mo.View().Seq())
 	e.c.SettleComputer(ctx)
 }
@@ -192,9 +164,8 @@ func (e *Controller) post(ctx context.Context, mo Machine, seq uint64, p emulate
 }
 
 func (e *Controller) holdCode(ctx context.Context, mo Machine, seq uint64) {
-	ctx, cancel := context.WithCancel(ctx)
+	ctx, cancel := clock.WithTimeout(ctx, e.clk, codeWait)
 	defer cancel()
-	defer e.clk.AfterFunc(codeWait, cancel).Stop()
 	e.wires.reached(ctx, mo.Core, seq)
 }
 

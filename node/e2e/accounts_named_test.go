@@ -6,7 +6,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/start/admission"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/controller"

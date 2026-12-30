@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 )
@@ -154,8 +154,8 @@ func (m *Machine) Forget(seq uint64) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	i := 0
-	for i < len(m.batches) && last(m.batches[i]) <= seq {
-		m.forgot = last(m.batches[i])
+	for i < len(m.batches) && m.batches[i].Last() <= seq {
+		m.forgot = m.batches[i].Last()
 		i++
 	}
 	m.batches = m.batches[i:]
@@ -172,13 +172,11 @@ func (m *Machine) Stop() {
 	}
 }
 
-func last(b machine.Batch) uint64 { return b.Events[len(b.Events)-1].Seq }
-
 func (m *Machine) Events(after uint64) ([]machine.Batch, <-chan struct{}, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	i, _ := slices.BinarySearchFunc(m.batches, after, func(b machine.Batch, seq uint64) int {
-		if last(b) <= seq {
+		if b.Last() <= seq {
 			return -1
 		}
 		return 1

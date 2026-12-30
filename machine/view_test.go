@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -44,5 +44,42 @@ func TestHeldView(t *testing.T) {
 	}
 	if got, ok := held.Value(gpuAbsent); ok {
 		t.Errorf("%s reads %+v, set only after the view was taken", gpuAbsent, got)
+	}
+}
+
+// The machine counts each time that a computer loses its power, once however it does, and neither a reset nor a restore.
+func TestPowerCuts(t *testing.T) {
+	m := build(t, rigOpts{history: 1})
+	before := saved(t, m)
+	reset := func(c machine.ResetClass) machine.Act { return machine.Reset{Target: "host", Class: c} }
+	power := func(op machine.PowerOp) machine.Act { return machine.Power{Computer: "host", Op: op} }
+	was := m.View()
+	for _, c := range []struct {
+		act  machine.Act
+		want uint64
+	}{
+		{reset(machine.HostReset), 0}, {reset(machine.DCCycle), 1}, {reset(machine.ACCycle), 2}, {power(machine.Off), 3},
+		{power(machine.On), 3}, {machine.Feed{Feed: "feed-a"}, 4}, {machine.Feed{Feed: "feed-a", On: true}, 4},
+	} {
+		mustDo(t, m, cmd(operator, c.act), machine.Applied)
+		if got := machine.PowerCuts(m.View(), "host"); got != c.want {
+			t.Errorf("%+v: %d, want %d", c.act, got, c.want)
+		}
+	}
+	if got := machine.PowerCuts(was, "host"); got != 0 {
+		t.Errorf("a view from before has %d", got)
+	}
+	mustRestore(t, m, before)
+	if got := machine.PowerCuts(m.View(), "host"); got != 4 {
+		t.Errorf("restored: %d, want 4", got)
+	}
+	was = m.View()
+	mustDo(t, m, cmd(operator, machine.Together{Acts: []machine.Act{reset(machine.DCCycle), reset(machine.HostReset)}}),
+		machine.Applied)
+	if got := machine.PowerCuts(m.View(), "host"); got != 5 {
+		t.Errorf("a cycle and a reset in one command: %d, want 5", got)
+	}
+	if got := machine.PowerCuts(was, "host"); got != 4 {
+		t.Errorf("the view from before that has %d", got)
 	}
 }

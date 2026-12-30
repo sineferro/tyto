@@ -10,7 +10,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/ingest/placement"
 	"github.com/sineferro/tyto/operator"
@@ -80,6 +80,7 @@ func TestPlacement(t *testing.T) {
 
 // A node of a deployment stands where it is put, with an identity of its own.
 func TestPlacedReplicas(t *testing.T) {
+	t.Parallel()
 	cfg := trayRig(t, map[string]string{"slot": "12"})
 	for _, r := range replicasOf(t, cfg, "lab") {
 		if got := servedLiteral(t, r, trayAt, slotPtr); got != "12" {
@@ -89,6 +90,7 @@ func TestPlacedReplicas(t *testing.T) {
 }
 
 func TestPlacementRefused(t *testing.T) {
+	t.Parallel()
 	for name, place := range map[string]map[string]string{
 		"a place the platform lacks": {"row": "1"},
 		"a slot out of range":        {"slot": "28"},

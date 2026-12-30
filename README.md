@@ -1,5 +1,14 @@
 # Test Your Tooling Offline (tyto)
 
+<img src="docs/tyto.svg" alt="" width="150" align="right">
+
+[![unit tests][tests badge]][tests] [![release][release badge]][releases]
+
+[tests badge]: https://github.com/sineferro/tyto/actions/workflows/unit.yml/badge.svg?branch=main
+[tests]: https://github.com/sineferro/tyto/actions/workflows/unit.yml?query=branch%3Amain
+[release badge]: https://img.shields.io/github/v/release/sineferro/tyto
+[releases]: https://github.com/sineferro/tyto/releases
+
 A hardware-out-of-the-loop (HOOTL) kit for out-of-band management controllers and the machines behind them, and for
 characterizing them.
 
@@ -95,9 +104,8 @@ need to write into a git work tree: roost's own image has it. `make container` b
 
 ## License
 
-Licensed under BSD-3-Clause (`LICENSE`). Vendored DMTF mockups under `testing/testdata/dmtf/` keep their own BSD-3-Clause
-license (`testing/testdata/dmtf/LICENSE.md`). So does the DMTF data built into the binary, each file under the
-`LICENSE-DMTF.md` beside it: `controller/files/dmtf-readonly.txt` here, and the files that
+Licensed under BSD-3-Clause (`LICENSE`). The DMTF data built into the binary keeps its own
+BSD-3-Clause license: that of [libhootl](https://github.com/sineferro/libhootl#licence), and the file that
 [roost's README](https://github.com/sineferro/roost#license) names.
 
 The container image also holds QEMU, which is under GPL-2.0, and the libraries built into it. Their licenses are in

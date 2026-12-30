@@ -9,11 +9,11 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/testing/fixtures"
 	"github.com/sineferro/roost/testing/machines"
-	"github.com/sineferro/roost/wire"
 )
 
 // formsServed serves m's sanitized capture on its family as edit changes it, with pins taken as writes and the seed
@@ -52,6 +52,7 @@ func sourcedNames(r *replay) []string {
 // goes out on the head the family states for the form; a form the capture holds one of keeps the captured head, and its
 // stated head is listed in no row.
 func TestServedErrorHeads(t *testing.T) {
+	t.Parallel()
 	t.Run("T-MODEL-457", func(t *testing.T) {
 		m := machines.Named(t, "forms")
 		r := formsServed(t, m, "heads", func(p *profile.Profile) {
@@ -77,6 +78,7 @@ func TestServedErrorHeads(t *testing.T) {
 
 // A relayed controller's stated head of a form its own capture answers in is listed in no row; another form's is.
 func TestServedRelayErrorHeads(t *testing.T) {
+	t.Parallel()
 	m := machines.Named(t, "relay")
 	id := string(ownedBy(t, m, m.Relayed(0)))
 	gone := m.Relayed(0) + "/TytoGone"
@@ -106,6 +108,7 @@ func TestServedRelayErrorHeads(t *testing.T) {
 // A body a write changed is tagged by a seeded rule drawn under the node's seed: no digest of the body, the same for
 // the same seed, and another for another seed, a relayed controller's as the BMC's.
 func TestServedSeededTags(t *testing.T) {
+	t.Parallel()
 	t.Run("T-MODEL-458", func(t *testing.T) {
 		seeded := manual(profile.ETag{Digits: 12, Seeded: true})
 		for _, c := range []struct{ machine, path string }{{"plain", ""}, {"relay", "relayed"}} {
@@ -152,6 +155,7 @@ func TestServedSeededTags(t *testing.T) {
 
 // A body that repeats its tag repeats the fresh one where the family states that it does, and drops it with the tag.
 func TestServedBodyTags(t *testing.T) {
+	t.Parallel()
 	t.Run("T-MODEL-459", func(t *testing.T) {
 		m := machines.Named(t, "forms")
 		pinned := func(rule profile.ETag) (string, *string) {

@@ -19,9 +19,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
-	"github.com/sineferro/roost/wire"
-	"github.com/sineferro/tyto/internal/jsonwalk"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/files/jsonwalk"
+	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/tyto/machine/null"
 )
 
@@ -335,6 +335,22 @@ func TestCertificatesKept(t *testing.T) {
 		if (err == nil) != c.ok || err != nil && !errors.Is(err, ErrDurable) {
 			t.Errorf("%s: Restore = %v, want taken %v", name, err, c.ok)
 		}
+	}
+}
+
+// A controller that crashed keeps its certificates, which count whole: one that it cannot hold is not left out alone.
+func TestCertificatesSalvaged(t *testing.T) {
+	cert, _ := bundleOf(t, ecKey(t, elliptic.P256()))
+	s, to := certsSim(t, 2), certsSim(t, 2)
+	asks(s, "DELETE", certsAt+"/7", "")
+	asks(s, "POST", certsAt, posting(cert))
+	d := s.Save()
+	if left, err := to.Salvage(d); err != nil || len(left) != 0 || listed(t, to) != "8" {
+		t.Errorf("a salvage leaves out %v, %v, and the collection lists %q, want 8 alone", left, err, listed(t, to))
+	}
+	d.Store = append(d.Store, StoredValue{Place{certsAt + "/9", certificateString}, json.RawMessage(`"x"`)})
+	if left, err := certsSim(t, 2).Salvage(d); !errors.Is(err, ErrDurable) {
+		t.Errorf("a salvage with a certificate that is none leaves out %v, %v, want %v", left, err, ErrDurable)
 	}
 }
 

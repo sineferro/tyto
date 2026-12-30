@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
 )
 
 // Flows carries datagrams between clients and the firmware. Each client address has a flow of its own, a socket to the

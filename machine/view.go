@@ -23,6 +23,7 @@ type view struct {
 	vals  map[statekey.Key]Value // every key outside the slots
 	slots []*chunk
 	lay   *layout
+	cuts  map[string]uint64 // PowerCuts of each computer; never changed in place
 }
 
 const chunkSize = 32
@@ -94,7 +95,7 @@ func (v *view) all() iter.Seq2[statekey.Key, Value] {
 
 // next is v with changes made, as the view of seq; at gives each change's slot, or -1 for a key outside them.
 func (v *view) next(seq uint64, changes []Change, at []int) *view {
-	n := &view{seq: seq, vals: v.vals, slots: v.slots, lay: v.lay}
+	n := &view{seq: seq, vals: v.vals, slots: v.slots, lay: v.lay, cuts: v.cuts}
 	ownSlots, ownVals := false, false
 	for i, c := range changes {
 		if s := at[i]; s >= 0 {
@@ -131,6 +132,17 @@ func (s stamped) Now() time.Time { return s.now }
 
 // View is the machine now: the current view, dated by the clock at this read and not by its last batch.
 func (m *Core) View() Instant { return stamped{m.pub.cur.Load(), m.clk.Now()} }
+
+// PowerCuts counts how often the computer lost its power, in a cycle or for longer, while the machine ran that v is a view of.
+// It tells of a cycle that is over, however many batches were dropped since. It is no part of the machine's state: a snapshot
+// has none, and a restore leaves the count as it is.
+func PowerCuts(v Instant, computer string) uint64 {
+	s, ok := v.(stamped)
+	if !ok {
+		return 0
+	}
+	return s.cuts[computer]
+}
 
 // State is the machine now, as View is, and every key it holds, in order.
 func (m *Core) State() (Instant, []Change) {

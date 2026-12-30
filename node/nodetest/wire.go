@@ -20,19 +20,19 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/roost/capture"
-	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/roost/format/capdir"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/operator"
 )
 
 // WireClient is a client of the Redfish listener at addr that keeps each answer's head as it came.
 func WireClient(t *testing.T, addr string) *wire.Client {
-	c := &wire.Client{Addr: addr, Dial: (&net.Dialer{}).DialContext, TLS: &tls.Config{InsecureSkipVerify: true},
+	c := &wire.Client{Addr: addr, TLS: &tls.Config{InsecureSkipVerify: true},
 		Clock: clock.Real(), Timeout: time.Minute, MaxBody: 64 << 20}
 	t.Cleanup(func() { c.Close() })
 	return c

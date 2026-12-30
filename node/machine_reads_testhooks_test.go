@@ -55,25 +55,43 @@ func TestMachineReads(t *testing.T) {
 			t.Errorf("the changes since the last are %+v, want none, whole, at %d", rest, now.Seq)
 		}
 	})
-	t.Run("more changes than one read answers are read on from where it ends", func(t *testing.T) {
+	t.Run("more changes than one read answers are read on from where it ends, at an instant's end", func(t *testing.T) {
+		r := servedMachine(t, machines.Named(t, "levels"), bundleStep{Bundle: "b1"}, epoch).r
+		was, _ := machineHolds(t, r.n)
+		for i := range 4000 {
+			r.clk.Advance(time.Millisecond)
+			r.n.Machine().Do(machine.Command{From: byOperator(), Act: machine.Feed{Feed: "feed-a", On: i%2 == 1}})
+		}
+		last, read, pages := r.n.Machine().View().Seq(), was.Seq, 0
+		var at time.Time
+		for more := true; more; pages++ {
+			got := adminRead[operator.MachineChanges](t, r.n, fmt.Sprintf("machine/changes?after=%d", read))
+			if !got.Whole || len(got.Changes) == 0 || len(got.Changes) > operator.MaxChanges ||
+				got.Changes[0].Seq != read+1 || got.Changes[0].At.Equal(at) {
+				t.Fatalf("page %d after %d: %d changes, whole %t; want the next instants", pages, read, len(got.Changes),
+					got.Whole)
+			}
+			more, read, at = got.More, got.Seq, got.Changes[len(got.Changes)-1].At
+		}
+		if pages < 2 || read != last {
+			t.Errorf("%d pages lead to %d, want several, to %d", pages, read, last)
+		}
+	})
+	t.Run("an instant of too many changes is read as the state", func(t *testing.T) {
 		n := servedMachine(t, machines.Named(t, "levels"), bundleStep{Bundle: "b1"}, epoch).r.n
 		was, _ := machineHolds(t, n)
-		for range 2000 {
-			n.Machine().Do(machine.Command{From: byOperator(), Act: machine.Feed{Feed: "feed-a"}})
-			n.Machine().Do(machine.Command{From: byOperator(), Act: machine.Feed{Feed: "feed-a", On: true}})
+		for i := range 4000 {
+			n.Machine().Do(machine.Command{From: byOperator(), Act: machine.Feed{Feed: "feed-a", On: i%2 == 1}})
 		}
-		last, read := n.Machine().View().Seq(), was.Seq
-		if last-read <= operator.MaxChanges {
-			t.Fatalf("the acts made %d changes, want more than one read answers", last-read)
+		got := adminRead[operator.MachineChanges](t, n, fmt.Sprintf("machine/changes?after=%d", was.Seq))
+		if got.Whole || !got.More || len(got.Changes) != 0 || got.Seq != was.Seq {
+			t.Fatalf("%d changes to %d, whole %t, more %t; want none, not whole, to %d, and more", len(got.Changes), got.Seq,
+				got.Whole, got.More, was.Seq)
 		}
-		for reads := 0; read < last; reads++ {
-			got := adminRead[operator.MachineChanges](t, n, fmt.Sprintf("machine/changes?after=%d", read))
-			if want := min(last-read, operator.MaxChanges); !got.Whole || uint64(len(got.Changes)) != want ||
-				got.Changes[0].Seq != read+1 || got.Seq != read+want {
-				t.Fatalf("read %d after %d of %d: %d changes to %d, whole %t; want the next %d", reads, read, last,
-					len(got.Changes), got.Seq, got.Whole, want)
-			}
-			read = got.Seq
+		now, _ := machineHolds(t, n)
+		on := adminRead[operator.MachineChanges](t, n, fmt.Sprintf("machine/changes?after=%d", now.Seq))
+		if !on.Whole || on.More {
+			t.Errorf("the changes after the state are %+v, want them whole, and no more", on)
 		}
 	})
 	t.Run("changes the machine no longer keeps are not whole", func(t *testing.T) {

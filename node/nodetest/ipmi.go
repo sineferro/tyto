@@ -14,14 +14,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 	proto "github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/roost/ipmi/records"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/ipmitable"
-	"github.com/sineferro/tyto/internal/rmcp"
-	"github.com/sineferro/tyto/testing/ipmiclient"
 )
 
 // The numbers of the commands that a console of the tests sends.
@@ -64,7 +64,7 @@ type IPMIServed interface {
 type LAN struct {
 	T   *testing.T
 	Ctx context.Context
-	C   *ipmiclient.Client
+	C   *rmcptest.Client
 	Clk *clock.Driven // the console's
 }
 
@@ -79,7 +79,7 @@ func LANOf(t *testing.T, n IPMIServed) *LAN {
 func LANOn(t *testing.T, conn net.Conn) *LAN {
 	t.Helper()
 	clk := clock.NewDriven(time.Unix(0, 0))
-	c := ipmiclient.New(conn, clk, []byte("console"))
+	c := rmcptest.New(conn, clk, []byte("console"))
 	c.Fence = true
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	t.Cleanup(func() { cancel(); c.Close() })
@@ -99,12 +99,12 @@ func IPMIDialled(t *testing.T, n IPMIServed) net.Conn {
 }
 
 // Login is the login of the account at the level of a user or below.
-func (l *LAN) Login(a controller.Account) (*ipmiclient.Session, error) {
-	return l.C.Login(l.Ctx, ipmiclient.Login{Suite: CipherSuite(17), Role: 0x15, User: a.UserName, Password: a.Password})
+func (l *LAN) Login(a controller.Account) (*rmcptest.Session, error) {
+	return l.C.Login(l.Ctx, rmcptest.Login{Suite: CipherSuite(17), Role: 0x15, User: a.UserName, Password: a.Password})
 }
 
 // In is the login of the account, which must hold, at the level of a user or below.
-func (l *LAN) In(a controller.Account) *ipmiclient.Session {
+func (l *LAN) In(a controller.Account) *rmcptest.Session {
 	l.T.Helper()
 	s, err := l.Login(a)
 	if err != nil {
@@ -114,7 +114,7 @@ func (l *LAN) In(a controller.Account) *ipmiclient.Session {
 }
 
 // As is a session of the account at a level.
-func (l *LAN) As(a controller.Account, level proto.Privilege) *ipmiclient.Session {
+func (l *LAN) As(a controller.Account, level rmcp.Privilege) *rmcptest.Session {
 	l.T.Helper()
 	s := l.In(a)
 	if got, err := s.SetPrivilege(l.Ctx, level); err != nil || got != level {
@@ -124,13 +124,13 @@ func (l *LAN) As(a controller.Account, level proto.Privilege) *ipmiclient.Sessio
 }
 
 // Operates is a login at the level that reads the boot options.
-func (l *LAN) Operates() *ipmiclient.Session { return l.As(ReplayAccount, proto.PrivilegeOperator) }
+func (l *LAN) Operates() *rmcptest.Session { return l.As(ReplayAccount, rmcp.PrivilegeOperator) }
 
 // Answers is Runs of any command.
-func (l *LAN) Answers(what string, s *ipmiclient.Session, code, netFn, command uint8, data ...byte) []byte {
+func (l *LAN) Answers(what string, s *rmcptest.Session, code, netFn, command uint8, data ...byte) []byte {
 	l.T.Helper()
 	m, err := s.Command(l.Ctx, netFn, command, data...)
-	var got ipmiclient.CompletionError
+	var got rmcptest.CompletionError
 	if err != nil && !errors.As(err, &got) || uint8(got) != code {
 		l.T.Errorf("%s: %v, want the completion code %02x", what, err, code)
 	}
@@ -138,13 +138,13 @@ func (l *LAN) Answers(what string, s *ipmiclient.Session, code, netFn, command u
 }
 
 // Runs is what an App command of the session answers, which must be answered with the completion code.
-func (l *LAN) Runs(what string, s *ipmiclient.Session, code, command uint8, data ...byte) []byte {
+func (l *LAN) Runs(what string, s *rmcptest.Session, code, command uint8, data ...byte) []byte {
 	l.T.Helper()
 	return l.Answers(what, s, code, proto.NetFnApp, command, data...)
 }
 
 // Works checks that a command runs in the session, and Ended that the node knows the session no more.
-func (l *LAN) Works(what string, s *ipmiclient.Session) {
+func (l *LAN) Works(what string, s *rmcptest.Session) {
 	l.T.Helper()
 	if _, err := s.Command(l.Ctx, proto.NetFnApp, SessionInfo, 0); err != nil {
 		l.T.Errorf("%s: a command in the session: %v", what, err)
@@ -152,9 +152,9 @@ func (l *LAN) Works(what string, s *ipmiclient.Session) {
 }
 
 // Ended checks that a command in the session gets no answer.
-func (l *LAN) Ended(what string, s *ipmiclient.Session) {
+func (l *LAN) Ended(what string, s *rmcptest.Session) {
 	l.T.Helper()
-	if _, err := s.Command(l.Ctx, proto.NetFnApp, SessionInfo, 0); !errors.Is(err, ipmiclient.ErrSilent) {
+	if _, err := s.Command(l.Ctx, proto.NetFnApp, SessionInfo, 0); !errors.Is(err, rmcptest.ErrSilent) {
 		l.T.Errorf("%s: a command in a session that has ended: %v, want no answer", what, err)
 	}
 }
@@ -168,17 +168,17 @@ func (l *LAN) Pings(what string) {
 }
 
 // Level is the privilege level that Get Session Info gives of the session.
-func (l *LAN) Level(s *ipmiclient.Session) proto.Privilege {
+func (l *LAN) Level(s *rmcptest.Session) rmcp.Privilege {
 	l.T.Helper()
 	m, err := s.Command(l.Ctx, proto.NetFnApp, SessionInfo, 0)
 	if err != nil || len(m.Data) < 5 {
 		l.T.Fatalf("Get Session Info: %d bytes, %v", len(m.Data), err)
 	}
-	return proto.Privilege(m.Data[4] & 0x0f)
+	return rmcp.Privilege(m.Data[4] & 0x0f)
 }
 
 // UserID is the user id that Get Session Info gives of the session.
-func (l *LAN) UserID(s *ipmiclient.Session) uint8 {
+func (l *LAN) UserID(s *rmcptest.Session) uint8 {
 	l.T.Helper()
 	m, err := s.Command(l.Ctx, proto.NetFnApp, SessionInfo, 0)
 	if err != nil || len(m.Data) < 4 {
@@ -191,7 +191,7 @@ func (l *LAN) UserID(s *ipmiclient.Session) uint8 {
 // not verify Message 2.
 func (l *LAN) refused(a controller.Account) (rakp1, rakp3 error) {
 	l.T.Helper()
-	u, err := l.C.Setup(ipmiclient.Login{Suite: CipherSuite(17), Role: 0x14, User: a.UserName, Password: a.Password})
+	u, err := l.C.Setup(rmcptest.Login{Suite: CipherSuite(17), Role: 0x14, User: a.UserName, Password: a.Password})
 	testkit.Must(l.T, err)
 	if _, err = u.Open(l.Ctx); err != nil {
 		l.T.Fatalf("Open Session: %v", err)
@@ -228,7 +228,7 @@ func (l *LAN) Unanswered(read func(), call func() error) error {
 // WantSilent checks that the node reads whatever l sends and answers none of it: a ping, an Open Session and a command in the
 // session s, or the first two where s is nil. A word on dropped tells that the node dropped each, and then the console that
 // nothing came.
-func (l *LAN) WantSilent(what string, s *ipmiclient.Session, dropped <-chan struct{}) {
+func (l *LAN) WantSilent(what string, s *rmcptest.Session, dropped <-chan struct{}) {
 	l.T.Helper()
 	type call struct {
 		name string
@@ -236,7 +236,7 @@ func (l *LAN) WantSilent(what string, s *ipmiclient.Session, dropped <-chan stru
 	}
 	calls := []call{{"a ping", func() error { _, err := l.C.Ping(l.Ctx); return err }},
 		{"an Open Session", func() error {
-			u, err := l.C.Setup(ipmiclient.Login{Suite: CipherSuite(17), Role: 0x14, User: ReplayAccount.UserName,
+			u, err := l.C.Setup(rmcptest.Login{Suite: CipherSuite(17), Role: 0x14, User: ReplayAccount.UserName,
 				Password: ReplayAccount.Password})
 			if err == nil {
 				_, err = u.Open(l.Ctx)
@@ -248,20 +248,20 @@ func (l *LAN) WantSilent(what string, s *ipmiclient.Session, dropped <-chan stru
 			func() error { _, err := s.Command(l.Ctx, proto.NetFnApp, SessionInfo, 0); return err }})
 	}
 	for _, c := range calls {
-		if err := l.Unanswered(func() { Within(l.T, dropped) }, c.do); err != ipmiclient.ErrSilent {
+		if err := l.Unanswered(func() { Within(l.T, dropped) }, c.do); err != rmcptest.ErrSilent {
 			l.T.Errorf("%s: %s ends %v, want no answer", what, c.name, err)
 		}
 	}
 }
 
 // Time is what the clock of the event log says.
-func (l *LAN) Time(s *ipmiclient.Session) time.Time {
+func (l *LAN) Time(s *rmcptest.Session) time.Time {
 	l.T.Helper()
 	return time.Unix(int64(binary.LittleEndian.Uint32(l.Answers("the time", s, 0, StorageFn, getLogTime))), 0).UTC()
 }
 
 // SetsTime sets that clock, which must be answered with the completion code.
-func (l *LAN) SetsTime(what string, s *ipmiclient.Session, code uint8, at time.Time) {
+func (l *LAN) SetsTime(what string, s *rmcptest.Session, code uint8, at time.Time) {
 	l.T.Helper()
 	stamp := uint32(at.Unix()) //nolint:gosec // a test's time
 	l.Answers(what, s, code, StorageFn, setLogTime, binary.LittleEndian.AppendUint32(nil, stamp)...)
@@ -286,7 +286,7 @@ func (l *LAN) ShowsTime(what string, n Served, r Replayed, ahead time.Duration) 
 }
 
 // WantLAN checks parameters of the LAN configuration, each by its number.
-func (l *LAN) WantLAN(what string, s *ipmiclient.Session, want map[uint8][]byte) {
+func (l *LAN) WantLAN(what string, s *rmcptest.Session, want map[uint8][]byte) {
 	l.T.Helper()
 	for number, data := range want {
 		got := l.Answers(fmt.Sprintf("%s: parameter %d", what, number), s, 0, ipmitable.NetFnTransport, GetLAN, 0x0e,
@@ -298,7 +298,7 @@ func (l *LAN) WantLAN(what string, s *ipmiclient.Session, want map[uint8][]byte)
 }
 
 // WantRack checks the rack that the counted machine's own command gives.
-func (l *LAN) WantRack(what string, s *ipmiclient.Session, want string) {
+func (l *LAN) WantRack(what string, s *rmcptest.Session, want string) {
 	l.T.Helper()
 	if got := l.Answers(what, s, 0, CountedOEM, RackCommand, 0); string(got) != want+strings.Repeat("\x00", 16-len(want)) {
 		l.T.Errorf("%s: the rack is %q, want %q", what, got, want)
@@ -306,7 +306,7 @@ func (l *LAN) WantRack(what string, s *ipmiclient.Session, want string) {
 }
 
 // Device is the contents of a device as they are read by so many bytes at once.
-func (l *LAN) Device(s *ipmiclient.Session, id uint8, by int) []byte {
+func (l *LAN) Device(s *rmcptest.Session, id uint8, by int) []byte {
 	l.T.Helper()
 	info := l.Answers("the size of a device", s, 0, StorageFn, getInventory, id)
 	if len(info) != 3 || info[2] != 0 {
@@ -324,7 +324,7 @@ func (l *LAN) Device(s *ipmiclient.Session, id uint8, by int) []byte {
 }
 
 // Part is one read of a device.
-func (l *LAN) Part(s *ipmiclient.Session, id uint8, offset, count int) []byte {
+func (l *LAN) Part(s *rmcptest.Session, id uint8, offset, count int) []byte {
 	l.T.Helper()
 	read := []byte{id, byte(offset), byte(offset >> 8), byte(count)} //nolint:gosec // a device is smaller than 64 KiB
 	got := l.Answers("a part of a device", s, 0, StorageFn, ReadInventory, read...)
@@ -335,7 +335,7 @@ func (l *LAN) Part(s *ipmiclient.Session, id uint8, offset, count int) []byte {
 }
 
 // Areas are the areas of a device.
-func (l *LAN) Areas(s *ipmiclient.Session, id uint8) records.FRU {
+func (l *LAN) Areas(s *rmcptest.Session, id uint8) records.FRU {
 	l.T.Helper()
 	f, err := records.DecodeFRU(l.Device(s, id, 255))
 	if err != nil {
@@ -345,14 +345,14 @@ func (l *LAN) Areas(s *ipmiclient.Session, id uint8) records.FRU {
 }
 
 // Absent checks that both commands say a device is not there.
-func (l *LAN) Absent(what string, s *ipmiclient.Session, id, code uint8) {
+func (l *LAN) Absent(what string, s *rmcptest.Session, id, code uint8) {
 	l.T.Helper()
 	l.Answers(what+": its size", s, code, StorageFn, getInventory, id)
 	l.Answers(what+": its first bytes", s, code, StorageFn, ReadInventory, id, 0, 0, 8)
 }
 
 // Activates has serial over LAN active in the session.
-func (l *LAN) Activates(what string, s *ipmiclient.Session) *ipmiclient.SOL {
+func (l *LAN) Activates(what string, s *rmcptest.Session) *rmcptest.SOL {
 	l.T.Helper()
 	p, err := s.Activate(l.Ctx)
 	if err != nil {
@@ -364,7 +364,7 @@ func (l *LAN) Activates(what string, s *ipmiclient.Session) *ipmiclient.SOL {
 // Patient is a console, and a session of it, whose calls wait for as long as an answer takes.
 type Patient struct {
 	*LAN
-	S    *ipmiclient.Session
+	S    *rmcptest.Session
 	Sent chan struct{} // a word for each datagram, once it is sent
 }
 
@@ -407,14 +407,14 @@ func (c sentConn) Write(b []byte) (int, error) {
 }
 
 // CipherSuite is the suite of an id.
-func CipherSuite(id uint8) proto.Suite {
-	s, _ := proto.LookupSuite(id)
+func CipherSuite(id uint8) rmcp.Suite {
+	s, _ := rmcp.LookupSuite(id)
 	return s
 }
 
 // RAKPRefused is the error of a login that the node refuses in answer with the status s.
 func RAKPRefused(answer uint8, s rmcp.Status) error {
-	return ipmiclient.StatusError{Answer: answer, Status: s}
+	return rmcptest.StatusError{Answer: answer, Status: s}
 }
 
 // NameRequest is a request that names a user.

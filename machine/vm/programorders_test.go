@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/backend"
@@ -1391,21 +1391,24 @@ func TestOrderersThatFail(t *testing.T) {
 			t.Errorf("the host lives: %v, and the log holds %q", f.Alive(), r.log.String())
 		}
 	})
-	t.Run("one that answers nonsense is asked again", func(t *testing.T) {
-		r := newOrderedRig(t)
-		f := r.start(r.v, 1)
-		r.awaits(t, 6)
-		r.change(func() { r.raw = `{"order":"hold"}` })
-		r.awaits(t, 6)
-		r.awaits(t, 6)
-		if !f.Alive() {
-			t.Error("the host was ended")
-		}
-		r.change(func() { r.raw = "" })
-		r.gives(orderHold, "")
-		<-f.Gone
-		if n := strings.Count(r.log.String(), errNonsense.Error()); n != 1 {
-			t.Errorf("the log holds %q", r.log.String())
+	t.Run("one that answers nonsense, or without end, is asked again", func(t *testing.T) {
+		for _, raw := range []string{`{"order":"hold"}`,
+			`{"number":7,"order":"hold","more":"` + strings.Repeat("a", maxAnswer) + `"}`} {
+			r := newOrderedRig(t)
+			f := r.start(r.v, 1)
+			r.awaits(t, 6)
+			r.change(func() { r.raw = raw })
+			r.awaits(t, 6)
+			r.awaits(t, 6)
+			if !f.Alive() {
+				t.Error("the host was ended")
+			}
+			r.change(func() { r.raw = "" })
+			r.gives(orderHold, "")
+			<-f.Gone
+			if n := strings.Count(r.log.String(), errNonsense.Error()); n != 1 {
+				t.Errorf("the log holds %q", r.log.String())
+			}
 		}
 	})
 	t.Run("one that holds its answer past what it was asked is given up", func(t *testing.T) {

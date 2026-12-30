@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
@@ -158,7 +158,7 @@ func FuzzSteps(f *testing.F) {
 					}
 					fold(oracle, machine.Batch{Events: []machine.Event{e}})
 				}
-				after = lastSeq(b)
+				after = b.Last()
 			}
 			if got := holding(t, m); !maps.Equal(got, oracle) {
 				t.Fatalf("after seq %d the machine holds %v, its batches say %v", after, got, oracle)
@@ -240,7 +240,7 @@ func TestReadersSeeWholeSteps(t *testing.T) {
 						torn = append(torn, fmt.Sprintf("the batch at %v is not whole", b.At))
 					}
 				}
-				after = lastSeq(b)
+				after = b.Last()
 			}
 			select {
 			case <-stop:
@@ -267,7 +267,7 @@ func TestReadersSeeWholeSteps(t *testing.T) {
 	state := maps.Clone(start)
 	for _, b := range allBatches(t, m) {
 		fold(state, b)
-		at[lastSeq(b)] = maps.Clone(state)
+		at[b.Last()] = maps.Clone(state)
 	}
 	steps := map[uint64]struct{}{}
 	for _, vs := range views {
@@ -365,6 +365,7 @@ func hooked(t testing.TB, seed uint64) (*machine.Core, func()) {
 // and every change. That a machine has not booted yet, which that code did not tell, is left out, and that its first boot settles
 // its baseline, which it did not tell either, is in. The hooked runs nest commits inside steps, decline some, and restore.
 func TestSeededRuns(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name         string
 		run          func(testing.TB, uint64) (*machine.Core, func())
@@ -424,7 +425,7 @@ func TestEvents(t *testing.T) {
 		if len(whole) != 1 || len(whole[0].Events) < 4 {
 			t.Fatalf("the feed published %+v, want one cascade of several events", whole)
 		}
-		last := lastSeq(whole[0])
+		last := whole[0].Last()
 		if b := since(t, m, 3); len(b) != 1 || len(b[0].Events) != len(whole[0].Events) || b[0].Events[0].Seq != 1 {
 			t.Errorf("Events(3) = %+v, want the whole cascade from 1", b)
 		}

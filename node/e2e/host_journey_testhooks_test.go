@@ -18,12 +18,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/clock/clocktest"
+	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/roost/platform/statekey"
-	"github.com/sineferro/roost/testing/clocktest"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/vm"
 	"github.com/sineferro/tyto/operator"
@@ -298,6 +298,7 @@ func (h *hosted) nmi(t *testing.T) {
 	before, pid, resets := count(), h.pid(), h.resets()
 	h.reset("Nmi")
 	h.issued("inject-nmi", 1) // the answer to the reset does not wait for it
+	h.console.wait(kernelNMI) // or what the kernel writes of it lands in the middle of the count
 	if got := count(); got != before+1 {
 		t.Errorf("the guest counts %d NMIs after one was sent, want %d", got, before+1)
 	}

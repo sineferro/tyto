@@ -20,10 +20,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sineferro/roost/wire"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/view/fault"
-	"github.com/sineferro/tyto/view/life"
 )
 
 // Kind is what a protocol fault does to a request it applies to.
@@ -320,7 +320,7 @@ func (fl *faulting) hold(conn *tls.Conn, id int) error {
 // in br. Nothing is left reading once it returns.
 func (fl *faulting) delayed(ctx context.Context, conn *tls.Conn, br *bufio.Reader, d time.Duration) error {
 	ctx, stop := watch(ctx, conn, br)
-	waited := life.Wait(ctx, fl.fs.Clock(), d)
+	waited := clock.Wait(ctx, fl.fs.Clock(), d) == nil
 	if err := stop(); waited {
 		return err
 	}

@@ -4,12 +4,11 @@ package vm
 
 import (
 	"net"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 
-	"github.com/sineferro/tyto/internal/unixsocket"
+	"github.com/sineferro/libhootl/net/unixsocket"
 )
 
 // MetadataAddress is where a cloud gives a machine its data, its credentials among them. A guest on the program's own network
@@ -108,7 +107,7 @@ func (v *VM) askMetadata(p *proc) error {
 	if !closes {
 		return nil
 	}
-	err := p.client.Run("netdev_add", map[string]any{"type": "user", "id": "closing",
+	err := p.client.Run(v.base, "netdev_add", map[string]any{"type": "user", "id": "closing",
 		"guestfwd": []map[string]string{{"str": closed}}})
 	switch {
 	case err == nil:
@@ -130,9 +129,8 @@ func (v *VM) serveMetadata() error {
 		if !ours || err != nil {
 			return
 		}
-		_ = os.Remove(path) // that of a run which was killed: the directory is this VM's alone
 		var l net.Listener
-		if l, err = unixsocket.ListenOwned(path); err != nil {
+		if l, err = unixsocket.Listen(path); err != nil {
 			err = &SocketError{path}
 			return
 		}

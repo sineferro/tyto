@@ -49,6 +49,7 @@ func consoleRig(t *testing.T, changes ...machines.Change) (*emuNode, net.Conn) {
 }
 
 func TestHostConsoleJoinsFirmwarePort(t *testing.T) {
+	t.Parallel()
 	e, conn := consoleRig(t)
 	powerHost(e)
 	e.clk.Advance(clockStep)
@@ -87,6 +88,7 @@ func TestHostConsoleJoinsFirmwarePort(t *testing.T) {
 }
 
 func TestHostConsoleAcrossLevelMove(t *testing.T) {
+	t.Parallel()
 	e, conn := consoleRig(t, toB2)
 	powerHost(e)
 	selfMove(t, e.n, "b2")
@@ -102,6 +104,7 @@ func TestHostConsoleAcrossLevelMove(t *testing.T) {
 }
 
 func TestHostIPMIFollowsFirmware(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		extra   string
 		want    bool

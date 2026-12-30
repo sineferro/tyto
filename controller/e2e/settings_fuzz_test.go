@@ -6,7 +6,7 @@ import (
 	"bytes"
 	"testing"
 
-	"github.com/sineferro/roost/redfish/rfbody"
+	"github.com/sineferro/libhootl/redfish"
 	"github.com/sineferro/tyto/controller"
 )
 
@@ -32,7 +32,7 @@ func FuzzSettingsPatch(f *testing.F) {
 		}
 		was := w.read(path).Body
 		var parsed *controller.Write
-		if sets, ok := rfbody.Sets([]byte(body)); ok {
+		if sets, ok := redfish.ReadPatch([]byte(body)); ok {
 			parsed = &controller.Write{Props: sets}
 		}
 		got := w.writeAs("PATCH", path, []byte(body), parsed)

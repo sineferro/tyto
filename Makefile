@@ -26,13 +26,13 @@ SHARD        = $(GO) run ./internal/dev/shard -go '$(GO)' $(SHARDS) -times $(TIM
 # them, and node, node/e2e, serve and compare race them.
 RACESKIP     = ./ingest/recorded ./ingest/generate ./scenario ./internal/command/e2e
 # The packages race runs though it would not choose them. First those whose test binaries hold no go statement of the
-# module's: their tests exist for the detector, and start goroutines themselves or through AfterFunc. internal/nodeclock:
-# its clock is safe to read while driven. internal/fetch: a stall seen by the clock while a body is read. internal/qemu: a
-# program ended while its output is read. view/life: every method of a surface is safe from any goroutine. view/ipmi:
-# sessions ended and counted while datagrams come. Then the e2e packages whose tests exercise concurrency themselves.
+# module's: their tests exist for the detector, and start goroutines themselves or through AfterFunc. internal/fetch: a
+# stall seen by the clock while a body is read. internal/qemu: a program ended while its output is read. view/life: every
+# method of a surface is safe from any goroutine. view/ipmi: sessions ended and counted while datagrams come. Then the e2e
+# packages whose tests exercise concurrency themselves.
 # node/e2e: clients and operators at once on a node whose machine moves, resets and changes level under them.
 # controller/e2e: many clients beside log reads and clock steps, and writes queued behind one held.
-RACEALSO     = ./internal/nodeclock ./internal/fetch ./internal/qemu ./view/life ./view/ipmi ./node/e2e ./controller/e2e
+RACEALSO     = ./internal/fetch ./internal/qemu ./view/life ./view/ipmi ./node/e2e ./controller/e2e
 # test's untagged pass: the tests the tag leaves out of the build, which -untagged-only finds. A file that only the release
 # build compiles (built !testhooks) is exercised by them alone, as scripts/release-mutants.sh proves.
 RELEASEPASS  = $(SHARD) $(PARTARG) -untagged-only testhooks $(call JSONOUT,test-plain) \

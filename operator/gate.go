@@ -6,10 +6,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
+	"io"
 	"maps"
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 )
 
 // bearer refuses every request that bears no token of that moment with one bare 401, before anything else is decided or
@@ -140,7 +142,29 @@ func gate(table routes, next http.Handler) http.Handler {
 		if rt.turn != nil {
 			rt.turn.Lock()
 			defer rt.turn.Unlock()
+			if r.Body != nil {
+				r.Body = &steady{ReadCloser: r.Body, conn: http.NewResponseController(w), end: time.Now().Add(rt.guard)}
+			}
 		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), handleKey{}, rt.handle)))
 	})
+}
+
+// maxStall is how long a body that others wait for may stand still.
+const maxStall = 10 * time.Second
+
+// steady is a body that is cut off once its client has sent nothing for maxStall, and at end in any case.
+type steady struct {
+	io.ReadCloser
+	conn *http.ResponseController
+	end  time.Time
+}
+
+func (s *steady) Read(p []byte) (int, error) {
+	until := time.Now().Add(maxStall)
+	if until.After(s.end) {
+		until = s.end
+	}
+	_ = s.conn.SetReadDeadline(until) // a schedule entry's call has no connection
+	return s.ReadCloser.Read(p)
 }

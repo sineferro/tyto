@@ -15,10 +15,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/clock/clocktest"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/emulated/mctp"
 	"github.com/sineferro/tyto/emulated/pldm"
-	"github.com/sineferro/tyto/testing/stepclock"
 )
 
 // dropped is how often each class was dropped, as the log names it once.
@@ -483,7 +483,7 @@ func TestRecorded(t *testing.T) {
 func TestRunArmedAsTheClockMoves(t *testing.T) {
 	for _, during := range []time.Duration{2 * time.Second, time.Second} {
 		u := newUpdater(t)
-		clk := stepclock.New(u.now)
+		clk := clocktest.NewStepping(u.now)
 		queue := func(cmd uint8, data []byte) {
 			u.inst++
 			u.deliverQueued(u.msg(mctp.TypePLDM, request(u.inst&0x1f, pldm.TypeUpdate, cmd, data)))

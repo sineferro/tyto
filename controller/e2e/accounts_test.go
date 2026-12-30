@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/roost/platform/profile"
-	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
 )
 

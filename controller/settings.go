@@ -13,9 +13,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/sineferro/libhootl/files/jsondoc"
+	"github.com/sineferro/libhootl/redfish"
 	"github.com/sineferro/roost/platform/profile"
-	"github.com/sineferro/roost/redfish"
-	"github.com/sineferro/roost/redfish/rfbody"
 )
 
 // timeoutAt is where a write sets the session idle timeout.
@@ -65,13 +65,14 @@ func (s *Sim) settingAt(pl Place, shown bool) bool {
 	return ok && shown && s.table != nil
 }
 
-// rule is what the controller takes a write at pl by: the family's data, but for a setting it holds, which it stores.
-func (s *Sim) rule(pl Place, setting bool) WriteRule {
+// rule is what the controller takes a value at pl by, on a resource of the type typ, an odataType: the family's data and the
+// DMTF's word on what is read-only, but for a setting it holds, which it stores.
+func (s *Sim) rule(pl Place, setting bool, typ string) WriteRule {
 	r := s.writeRules.Properties[pl]
 	if setting {
-		r.Class = WriteStored
+		r.Class, r.Whole = WriteStored, false
 	}
-	return r
+	return r.over(typ, pl.Pointer)
 }
 
 // weighed is the family's refusal of p, a write at pl, against c, what the capture holds for it; nil where it passes.
@@ -156,7 +157,8 @@ func (s *Sim) Storable() int {
 	}
 	n := 0
 	for _, pl := range places {
-		if r := s.rule(pl, s.setting(pl)); (r.Class == WriteStored || r.Class == WriteActed) && !r.ReadOnly {
+		res, _ := s.src.Captured(pl.Path)
+		if s.rule(pl, s.setting(pl), odataType(res.Body)).keeps() {
 			n++
 		}
 	}
@@ -174,7 +176,7 @@ const maxValue, maxTexts, maxText = 4 << 10, 64, 512
 // lands says whether a value stored at pointer is served in body: in place of the one there, or as a new member of
 // the object that would hold it.
 func lands(body []byte, pointer string) bool {
-	at, found, err := rfbody.LocateAll(body, []rfbody.Address{{Pointer: pointer}, {Pointer: parentOf(pointer)}})
+	at, found, err := jsondoc.LocateAll(body, []string{pointer, parentOf(pointer)})
 	switch {
 	case err != nil:
 		return false
@@ -234,19 +236,19 @@ func spliced(body []byte, ks []StoredValue, pinned []string) ([]byte, bool) {
 	if len(mine) == 0 {
 		return body, false
 	}
-	at := make([]rfbody.Address, len(mine))
-	in := make([]rfbody.Address, len(mine))
+	at := make([]redfish.Address, len(mine))
+	in := make([]redfish.Address, len(mine))
 	for i, k := range mine {
-		at[i], in[i] = rfbody.Address{Pointer: k.Pointer}, rfbody.Address{Pointer: parentOf(k.Pointer)}
+		at[i], in[i] = redfish.Address{Pointer: k.Pointer}, redfish.Address{Pointer: parentOf(k.Pointer)}
 	}
-	spans, found, err := rfbody.LocateAll(body, at)
+	spans, found, err := redfish.LocateAddresses(body, at)
 	if err != nil {
 		return body, false
 	}
-	var objs []redfish.Span
+	var objs []jsondoc.Span
 	var held []bool
 	if slices.Contains(found, false) {
-		if objs, held, err = rfbody.LocateAll(body, in); err != nil {
+		if objs, held, err = redfish.LocateAddresses(body, in); err != nil {
 			return body, false
 		}
 	}
@@ -257,14 +259,14 @@ func spliced(body []byte, ks []StoredValue, pinned []string) ([]byte, bool) {
 			cuts = append(cuts, overwrite{at: spans[i], text: k.Value})
 			continue
 		}
-		obj := redfish.Span{Start: len(body) - len(bytes.TrimLeft(body, ws)), End: len(bytes.TrimRight(body, ws))}
+		obj := jsondoc.Span{Start: len(body) - len(bytes.TrimLeft(body, ws)), End: len(bytes.TrimRight(body, ws))}
 		if parentOf(k.Pointer) != "" {
 			if !held[i] {
 				continue
 			}
 			obj = objs[i]
 		}
-		tokens, ok := redfish.Tokens(k.Pointer)
+		tokens, ok := jsondoc.Tokens(k.Pointer)
 		if !ok || len(tokens) == 0 || body[obj.Start] != '{' {
 			continue
 		}
@@ -282,7 +284,7 @@ func spliced(body []byte, ks []StoredValue, pinned []string) ([]byte, bool) {
 			member = slices.Concat([]byte(","), member)
 		}
 		adds[end] = len(cuts)
-		cuts = append(cuts, overwrite{at: redfish.Span{Start: end, End: end}, text: member})
+		cuts = append(cuts, overwrite{at: jsondoc.Span{Start: end, End: end}, text: member})
 	}
 	out := splice(body, cuts)
 	return out, !bytes.Equal(out, body)

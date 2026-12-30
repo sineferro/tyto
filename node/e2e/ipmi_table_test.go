@@ -12,13 +12,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 	proto "github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/rmcp"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/testing/ipmiclient"
 )
 
 // setting is a request that sets the password of a user, in the size of 20 bytes.
@@ -45,7 +45,7 @@ func joinedUsers(t *testing.T) {
 	r.Enrolled(t, made)
 	l := lanOf(t, r)
 	l.Works("made over Redfish", l.In(made))
-	admin := l.As(replayAccount, proto.PrivilegeAdministrator)
+	admin := l.As(replayAccount, rmcp.PrivilegeAdministrator)
 
 	after := withPassword(made, "after-pw-0123")
 	l.Runs("a password set", admin, 0, setUserPassword, setting(3, after.Password)...)
@@ -105,7 +105,7 @@ type tableUser struct {
 
 // walks reads every user id there may be, and one past either end: each has the user given, or none, of so many enabled and
 // so many whose names are fixed, the null user's among them.
-func (l *lan) walks(s *ipmiclient.Session, enabled, fixed byte, users map[uint8]tableUser) {
+func (l *lan) walks(s *rmcptest.Session, enabled, fixed byte, users map[uint8]tableUser) {
 	l.T.Helper()
 	for id := range uint8(19) {
 		name, access, code := make([]byte, 16), []byte{17, 0x80 | enabled, fixed, 0x0f}, uint8(0)
@@ -137,7 +137,7 @@ func usersSplit(t *testing.T) {
 	cfg.Accounts = append(cfg.Accounts, ipmiOperator)
 	r := modelServed(t, cfg)
 	l := lanOf(t, r)
-	admin := l.As(replayAccount, proto.PrivilegeAdministrator)
+	admin := l.As(replayAccount, rmcp.PrivilegeAdministrator)
 	unknown := rakpRefused(rmcp.PayloadRAKP2, rmcp.StatusUnauthorizedName)
 	wrong := rakpRefused(rmcp.PayloadRAKP4, rmcp.StatusInvalidCheckValue)
 	both := func(what string, here *lan, redfish, ipmi controller.Account) {
@@ -197,7 +197,7 @@ func usersSplit(t *testing.T) {
 		t.Errorf("restored, the status lists %q without a key, want the two whose passwords were set", got)
 	}
 	there.WantRefused("restored", ours, unknown, nil)
-	there.Runs("the password it had", there.As(replayAccount, proto.PrivilegeAdministrator), 0, setUserPassword,
+	there.Runs("the password it had", there.As(replayAccount, rmcp.PrivilegeAdministrator), 0, setUserPassword,
 		setting(4, ours.Password)...)
 	both("restored, and its password set again", there, made, ours)
 	wantUntold(t, r, log, snap, made.Password, ours.Password, changed.Password, after.Password, "wrong-pw-0123")
@@ -239,7 +239,7 @@ func TestIPMISplitThroughALevelWithout(t *testing.T) {
 			to(c.serves)
 			ours := controller.Account{UserName: "ours", Password: "ours-pw-0123"}
 			l := lanOf(t, r)
-			l.enrols(l.As(replayAccount, proto.PrivilegeAdministrator), 5, ours)
+			l.enrols(l.As(replayAccount, rmcp.PrivilegeAdministrator), 5, ours)
 			to(c.without)
 			snap := snapshotOf(t, r.n)
 			if !strings.Contains(snap, `"ipmi":{"user":5,"hadKey":true`) || strings.Contains(snap, ours.Password) {
@@ -277,7 +277,7 @@ func TestIPMITableLevels(t *testing.T) {
 			"{value: [{netFn: 0x06, command: 0x47, level: user}], from: manual}\n")},
 	} {
 		l := lanOf(t, modelServed(t, levelRig(t, "surface", changes...)))
-		l.Runs("a password tested by a user", l.As(replayAccount, proto.PrivilegeUser), code, setUserPassword, test...)
+		l.Runs("a password tested by a user", l.As(replayAccount, rmcp.PrivilegeUser), code, setUserPassword, test...)
 	}
 }
 
@@ -290,13 +290,13 @@ func TestIPMIOwnAccount(t *testing.T) {
 		command uint8
 		data    []byte
 		ends    bool
-		level   proto.Privilege // of the session after it
+		level   rmcp.Privilege // of the session after it
 	}{
 		{"its password", setUserPassword, setting(3, "other-pw-0123"), true, 0},
-		{"the password it has", setUserPassword, setting(3, second.Password), false, proto.PrivilegeAdministrator},
+		{"the password it has", setUserPassword, setting(3, second.Password), false, rmcp.PrivilegeAdministrator},
 		{"disabled", setUserPassword, []byte{3, 0}, true, 0},
 		{"its messaging off", setUserAccess, []byte{0x81, 3, 4}, true, 0},
-		{"a lower level", setUserAccess, []byte{0x01, 3, 3}, false, proto.PrivilegeOperator},
+		{"a lower level", setUserAccess, []byte{0x01, 3, 3}, false, rmcp.PrivilegeOperator},
 		{"its name cleared", setUserName, append([]byte{3}, make([]byte, 16)...), true, 0},
 	} {
 		t.Run(c.what, func(t *testing.T) {
@@ -304,7 +304,7 @@ func TestIPMIOwnAccount(t *testing.T) {
 			r := modelServed(t, levelRig(t, "surface"))
 			r.Enrolled(t, second)
 			l := lanOf(t, r)
-			s := l.As(second, proto.PrivilegeAdministrator)
+			s := l.As(second, rmcp.PrivilegeAdministrator)
 			l.Runs(c.what, s, 0, c.command, c.data...)
 			if c.ends {
 				l.Ended("afterwards", s)
@@ -322,12 +322,12 @@ func TestIPMILevelPutBack(t *testing.T) {
 	r := modelServed(t, levelRig(t, "surface"))
 	r.Enrolled(t, second)
 	idle, admin := lanOf(t, r), lanOf(t, r)
-	s := idle.As(second, proto.PrivilegeAdministrator)
-	by := admin.As(replayAccount, proto.PrivilegeAdministrator)
+	s := idle.As(second, rmcp.PrivilegeAdministrator)
+	by := admin.As(replayAccount, rmcp.PrivilegeAdministrator)
 	admin.Runs("lowered", by, 0, setUserAccess, 0x01, 3, 3)
 	admin.Runs("put back", by, 0, setUserAccess, 0x01, 3, 4)
-	if got, err := s.SetPrivilege(idle.Ctx, 0); err != nil || got != proto.PrivilegeOperator {
-		t.Errorf("the session is at level %d, %v, want %d", got, err, proto.PrivilegeOperator)
+	if got, err := s.SetPrivilege(idle.Ctx, 0); err != nil || got != rmcp.PrivilegeOperator {
+		t.Errorf("the session is at level %d, %v, want %d", got, err, rmcp.PrivilegeOperator)
 	}
 }
 
@@ -348,12 +348,12 @@ func surfacesAtOnce(t *testing.T, split bool, changes ...machines.Change) {
 	over := map[string]string{"IPMI": "pw-ipmi-0123", "Redfish": "pw-redfish-01"}
 	var wg sync.WaitGroup
 	ls := [2]*lan{lanOf(t, r), lanOf(t, r)}
-	ss := [2]*ipmiclient.Session{ls[0].As(first, proto.PrivilegeAdministrator), ls[1].As(first, proto.PrivilegeAdministrator)}
+	ss := [2]*rmcptest.Session{ls[0].As(first, rmcp.PrivilegeAdministrator), ls[1].As(first, rmcp.PrivilegeAdministrator)}
 	for i, l := range ls {
 		wg.Go(func() {
 			for range 20 {
 				_, err := ss[i].Command(l.Ctx, proto.NetFnApp, setUserPassword, setting(3, over["IPMI"])...)
-				if err != nil && !errors.Is(err, ipmiclient.ErrSilent) {
+				if err != nil && !errors.Is(err, rmcptest.ErrSilent) {
 					t.Errorf("a password set over IPMI: %v", err)
 				}
 			}

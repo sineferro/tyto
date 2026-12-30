@@ -4,9 +4,10 @@ package node
 
 import (
 	"errors"
+	"maps"
 	"slices"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/machine/fw"
@@ -27,7 +28,13 @@ func (n *Node) updates() *operator.Updates {
 	return updates{n.ledger, n.clk, func(f func(*platform.Platform) error) error {
 		n.opmu.Lock()
 		defer n.opmu.Unlock()
-		return f(n.model.pl)
+		if n.behind == nil {
+			return f(n.model.pl)
+		}
+		pl := *n.model.pl
+		pl.Sets = maps.Clone(pl.Sets)
+		delete(pl.Sets, string(n.behind.id)) // its firmware takes its updates, and meets nothing that is armed
+		return f(&pl)
 	}}.tables()
 }
 

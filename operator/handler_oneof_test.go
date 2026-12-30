@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -25,7 +26,7 @@ func rowsOf(t *testing.T, path string, ok, refused []string) {
 	for _, body := range append(ok[:len(ok):len(ok)], refused...) {
 		var called int
 		w := send(handler(secret, watched(&called)), "POST", path, body)
-		if slicesContains(ok, body) {
+		if slices.Contains(ok, body) {
 			if w.Code >= 300 || called == 0 {
 				t.Errorf("POST %s %s = %d with %d calls, want it taken", path, body, w.Code, called)
 			}
@@ -36,15 +37,6 @@ func rowsOf(t *testing.T, path string, ok, refused []string) {
 			t.Errorf("POST %s %s reached the node", path, body)
 		}
 	}
-}
-
-func slicesContains(s []string, v string) bool {
-	for _, x := range s {
-		if x == v {
-			return true
-		}
-	}
-	return false
 }
 
 func TestOneOfBodies(t *testing.T) {
@@ -248,6 +240,7 @@ func TestAnswers(t *testing.T) {
 			Surfaces:       &surfacing{err: err},
 			Snapshot:       func() ([]byte, error) { return nil, err },
 			Restore:        func([]byte) error { return err },
+			RestoreCheck:   func([]byte) error { return err },
 			Level:          func(string) error { return err },
 			Schedule:       &planned{refuse: err},
 			Attestation:    &arming{err: err},

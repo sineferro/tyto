@@ -19,7 +19,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/program/cli"
 	"github.com/sineferro/roost/program/exit"
@@ -294,10 +294,6 @@ func TestServeWarnings(t *testing.T) {
 }
 
 func TestServeRefusals(t *testing.T) {
-	malformed := filepath.Join(t.TempDir(), "accounts")
-	if err := os.WriteFile(malformed, []byte("operator-a:pw-a:Root\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	marked := t.TempDir()
 	testkit.Must(t, os.CopyFS(marked, os.DirFS(rootDump(t))))
 	testkit.Must(t, os.WriteFile(filepath.Join(marked, "UNSANITIZED"), []byte("x\n"), 0o600))
@@ -315,11 +311,9 @@ func TestServeRefusals(t *testing.T) {
 		"an unknown flag": {[]string{"--replay", "x", "--bogus"}, true, rootDump(t), 2, "unknown or malformed"},
 		"no admin token":  {[]string{"--replay", "x"}, false, rootDump(t), 2, "TYTO_ADMIN_TOKEN"},
 		"an address it cannot use": {[]string{"--replay", "x", "--addr", testkit.Loopback(), "--admin-addr", "unix:"}, true,
-			rootDump(t), 2, "cannot listen"},
+			rootDump(t), 2, "not IP:PORT or unix:/path"},
 		"the importer refuses": {[]string{"--replay", "x", "--addr", testkit.Loopback(), "--admin-addr", testkit.Loopback()},
 			true, marked, 4, "UNSANITIZED"},
-		"a malformed accounts file": {[]string{"--replay", "x", "--accounts", malformed}, true, rootDump(t), 2,
-			"--accounts"},
 		"an accounts file it cannot read": {[]string{"--replay", "x", "--accounts", filepath.Join(t.TempDir(), "none")},
 			true, rootDump(t), 2, "--accounts"},
 	} {
@@ -497,8 +491,8 @@ func TestServeAccounts(t *testing.T) {
 			"accounts in the settings file": {"--config", settingsFile(t, path)}} {
 			want := "tyto serve: " + from + " names " + path +
 				", which is open to its group or others: chmod 600, or give --insecure-files\n"
-			if code, stderr := refusedWith(t, args...); code != 2 || stderr != want {
-				t.Errorf("exit %d, stderr %q; want 2 and %q", code, stderr, want)
+			if code, stderr := refusedWith(t, args...); code != 4 || stderr != want {
+				t.Errorf("exit %d, stderr %q; want 4 and %q", code, stderr, want)
 			}
 		}
 		addr, _, _ := start(t, "--accounts", path, "--insecure-files")

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/sineferro/roost/redfish"
+	"github.com/sineferro/libhootl/files/jsondoc"
 )
 
 // FuzzBodyTag holds the rewrites of the tag a body repeats to JSON: a body that is one object keeps every other member
@@ -21,7 +21,7 @@ func FuzzBodyTag(f *testing.F) {
 	f.Fuzz(func(t *testing.T, body, fresh string) {
 		var was map[string]any
 		// A body strict JSON refuses is served as it was captured, and a fresh tag is hex digits, quoted, so text.
-		if _, err := redfish.Members([]byte(body)); err != nil || json.Unmarshal([]byte(body), &was) != nil ||
+		if _, err := jsondoc.Members([]byte(body)); err != nil || json.Unmarshal([]byte(body), &was) != nil ||
 			!utf8.ValidString(fresh) {
 			return
 		}

@@ -12,10 +12,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/net/unixsocket"
+	"github.com/sineferro/libhootl/qemu/devices/i2c"
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/tyto/emulated/cpld"
 	"github.com/sineferro/tyto/emulated/endpoint"
-	"github.com/sineferro/tyto/emulated/i2c"
-	"github.com/sineferro/tyto/internal/nodeclock"
 	"github.com/sineferro/tyto/internal/qemu"
 )
 
@@ -23,7 +25,7 @@ const (
 	// redialEvery is how long a part waits before it connects again, whatever made it let go: the emulator's socket is not yet
 	// there, or it cut the connection off. It is the bound on how often a part meets an emulator that accepts and closes.
 	redialEvery = 100 * time.Millisecond
-	maxSocket   = qemu.MaxSocket
+	maxSocket   = unixsocket.MaxPath
 )
 
 // Part is a part of the board: where it sits and what it reads, as the recipe says, and what answers there.
@@ -33,7 +35,8 @@ type Part struct {
 }
 
 // newParts are the parts of r, each as its kind says, in the order of the recipe, and then the reset address of each
-// configuration port, which answers three up from it. A clock chip tells what now says and gives set what the firmware writes
+// configuration port, which answers three up from it. A sensor, an EEPROM and a power
+// part are silent until the board says what they hold. A clock chip tells what now says and gives set what the firmware writes
 // to it. A firmware device says to log what it drops; a configuration port calls reconfigured each time its CPLD configures
 // itself.
 func newParts(r *platform.Recipe, now func() time.Time, set func(time.Time), log func(string),
@@ -43,22 +46,30 @@ func newParts(r *platform.Recipe, now func() time.Time, set func(time.Time), log
 		var d i2c.Device
 		switch x.Kind {
 		case platform.PartSensor:
-			d = i2c.NewSensor()
+			s := i2c.NewSensor()
+			s.SetSilent(true)
+			d = s
 		case platform.PartEEPROM:
 			e, ok := i2c.NewEEPROM(int(x.Size))
 			if !ok {
 				return nil, ErrSettings
 			}
+			e.SetSilent(true)
 			d = e
 		case platform.PartCPLD:
-			d = i2c.NewCPLD()
+			d = i2c.NewRegisters()
 		case platform.PartClock:
-			d = i2c.NewClock(now, set)
+			chip, ok := i2c.NewClock(x.Chip, now, set)
+			if !ok {
+				return nil, ErrSettings
+			}
+			d = chip
 		case platform.PartPMBus:
 			p, ok := i2c.NewPMBus(x.Chip, x.Shunt, byte(x.Address)) //nolint:gosec // 7 bits
 			if !ok {
 				return nil, ErrSettings
 			}
+			p.SetSilent(true)
 			d = p
 		case platform.PartPLDM:
 			uuid, err := hex.DecodeString(strings.ReplaceAll(x.UUID, "-", ""))
@@ -69,7 +80,7 @@ func newParts(r *platform.Recipe, now func() time.Time, set func(time.Time), log
 			d = endpoint.New(endpoint.Config{Address: address, Controller: to, IANA: x.IANA, UUID: [16]byte(uuid),
 				Component: x.Component, Log: log})
 		case platform.PartCPLDConfig:
-			c, ok := i2c.NewCPLDConfig(x.Chip, reconfigured)
+			c, ok := cpld.New(x.Chip, reconfigured)
 			if !ok {
 				return nil, ErrSettings
 			}
@@ -80,7 +91,7 @@ func newParts(r *platform.Recipe, now func() time.Time, set func(time.Time), log
 		out = append(out, Part{x, d})
 	}
 	for _, p := range out {
-		if c, ok := p.Device.(*i2c.CPLDConfig); ok {
+		if c, ok := p.Device.(*cpld.Port); ok {
 			p.Address += 3
 			out = append(out, Part{p.RecipeI2C, c.Reset()})
 		}
@@ -169,7 +180,7 @@ func (c *Controller) keep(r *run, path string, serve func(net.Conn)) {
 			release()
 			conn.Close()
 		}
-		_ = nodeclock.Wait(r.ctx, c.cfg.Clock, redialEvery)
+		_ = clock.Wait(r.ctx, c.cfg.Clock, redialEvery)
 	}
 }
 

@@ -12,9 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/tyto/emulated/gdbport"
-	"github.com/sineferro/tyto/internal/nodeclock"
 )
 
 const (
@@ -44,9 +43,8 @@ func (c *Controller) keepsDate() bool { return c.cfg.Recipe.Clock != nil && c.cf
 // something sets it, and forgets it at a reset.
 func (k *keeper) write() {
 	c := k.c
-	ctx, cancel := context.WithCancel(k.r.ctx)
+	ctx, cancel := clock.WithTimeout(k.r.ctx, c.cfg.Clock, portBound)
 	defer cancel()
-	defer c.cfg.Clock.AfterFunc(portBound, cancel).Stop()
 	cause := "the port could not be reached"
 	conn, err := c.dialPort(ctx)
 	if err == nil {
@@ -72,7 +70,7 @@ func (c *Controller) dialPort(ctx context.Context) (net.Conn, error) {
 		if err == nil {
 			return conn, nil
 		}
-		if err := nodeclock.Wait(ctx, c.cfg.Clock, redialEvery); err != nil {
+		if err := clock.Wait(ctx, c.cfg.Clock, redialEvery); err != nil {
 			return nil, err
 		}
 	}
@@ -120,7 +118,7 @@ func parseRTC(answer []byte) (time.Time, bool) {
 // is none where the registers hold no date, the monitor would not say, or a reset came after the one that seen counts.
 func (k *keeper) read(seen uint64) (at time.Time, off time.Duration, out, ok bool) {
 	before := k.c.cfg.Time().Truncate(time.Second) // the registers hold whole seconds
-	answer, now, err := k.r.client.Query("human-monitor-command",
+	answer, now, err := k.r.client.QueryCounting(k.r.ctx, "human-monitor-command",
 		map[string]any{"command-line": fmt.Sprintf("xp /2wx %#x", k.c.cfg.Recipe.Clock.At)}, resetName)
 	after := k.c.cfg.Time()
 	if err != nil || now > seen {
@@ -162,10 +160,10 @@ func (k *keeper) look() {
 // resume continues a machine that a write which failed left stopped: the port stops it while attached, and a connection
 // the emulator took only after tyto gave up stops it after the order that would have continued it.
 func (k *keeper) resume() {
-	answer, _, err := k.r.client.Query("query-status", nil, "")
+	answer, err := k.r.client.Query(k.r.ctx, "query-status", nil)
 	var state struct{ Status string }
 	if err == nil && json.Unmarshal(answer, &state) == nil && (state.Status == "debug" || state.Status == "paused") {
-		_ = k.r.client.Execute("cont")
+		_ = k.r.client.Run(k.r.ctx, "cont", nil)
 	}
 }
 
@@ -204,7 +202,7 @@ func (c *Controller) tend(k *keeper) {
 			k.write()
 			// The port stops the machine while attached, so one that failed may have left it so.
 			if !k.written && k.r.ctx.Err() == nil {
-				_ = k.r.client.Execute("cont")
+				_ = k.r.client.Run(k.r.ctx, "cont", nil)
 			}
 		}
 	}

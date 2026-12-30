@@ -9,10 +9,10 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sineferro/libhootl/files/jsondoc"
 	"github.com/sineferro/roost/identity"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/statekey"
-	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/tyto/ingest/recorded"
 	"github.com/sineferro/tyto/ingest/replica"
 	"github.com/sineferro/tyto/machine"
@@ -83,7 +83,7 @@ func statedAtPath(of replica.Nodes, bp *blueprint.Blueprint, t *recorded.Tree, p
 		return "", "", ErrNoText
 	}
 	r, _ := t.Store().Resource(path)
-	shown, _ := rfbody.Fields(r.Body, x.Pointer)
+	shown, _ := jsondoc.Fields(r.Body, x.Pointer)
 	if err := machine.Fits(x.Key, shown[x.Pointer].Text, text); err != nil {
 		return "", "", err
 	}

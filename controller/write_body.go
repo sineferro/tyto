@@ -9,14 +9,15 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sineferro/roost/redfish/rfbody"
+	"github.com/sineferro/libhootl/files/jsondoc"
+	"github.com/sineferro/libhootl/redfish"
 )
 
 // Write is a write's body: each value it sets, in the order the body gives them.
 type Write struct{ Props []Property }
 
 // Property is one property a write sets: its JSON pointer and its value, raw, as the view's parse of the body gives it.
-type Property = rfbody.Set
+type Property = redfish.Property
 
 // setProps is what w sets: every property of its body but the annotations, of the resource or of a property, which
 // describe one and are never one of its properties.
@@ -76,12 +77,12 @@ type onCapture struct {
 // capturedFor is what body holds for each of props, read in one pass however many there are. A body the reader
 // refuses holds nothing.
 func capturedFor(body []byte, props []Property) []onCapture {
-	as := make([]rfbody.Address, 0, 2*len(props))
+	as := make([]redfish.Address, 0, 2*len(props))
 	for _, p := range props {
-		as = append(as, rfbody.Address{Pointer: p.Pointer}, rfbody.Address{Pointer: p.Pointer + "@Redfish.AllowableValues"})
+		as = append(as, redfish.Address{Pointer: p.Pointer}, redfish.Address{Pointer: p.Pointer + "@Redfish.AllowableValues"})
 	}
 	out := make([]onCapture, len(props))
-	spans, found, err := rfbody.LocateAll(body, as)
+	spans, found, err := redfish.LocateAddresses(body, as)
 	if err != nil {
 		return out
 	}
@@ -172,7 +173,7 @@ func JSONKind(v json.RawMessage) byte {
 // within the bound, no name given twice, that sets a property and no OData annotation, which describes a resource
 // and is never one of its properties.
 func patched(body []byte) ([]Property, bool) {
-	if !rfbody.Object(body) {
+	if !jsondoc.IsObject(body) {
 		return nil, false
 	}
 	dec := jsontext.NewDecoder(bytes.NewReader(body))

@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/clock/clocktest"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/emulated"
-	"github.com/sineferro/tyto/emulated/emutest"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine/vm"
 )
@@ -95,7 +95,7 @@ func TestEmulatedUSB(t *testing.T) {
 			// A directory still held is waited for, so the open is bounded here.
 			opened := make(chan error, 1)
 			go func() {
-				n, err := New(res, cfg.config(), emutest.NewSpy(epoch))
+				n, err := New(res, cfg.config(), clocktest.NewSpy(epoch))
 				if err == nil {
 					n.Close()
 				}

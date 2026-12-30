@@ -4,21 +4,19 @@ package operator_test
 
 import (
 	"encoding/json"
-	"flag"
 	"fmt"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/testing/update"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/pins"
 	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/view/fault"
 	"github.com/sineferro/tyto/view/https"
 )
-
-var rewrite = flag.Bool("update", false, "rewrite the testdata golden files")
 
 // faultRows are listed faults whose fields hold the zero values, empty values and nil slices an encoder may treat
 // differently.
@@ -93,7 +91,7 @@ func TestResponseEncoding(t *testing.T) {
 			fmt.Fprintf(&got, "%s %s\n%d %s\n%s\n", r.method, r.path, w.Code, w.Header().Get("Content-Type"), w.Body.String())
 		}
 		const golden = "testdata/responses.golden"
-		if *rewrite {
+		if update.Asked() {
 			if err := os.WriteFile(golden, []byte(got.String()), 0o644); err != nil {
 				t.Fatal(err)
 			}

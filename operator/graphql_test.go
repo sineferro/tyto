@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/api/gqlguard"
 	"github.com/sineferro/tyto/operator"
 )
 
@@ -87,7 +88,7 @@ func TestWhatClientsOfGraphQLSend(t *testing.T) {
 
 func TestRefusalsInGraphQL(t *testing.T) {
 	const ok = `{"query":"q"}`
-	mistakes := operator.Mistakes{{Message: "m", Locations: []operator.Location{{Line: 1, Column: 9}}}}
+	mistakes := gqlguard.Mistakes{{Message: "m", Locations: []gqlguard.Location{{Line: 1, Column: 9}}}}
 	of := func(reason, says string) string {
 		return fmt.Sprintf(`{"reason":%q,"errors":[{"message":%q}]}`+"\n", reason, says)
 	}
@@ -100,9 +101,9 @@ func TestRefusalsInGraphQL(t *testing.T) {
 	}{
 		{"a mistake", "POST", secret, ok, mistakes, 400,
 			`{"reason":"bad-question","errors":[{"message":"m","locations":[{"line":1,"column":9}]}]}` + "\n"},
-		{"too deep", "POST", secret, ok, operator.ErrDeep, 400,
+		{"too deep", "POST", secret, ok, gqlguard.ErrDeep, 400,
 			of("too-deep", "The question has fields within fields more than 16 deep.")},
-		{"too much", "POST", secret, ok, operator.ErrMuch, 400, of("too-much", "The question visits more than 30000 parts, keys "+
+		{"too much", "POST", secret, ok, gqlguard.ErrMuch, 400, of("too-much", "The question visits more than 30000 parts, keys "+
 			"and places, each counted as often as it comes by it, has more than 1000 fields or more than 16 operations and "+
 			"fragments, asks for more than some 2 MiB, or has so many variables, spreads and lists that it would take "+
 			"long to check.")},

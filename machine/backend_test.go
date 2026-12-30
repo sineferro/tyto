@@ -11,7 +11,8 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/testing/await"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
@@ -1558,11 +1559,7 @@ func TestTakeBackendsConcurrent(t *testing.T) {
 	}()
 	wg.Wait()
 	applied(t, m, hostOn, nmi)
-	select {
-	case <-b.marked:
-	case <-time.After(30 * time.Second):
-		t.Fatal("the last NMI was never given")
-	}
+	await.Within(t, b.marked, "the last NMI")
 	var running bool
 	var last uint64
 	for _, o := range b.Orders(t, 0) {

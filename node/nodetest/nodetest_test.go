@@ -99,13 +99,12 @@ func TestJoined(t *testing.T) {
 // noting is a test that keeps what it is told, and stops where it is failed fatally, without failing the test it wraps.
 type noting struct {
 	testing.TB
-	logged        strings.Builder
-	erred, failed bool
+	logged strings.Builder
+	erred  bool
 }
 
 func (n *noting) Log(a ...any)          { fmt.Fprint(&n.logged, a...) }
 func (n *noting) Errorf(string, ...any) { n.erred = true }
-func (n *noting) Fatal(...any)          { n.failed = true; runtime.Goexit() }
 
 // adminAt is a node of which only the operator listener's address is asked.
 type adminAt struct {
@@ -141,20 +140,6 @@ func TestFailsafeStacks(t *testing.T) {
 		return got
 	}
 
-	t.Run("a wait that runs out logs every goroutine before it fails", func(t *testing.T) {
-		got := run(func(n *noting) { nodetest.WithinFor(n, make(chan int), time.Millisecond) })
-		if !got.failed || !strings.Contains(got.logged.String(), frame) {
-			t.Errorf("failed %v having logged %q, want failed with the stack of %s", got.failed, got.logged.String(), frame)
-		}
-	})
-	t.Run("a wait that is answered logs nothing", func(t *testing.T) {
-		ready := make(chan int, 1)
-		ready <- 1
-		got := run(func(n *noting) { nodetest.WithinFor(n, ready, nodetest.Failsafe) })
-		if got.failed || got.logged.Len() != 0 {
-			t.Errorf("failed %v having logged %q, want neither", got.failed, got.logged.String())
-		}
-	})
 	t.Run("an operator request that runs out of time logs every goroutine", func(t *testing.T) {
 		unanswered := make(chan struct{})
 		srv := testkit.Unstarted(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-unanswered }))

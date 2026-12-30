@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
 )
 
 // Pipe carries c to the connection dial opens and back, byte for byte, until either end ends, ctx does, the far end takes

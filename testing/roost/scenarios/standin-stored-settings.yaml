@@ -11,4 +11,4 @@ steps:
       operatorStatus: true
       polls: 1
       expect: {at: {/runValidity/source: {has: {controller: "{controller}", name: "{row}", from: provisional,
-        value: "{kept}: every property but annotations and identity, stored as written"}}}}
+        value: "{kept}: every property but annotations, identity and what the DMTF has read-only, stored as written"}}}}

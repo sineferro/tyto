@@ -177,7 +177,7 @@ func TestRoostCheckScenarios(t *testing.T) {
 			"tyto roost check: scenarios/s1.yaml is not a valid scenario: line 4: /steps/0/bundle/bundle: a " +
 				"placeholder that is no parameter and no role of the scenario\n"},
 		{"a scenario naming a role no family has", "apiVersion: roost/v1\nkind: Scenario\nroles: [HUNTER2]\nsteps:\n" + step,
-			"tyto roost check: scenarios/s1.yaml names a role no family has\n"},
+			"tyto roost check: scenarios/s1.yaml names a role no family has: /roles/0\n"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if code, stdout, stderr := check(t, c.body); code != 4 || stdout != "" || stderr != c.want {
@@ -229,7 +229,7 @@ func TestRoostCheckTools(t *testing.T) {
 			"tyto roost check: tools/t.yaml is not a valid tool: line 7: /run/argv/1: a placeholder that has no " +
 				"value here\n"},
 		{"a scenario that names a tool the roost lacks", map[string]string{"scenarios/s.yaml": scenario},
-			"tyto roost check: scenarios/s.yaml names a tool the roost does not have\n"},
+			"tyto roost check: scenarios/s.yaml names a tool the roost does not have: /steps/0/client\n"},
 		{"a source directory no tool names", map[string]string{"tools/t.yaml": tool, "tools/HUNTER2/x": "x"},
 			"tyto roost check: tools/HUNTER2 is a tool source directory no tool names\n"},
 	} {
@@ -559,7 +559,7 @@ func TestRoostCheckAbsentCapture(t *testing.T) {
 		return dir
 	}
 	t.Run("an absent capture is listed on stdout, one line for its set, and the exit is 0", func(t *testing.T) {
-		const want = set + " names a capture this checkout does not hold\n"
+		const want = set + " lists what is not in captures/sanitized: /captures/0\n"
 		code, stdout, stderr := ran(absent())
 		if rest, named := afterDigest(stdout); code != 0 || !named || rest != want || stderr != "" {
 			t.Errorf("exit %d, stdout %q, stderr %q; want 0, %q and nothing", code, stdout, stderr, want)

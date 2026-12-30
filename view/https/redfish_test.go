@@ -26,9 +26,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
-	"github.com/sineferro/roost/redfish/rfbody"
-	"github.com/sineferro/roost/wire"
+	"github.com/sineferro/libhootl/net/wire"
+	"github.com/sineferro/libhootl/redfish"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/controllertest"
 	"github.com/sineferro/tyto/view/fault"
@@ -310,7 +309,7 @@ func stalledAnswer(t *testing.T, lim Limits, req string, answer func(done func()
 	untilTaken(t, func() bool {
 		stalled := make(chan struct{})
 		ln := watchingOn(t)
-		addr = startedWith(t, &scripted{answer: answer(func() { close(stalled) })}, ln, clock.NewDriven(epoch), lim)
+		addr = serving(t, ln, &scripted{answer: answer(func() { close(stalled) })}, lim)
 		d := dialWatched(t, ln)
 		if !d.took(d.secure(t), req) {
 			return false
@@ -338,8 +337,7 @@ func TestServeGuards(t *testing.T) {
 		// A client that keeps reading, under a guard it never stalls past, gets the answer whole.
 		read := make(chan struct{})
 		steady := Limits{Conns: defaults.Conns, Guard: 5 * time.Second}
-		c2 := tlsDial(t, startedWith(t, &scripted{answer: big(func() { close(read) })}, listening(t), clock.NewDriven(epoch),
-			steady))
+		c2 := tlsDial(t, serving(t, listening(t), &scripted{answer: big(func() { close(read) })}, steady))
 		send(t, c2, "GET /x HTTP/1.1\r\n\r\n")
 		if _, body := readAnswer(t, bufio.NewReader(c2)); len(body) != 1024*len(part) {
 			t.Errorf("a steady client read %d bytes, want %d", len(body), 1024*len(part))
@@ -408,7 +406,7 @@ func TestServeGuards(t *testing.T) {
 	t.Run("a client that stalls before or during the handshake or a head is cut off", func(t *testing.T) {
 		untilTaken(t, func() bool {
 			ln := watchingOn(t)
-			startedWith(t, &scripted{answer: answer}, ln, clock.NewDriven(epoch), short)
+			serving(t, ln, &scripted{answer: answer}, short)
 			closedUnanswered(t, dialWatched(t, ln), "a client silent before its handshake")
 			half := dialWatched(t, ln)
 			if !half.took(half, "\x16\x03\x01") {
@@ -436,7 +434,7 @@ func TestServeGuards(t *testing.T) {
 		untilTaken(t, func() bool {
 			ctl := &scripted{answer: answer}
 			ln := watchingOn(t)
-			startedWith(t, ctl, ln, clock.NewDriven(epoch), short)
+			serving(t, ln, ctl, short)
 			stalling := dialWatched(t, ln)
 			stalled := stalling.secure(t)
 			if !stalling.took(stalled, "POST /a HTTP/1.1\r\nContent-Length: 10\r\n\r\nhi!") {
@@ -471,7 +469,7 @@ func TestServeGuards(t *testing.T) {
 		untilTaken(t, func() bool {
 			ctl := &held{scripted: scripted{answer: answer}, entered: make(chan struct{}), release: make(chan struct{})}
 			ln := watchingOn(t)
-			startedWith(t, ctl, ln, clock.NewDriven(epoch), short)
+			serving(t, ln, ctl, short)
 			release := sync.OnceFunc(func() { close(ctl.release) })
 			t.Cleanup(release)
 			holding := dialWatched(t, ln)
@@ -505,7 +503,7 @@ func TestServeGuards(t *testing.T) {
 	})
 	t.Run("connections over the cap are closed at once and the rest keep serving", func(t *testing.T) {
 		capped := Limits{Conns: 2, Guard: time.Hour}
-		addr := startedWith(t, &scripted{answer: answer}, listening(t), clock.NewDriven(epoch), capped)
+		addr := serving(t, listening(t), &scripted{answer: answer}, capped)
 		var kept []*tls.Conn
 		for range 2 {
 			c := tlsDial(t, addr)
@@ -581,7 +579,7 @@ func TestServeEnding(t *testing.T) {
 		l, _, ctx := listener(t)
 		ln := &handingBack{ending: l}
 		ctl := &scripted{answer: controller.Answer{Status: 200}}
-		if err := serve(ctx, ln, cert, ctl, nil, nil, clock.NewDriven(epoch), defaults, func() {}); err != nil {
+		if err := Serve(ctx, ln, cert, ctl, nil, nil, defaults, func() {}); err != nil {
 			t.Errorf("Serve = %v, want it ended cleanly", err)
 		}
 		if len(ln.back) != 1 || ln.back[0] != l.conn {
@@ -591,7 +589,7 @@ func TestServeEnding(t *testing.T) {
 	t.Run("one taken by a Serve that owns its listener is closed", func(t *testing.T) {
 		l, client, ctx := listener(t)
 		ctl := &scripted{answer: controller.Answer{Status: 200}}
-		if err := serve(ctx, l, cert, ctl, nil, nil, clock.NewDriven(epoch), defaults, func() {}); err != nil {
+		if err := Serve(ctx, l, cert, ctl, nil, nil, defaults, func() {}); err != nil {
 			t.Errorf("Serve = %v, want it ended cleanly", err)
 		}
 		if _, err := client.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
@@ -611,7 +609,7 @@ func TestServeAcceptErrors(t *testing.T) {
 		done := make(chan error, 1)
 		failNext := &failAfterFirst{recorded: ln}
 		go func() {
-			done <- serve(context.Background(), failNext, cert, ctl, nil, nil, clock.NewDriven(epoch), defaults, func() {})
+			done <- Serve(context.Background(), failNext, cert, ctl, nil, nil, defaults, func() {})
 		}()
 		c, err := net.Dial("tcp", ln.Addr().String())
 		if err != nil {
@@ -626,81 +624,32 @@ func TestServeAcceptErrors(t *testing.T) {
 			t.Errorf("the listener is still open after Serve returned")
 		}
 	})
-	t.Run("running out of descriptors is waited out on the clock serve is given, then serving goes on", func(t *testing.T) {
-		emfile := &net.OpError{Op: "accept", Net: "tcp", Err: os.NewSyscallError("accept", syscall.EMFILE)}
-		enfile := &net.OpError{Op: "accept", Net: "tcp", Err: os.NewSyscallError("accept", syscall.ENFILE)}
-		clk := clock.NewDriven(epoch)
-		addr := startedWith(t, &scripted{answer: controller.Answer{Status: 200, Body: []byte("ok")}},
-			listening(t, emfile, enfile, nil, emfile), clk, defaults)
-		// waited advances the clock by d once serve waits, and reports whether that wait is still running. Only a
-		// running wait is read here, since nothing else can arm a timer until it ends.
-		waited := func(d time.Duration) bool {
-			t.Helper()
-			if err := clk.BlockUntil(1, 10*time.Second); err != nil {
-				t.Fatal(err)
-			}
-			clk.Advance(d)
-			return clk.Waiters() > 0
-		}
-		if !waited(minBackoff - time.Nanosecond) {
-			t.Fatalf("the first wait is shorter than %v", minBackoff)
-		}
-		clk.Advance(time.Nanosecond)
-		if !waited(2*minBackoff - time.Nanosecond) {
-			t.Fatalf("the second wait is shorter than twice the first")
-		}
-		clk.Advance(time.Nanosecond)
-		ok := func(what string) {
-			t.Helper()
-			c := tlsDial(t, addr)
-			send(t, c, "GET /a HTTP/1.1\r\n\r\n")
-			if head, body := readAnswer(t, bufio.NewReader(c)); head[0] != "HTTP/1.1 200 OK" || body != "ok" {
-				t.Errorf("%s: the answer is %q %q, want 200 ok", what, head, body)
-			}
-		}
-		ok("after two transient errors")
-		if waited(minBackoff) {
-			t.Errorf("after an Accept succeeded, the next wait did not start again from %v", minBackoff)
-		}
-		ok("after the third transient error")
-	})
 	t.Run("a context that ends while descriptors are short ends Serve cleanly", func(t *testing.T) {
-		emfile := &net.OpError{Op: "accept", Net: "tcp", Err: os.NewSyscallError("accept", syscall.EMFILE)}
-		clk := clock.NewDriven(epoch)
-		ctx := &unwatched{Context: context.Background(), done: make(chan struct{})}
+		ctx, cancel := context.WithCancel(context.Background())
+		ln := &starved{Listener: listening(t), tried: make(chan struct{}, 1)}
 		done := make(chan error, 1)
-		go func() {
-			done <- serve(ctx, listening(t, emfile), cert, &scripted{}, nil, nil, clk, defaults, func() {})
-		}()
-		if err := clk.BlockUntil(1, 10*time.Second); err != nil {
-			t.Fatal(err)
-		}
-		close(ctx.done)
+		go func() { done <- Serve(ctx, ln, cert, &scripted{}, nil, nil, defaults, func() {}) }()
+		<-ln.tried
+		cancel()
 		if err := <-done; err != nil {
 			t.Errorf("Serve = %v, want nil once its context ended", err)
 		}
 	})
 }
 
-// unwatched is a context whose AfterFunc never runs: what Serve sees when it ends before the function it registered
-// has started.
-type unwatched struct {
-	context.Context
-	done chan struct{}
+// starved is a listener that always lacks a descriptor for the next connection.
+type starved struct {
+	net.Listener
+	tried chan struct{}
 }
 
-func (u *unwatched) Done() <-chan struct{} { return u.done }
-
-func (u *unwatched) Err() error {
+func (s *starved) Accept() (net.Conn, error) {
 	select {
-	case <-u.done:
-		return context.Canceled
+	case s.tried <- struct{}{}:
 	default:
-		return nil
 	}
+	return nil, syscall.EMFILE
 }
-
-func (*unwatched) AfterFunc(func()) func() bool { return func() bool { return true } }
 
 // failAfterFirst accepts one connection, then fails every Accept with errAccept.
 type failAfterFirst struct {
@@ -737,6 +686,18 @@ func TestCertificate(t *testing.T) {
 			string(leaf.RawIssuer) != string(leaf.RawSubject) {
 			t.Errorf("the certificate is not self-signed: %v", err)
 		}
+	}
+}
+
+func TestNoHTTP2(t *testing.T) {
+	c, err := tls.Dial("tcp", started(t, &scripted{answer: controller.Answer{Status: 200}}),
+		&tls.Config{InsecureSkipVerify: true, NextProtos: []string{"h2", "http/1.1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if got := c.ConnectionState().NegotiatedProtocol; got == "h2" {
+		t.Error("a client that offers HTTP/2 is given it")
 	}
 }
 
@@ -873,7 +834,7 @@ func (h *handedOver) requests() []controller.Request {
 
 // viewWrite is body as the shared parse reads it: what the view must hand over, or nil where it refuses.
 func viewWrite(body string) *controller.Write {
-	sets, ok := rfbody.Sets([]byte(body))
+	sets, ok := redfish.ReadPatch([]byte(body))
 	if !ok {
 		return nil
 	}
@@ -1133,6 +1094,7 @@ func getOn(t *testing.T, w io.Writer, path string) {
 }
 
 func TestServePanics(t *testing.T) {
+	t.Parallel()
 	cert, err := Certificate(epoch)
 	if err != nil {
 		t.Fatal(err)
@@ -1146,7 +1108,7 @@ func TestServePanics(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			done := make(chan error, 1)
 			go func() {
-				done <- serve(ctx, ln, cert, c, nil, nil, clock.NewDriven(epoch), defaults, func() {
+				done <- Serve(ctx, ln, cert, c, nil, nil, defaults, func() {
 					j.note("crashed")
 					crashed <- struct{}{}
 				})
@@ -1195,7 +1157,7 @@ func TestServePanics(t *testing.T) {
 		recovered := make(chan any, 1)
 		go func() {
 			defer func() { recovered <- recover() }()
-			_ = serve(context.Background(), ln, cert, ctl, nil, nil, clock.NewDriven(epoch), defaults, func() {})
+			_ = Serve(context.Background(), ln, cert, ctl, nil, nil, defaults, func() {})
 		}()
 		select {
 		case v := <-recovered:
@@ -1229,7 +1191,7 @@ func TestServePanics(t *testing.T) {
 				close(h.lingered)
 				recovered <- v
 			}()
-			_ = serve(context.Background(), ln, cert, h, nil, nil, clock.NewDriven(epoch), defaults, func() {})
+			_ = Serve(context.Background(), ln, cert, h, nil, nil, defaults, func() {})
 		}()
 		conn := tlsDial(t, ln.Addr().String())
 		getOn(t, conn, "/hold")
@@ -1247,7 +1209,7 @@ func TestServePanics(t *testing.T) {
 		c := &cancels{scripted: &scripted{answer: controller.Answer{Status: 200, Body: []byte("{}")}}, path: "/last",
 			end: cancel}
 		done := make(chan error, 1)
-		go func() { done <- serve(ctx, ln, cert, c, nil, nil, clock.NewDriven(epoch), defaults, func() {}) }()
+		go func() { done <- Serve(ctx, ln, cert, c, nil, nil, defaults, func() {}) }()
 		conn := tlsDial(t, ln.Addr().String())
 		getOn(t, conn, "/last")
 		getOn(t, conn, "/after")

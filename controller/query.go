@@ -17,12 +17,11 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/files/jsondoc"
+	"github.com/sineferro/libhootl/net/wire"
+	"github.com/sineferro/libhootl/redfish"
 	"github.com/sineferro/roost/platform/profile"
-	"github.com/sineferro/roost/redfish"
-	"github.com/sineferro/roost/redfish/rfbody"
-	"github.com/sineferro/roost/wire"
-	"github.com/sineferro/tyto/internal/nodeclock"
 )
 
 // Reader is what a controller reads of the whole capture, beyond the answers it owns, to answer a query.
@@ -49,7 +48,7 @@ type QueryAnswer struct {
 type Reads struct {
 	Queries profile.Queries
 	From    Reader
-	Bounds  rfbody.Bounds
+	Bounds  redfish.ExpandLimits
 	Bounded func() // called for an answer refused at Bounds or for want of a token
 	// Expanding holds a token for each answer to a query built at once, from before it is built until it is written,
 	// so that what they hold together stays bounded.
@@ -93,7 +92,7 @@ func (s *Sim) unreadQuery(ctx context.Context, r *Request) (Answer, bool) {
 		return Answer{}, false
 	}
 	if d := s.reads.Queries.AllAfter.V; d > 0 {
-		_ = nodeclock.Wait(ctx, s.clk, d)
+		_ = clock.Wait(ctx, s.clk, d)
 		if s.Down() {
 			return s.booting(r), true
 		}
@@ -217,7 +216,7 @@ func (s *Sim) read(ctx context.Context, r *Request, res Resource, pinned []strin
 			return answerOf(s.rendered(r.Path, c, view)), false
 		}
 	}
-	q, err := rfbody.ParseQuery(r.RawQuery)
+	q, err := redfish.ParseQuery(r.RawQuery)
 	switch {
 	case err != nil:
 		return s.queryRefusal(rd.Queries.Malformed.V, r, plain), false
@@ -230,7 +229,7 @@ func (s *Sim) read(ctx context.Context, r *Request, res Resource, pinned []strin
 	}
 	typ := ""
 	if !res.Defect {
-		typ = rfbody.TypeNamespace(res.Body)
+		typ = redfish.ResourceTypeOf(res.Body)
 	}
 	if r.RawQuery == "" && rd.Queries.PerPage[typ].V == 0 {
 		return plain, false
@@ -319,8 +318,8 @@ func (s *Sim) only(ctx context.Context, r *Request, res Resource, plain Answer, 
 	default:
 		return plain, false
 	}
-	members, err := redfish.Members(res.Body)
-	i := rfbody.Index(members, "Members")
+	members, err := jsondoc.Members(res.Body)
+	i := jsondoc.Index(members, "Members")
 	switch {
 	case err != nil:
 		return plain, false
@@ -328,12 +327,12 @@ func (s *Sim) only(ctx context.Context, r *Request, res Resource, plain Answer, 
 		return s.queryRefusal(rule.Refusal, r, plain), false
 	}
 	array := res.Body[members[i].Value.Start:members[i].Value.End]
-	spans, err := rfbody.Elements(array)
+	spans, err := jsondoc.Elements(array)
 	if err != nil || len(spans) != 1 {
 		return plain, false
 	}
 	member := array[spans[0].Start:spans[0].End]
-	path, ok := rfbody.Reference(member)
+	path, ok := redfish.Reference(member)
 	if !ok {
 		return s.derived(r.Path, plain, member), false
 	}
@@ -372,7 +371,7 @@ func (s *Sim) derived(path string, plain Answer, body []byte) Answer {
 
 // derive applies the parameters of q, each by its rule in the profile, to the resource res of type typ. A body the
 // readers refuse, a name given twice in it say, is answered as captured.
-func (s *Sim) derive(r *Request, res Resource, plain Answer, pinned []string, q rfbody.Query,
+func (s *Sim) derive(r *Request, res Resource, plain Answer, pinned []string, q redfish.Query,
 	typ string, view View) Answer {
 	rules := s.reads.Queries
 	ex := expansion(rules, typ)
@@ -391,11 +390,11 @@ func (s *Sim) derive(r *Request, res Resource, plain Answer, pinned []string, q 
 	if windowed && q.Top != nil && ts.Most > 0 && *q.Top > ts.Most {
 		return s.queryRefusal(rules.Range.V, r, plain)
 	}
-	members, err := redfish.Members(res.Body)
+	members, err := jsondoc.Members(res.Body)
 	if err != nil {
 		return plain
 	}
-	if windowed && rfbody.Index(members, "Members") < 0 {
+	if windowed && jsondoc.Index(members, "Members") < 0 {
 		return s.queryRefusal(ts.Refusal, r, plain)
 	}
 	body, applied, next := res.Body, windowed, -1 // next is where the next page starts, or -1 for none
@@ -433,7 +432,7 @@ func (s *Sim) derive(r *Request, res Resource, plain Answer, pinned []string, q 
 }
 
 // expanded is the answer to the expand e of body, a resource of type typ, written in parts.
-func (s *Sim) expanded(r *Request, plain Answer, body []byte, e rfbody.Expand, typ string, ex profile.Expansion,
+func (s *Sim) expanded(r *Request, plain Answer, body []byte, e redfish.Expand, typ string, ex profile.Expansion,
 	view View) Answer {
 	if ex.Checked && !s.checked(typ) {
 		return s.queryRefusal(ex.Refusal, r, plain)
@@ -443,7 +442,7 @@ func (s *Sim) expanded(r *Request, plain Answer, body []byte, e rfbody.Expand, t
 	}
 	parts, inlined, err := s.inline(body, e, typ, ex.Checked, view)
 	switch {
-	case errors.Is(err, rfbody.ErrBounds):
+	case errors.Is(err, redfish.ErrExpandLimit):
 		s.reads.Bounded()
 		return s.queryRefusal(ex.Refusal, r, plain)
 	case errors.Is(err, errUnresolved):
@@ -490,11 +489,11 @@ func (s *Sim) takeToken(ctx context.Context) (func(), bool) {
 // reference taken must name a captured object. Where there is a view each body inlined is as the pins and then
 // the machine as of view make it, and pinned says whether a pin applied to any; a resource a relay owns is inlined
 // in that relay's not-ready form while it is shut.
-func (s *Sim) inline(body []byte, e rfbody.Expand, typ string, checked bool, view View) (parts [][]byte,
+func (s *Sim) inline(body []byte, e redfish.Expand, typ string, checked bool, view View) (parts [][]byte,
 	pinned bool, err error) {
 	rd := s.reads
 	unresolved, shown := false, view.Machine != nil
-	parts, err = rfbody.InlineAt(body, e, func(path string, _ int) ([]byte, int, bool) {
+	parts, err = redfish.Inline(body, e, func(path string, _ int) ([]byte, int, bool) {
 		rl := s.relayOf(path)
 		if shown && rl != nil && !rl.Open(view.Machine) {
 			return s.notReady(rl, view.Machine).Body, 0, true
@@ -512,7 +511,7 @@ func (s *Sim) inline(body []byte, e rfbody.Expand, typ string, checked bool, vie
 			pinned = pinned || len(touched) > 0
 		}
 		switch {
-		case checked && (!ok || !rfbody.Object(res.Body)):
+		case checked && (!ok || !jsondoc.IsObject(res.Body)):
 			unresolved = true
 			return nil, 0, false
 		case !ok:
@@ -533,7 +532,7 @@ func (s *Sim) inline(body []byte, e rfbody.Expand, typ string, checked bool, vie
 // names: the member it lies in, or a path within that member that holds it or that it holds. Annotations of the
 // resource are always taken.
 func selects(names []string, paths bool, pointer string) bool {
-	tokens, ok := redfish.Tokens(pointer)
+	tokens, ok := jsondoc.Tokens(pointer)
 	if !ok || len(tokens) == 0 {
 		return false
 	}
@@ -573,16 +572,16 @@ func (s *Sim) rebuilt(typ string) bool {
 	held := 0
 	for _, c := range s.reads.From.Expands() {
 		res, ok := s.reads.From.Resource(c.Path)
-		q, err := rfbody.ParseQuery(c.Query)
-		if !ok || res.Defect || c.Answer.Status/100 != 2 || rfbody.TypeNamespace(res.Body) != typ || err != nil ||
+		q, err := redfish.ParseQuery(c.Query)
+		if !ok || res.Defect || c.Answer.Status/100 != 2 || redfish.ResourceTypeOf(res.Body) != typ || err != nil ||
 			q.Expand == nil {
 			continue
 		}
 		parts, _, err := s.inline(res.Body, *q.Expand, typ, true, View{}) // the bodies as captured, as the expand was
-		if errors.Is(err, rfbody.ErrBounds) {
+		if errors.Is(err, redfish.ErrExpandLimit) {
 			s.reads.Bounded()
 		}
-		if err != nil || !rfbody.Reproduces(slices.Concat(parts...), c.Answer.Body) {
+		if err != nil || !reproduces(slices.Concat(parts...), c.Answer.Body) {
 			return false
 		}
 		held++
@@ -595,14 +594,14 @@ func (s *Sim) rebuilt(typ string) bool {
 // it pages the collection, those left out as of view left out of them. It gives where the next page starts when the
 // page size left members out, else -1, and whether it changed the body or took a window. A skip past the end of a
 // paged collection leaves its last member.
-func (s *Sim) window(r *Request, body []byte, members []redfish.Entry, q rfbody.Query, windowed bool,
+func (s *Sim) window(r *Request, body []byte, members []jsondoc.Member, q redfish.Query, windowed bool,
 	page int, view View) ([]byte, int, bool) {
-	i := rfbody.Index(members, "Members")
+	i := jsondoc.Index(members, "Members")
 	if i < 0 {
 		return body, -1, false
 	}
 	array := members[i].Value
-	spans, err := rfbody.Elements(body[array.Start:array.End])
+	spans, err := jsondoc.Elements(body[array.Start:array.End])
 	if err != nil || len(spans) == 0 {
 		return body, -1, false
 	}
@@ -610,7 +609,7 @@ func (s *Sim) window(r *Request, body []byte, members []redfish.Entry, q rfbody.
 	for k, sp := range spans {
 		items[k] = body[array.Start+sp.Start : array.Start+sp.End]
 	}
-	if l := rfbody.Index(members, linkName); windowed && l >= 0 {
+	if l := jsondoc.Index(members, linkName); windowed && l >= 0 {
 		// The link counts the members captured before it, those the binding left out of this page among them.
 		before := len(items)
 		if c, ok := s.src.Captured(r.Path); ok && s.binding != nil && s.binding.Drops {
@@ -680,7 +679,7 @@ func (s *Sim) pages(path, own string, link []byte, items [][]byte, before int) [
 			break
 		}
 		target, raw, _ := strings.Cut(tok.String(), "?")
-		q, err := rfbody.ParseQuery(raw)
+		q, err := redfish.ParseQuery(raw)
 		if strings.TrimSuffix(target, "/") != strings.TrimSuffix(own, "/") || err != nil || q.Skip == nil ||
 			*q.Skip != before || strings.Contains(raw, "&") {
 			break
@@ -726,7 +725,7 @@ func (s *Sim) chain(path string) ([][]byte, bool) {
 
 // own is the path a collection names itself by, which its next-page link starts with.
 func own(body []byte, path string) string {
-	if f, err := rfbody.Fields(body, "/@odata.id"); err == nil && f["/@odata.id"].Count == 1 &&
+	if f, err := jsondoc.Fields(body, "/@odata.id"); err == nil && f["/@odata.id"].Count == 1 &&
 		strings.HasPrefix(f["/@odata.id"].Text, "/") {
 		return f["/@odata.id"].Text
 	}
@@ -736,7 +735,7 @@ func own(body []byte, path string) string {
 // linked is body with a nextLink to the page of the collection at path that starts at member next, in place of the
 // one it holds or else after its count or, without one, after its Members.
 func linked(body []byte, path string, next int) []byte {
-	members, err := redfish.Members(body)
+	members, err := jsondoc.Members(body)
 	if err != nil {
 		return body
 	}
@@ -744,13 +743,13 @@ func linked(body []byte, path string, next int) []byte {
 	if err != nil {
 		return body
 	}
-	if i := rfbody.Index(members, linkName); i >= 0 {
+	if i := jsondoc.Index(members, linkName); i >= 0 {
 		v := members[i].Value
 		return slices.Concat(body[:v.Start], link, body[v.End:])
 	}
-	i := rfbody.Index(members, "Members@odata.count")
+	i := jsondoc.Index(members, "Members@odata.count")
 	if i < 0 {
-		i = rfbody.Index(members, "Members")
+		i = jsondoc.Index(members, "Members")
 	}
 	if i < 0 {
 		return body
@@ -761,8 +760,8 @@ func linked(body []byte, path string, next int) []byte {
 
 // withoutMember is body without its top-level member name, where it has one, and the comma that set it off.
 func withoutMember(body []byte, name string) []byte {
-	members, err := redfish.Members(body)
-	i := rfbody.Index(members, name)
+	members, err := jsondoc.Members(body)
+	i := jsondoc.Index(members, name)
 	if err != nil || i < 0 {
 		return body
 	}
@@ -785,7 +784,7 @@ func selected(body []byte, names []string, paths, top bool) ([]byte, error) {
 		return nil, err
 	}
 	if _, err := dec.ReadToken(); err != io.EOF {
-		return nil, redfish.ErrShape
+		return nil, jsondoc.ErrShape
 	}
 	return out, nil
 }
@@ -819,14 +818,14 @@ func selectionOf(names []string, paths bool) *selection {
 // pick reads the object dec is at, within body, as what sel keeps of it, and at the top its @odata members too.
 func pick(dec *jsontext.Decoder, body []byte, sel *selection, top bool) ([]byte, error) {
 	if tok, err := dec.ReadToken(); err != nil || tok.Kind() != '{' {
-		return nil, redfish.ErrShape
+		return nil, jsondoc.ErrShape
 	}
 	out := []byte{'{'}
 	for dec.PeekKind() != '}' {
 		before := int(dec.InputOffset())
 		tok, err := dec.ReadToken()
 		if err != nil {
-			return nil, redfish.ErrShape
+			return nil, jsondoc.ErrShape
 		}
 		keyEnd := int(dec.InputOffset())
 		key := body[before+bytes.IndexByte(body[before:keyEnd], '"') : keyEnd]
@@ -836,7 +835,7 @@ func pick(dec *jsontext.Decoder, body []byte, sel *selection, top bool) ([]byte,
 		case sel.whole[name] || top && strings.HasPrefix(name, "@odata."):
 			raw, err := dec.ReadValue()
 			if err != nil {
-				return nil, redfish.ErrShape
+				return nil, jsondoc.ErrShape
 			}
 			end := int(dec.InputOffset())
 			v = body[end-len(raw) : end]
@@ -849,7 +848,7 @@ func pick(dec *jsontext.Decoder, body []byte, sel *selection, top bool) ([]byte,
 			}
 		default:
 			if err := dec.SkipValue(); err != nil {
-				return nil, redfish.ErrShape
+				return nil, jsondoc.ErrShape
 			}
 			continue
 		}
@@ -861,7 +860,7 @@ func pick(dec *jsontext.Decoder, body []byte, sel *selection, top bool) ([]byte,
 		out = append(out, v...)
 	}
 	if _, err := dec.ReadToken(); err != nil {
-		return nil, redfish.ErrShape
+		return nil, jsondoc.ErrShape
 	}
 	return append(out, '}'), nil
 }

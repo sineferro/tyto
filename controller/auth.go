@@ -13,9 +13,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/sineferro/libhootl/files/jsondoc"
+	"github.com/sineferro/libhootl/net/rmcp"
 	"github.com/sineferro/roost/platform/profile"
-	"github.com/sineferro/roost/redfish"
-	"github.com/sineferro/tyto/internal/rmcp"
 )
 
 const (
@@ -135,7 +135,7 @@ func parseLogin(body []byte) (user, password string, ok bool) {
 	if len(body) > maxLogin {
 		return "", "", false
 	}
-	ms, err := redfish.Members(body)
+	ms, err := jsondoc.Members(body)
 	if err != nil {
 		return "", "", false
 	}
@@ -145,7 +145,7 @@ func parseLogin(body []byte) (user, password string, ok bool) {
 		case "Id", "Token":
 		case "UserName", "Password":
 			var s string
-			if redfish.Strict(body[m.Value.Start:m.Value.End], maxLogin, &s) != nil || !credential(s) {
+			if jsondoc.Decode(body[m.Value.Start:m.Value.End], &s) != nil || !credential(s) {
 				return "", "", false
 			}
 			got[m.Name] = s

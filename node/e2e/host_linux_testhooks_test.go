@@ -20,9 +20,9 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/sys/unix"
-
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 	"github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
@@ -36,7 +36,7 @@ import (
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/testing/guest"
 	"github.com/sineferro/tyto/testing/guest/agent"
-	"github.com/sineferro/tyto/testing/ipmiclient"
+	"golang.org/x/sys/unix"
 )
 
 // The journeys of a host run by a real program, a guest of our own in it. They need TYTO_TEST_QEMU to name the program:
@@ -113,6 +113,8 @@ func (c *console) write(b []byte) {
 		}
 		if kind, args, ok := agent.Parse(line); ok {
 			c.reports = append(c.reports, report{kind: kind, args: args})
+		} else if strings.Contains(line, "Dazed and confused") { // the last line that the kernel writes of an NMI
+			c.reports = append(c.reports, report{kind: kernelNMI})
 		}
 	}
 	close(c.more)
@@ -125,6 +127,9 @@ func (c *console) firmware() string {
 	defer c.mu.Unlock()
 	return c.started
 }
+
+// kernelNMI is the kind of the report that the guest's kernel has written all it has to say of an NMI. No agent reports it.
+const kernelNMI = "kernel's nmi"
 
 // wait is the arguments of the next report of kind that no wait has taken.
 func (c *console) wait(kind string) []string {
@@ -619,13 +624,13 @@ func (h *hosted) chassis(command uint8, data ...byte) []byte {
 	at := h.n.IPMIAddr()
 	conn, err := net.Dial(at.Network(), at.String())
 	testkit.Must(h.t, err)
-	c := ipmiclient.New(conn, clock.NewDriven(time.Unix(0, 0)), []byte("console"))
+	c := rmcptest.New(conn, clock.NewDriven(time.Unix(0, 0)), []byte("console"))
 	c.Fence = true
 	ctx, cancel := context.WithTimeout(h.t.Context(), failsafe)
 	defer cancel()
 	defer c.Close()
-	suite, _ := ipmi.LookupSuite(17)
-	s, err := c.Login(ctx, ipmiclient.Login{Suite: suite, Role: 0x15, User: h.account.UserName, Password: h.account.Password})
+	suite, _ := rmcp.LookupSuite(17)
+	s, err := c.Login(ctx, rmcptest.Login{Suite: suite, Role: 0x15, User: h.account.UserName, Password: h.account.Password})
 	if err != nil {
 		h.t.Fatalf("the IPMI login: %v", err)
 	}

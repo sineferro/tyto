@@ -12,12 +12,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/node/blueprint"
 	"github.com/sineferro/tyto/operator"
-	"github.com/sineferro/tyto/testing/ipmiclient"
 )
 
 // The commands of the event log, and where the counted machine shows the log and the controller's clock.
@@ -52,7 +52,7 @@ type selInfo struct {
 	support       byte
 }
 
-func (l *lan) logInfo(s *ipmiclient.Session) selInfo {
+func (l *lan) logInfo(s *rmcptest.Session) selInfo {
 	l.T.Helper()
 	b := l.Answers("the log", s, 0, storageFn, getLogInfo)
 	if len(b) != 14 || b[0] != 0x51 || b[3] != 0xff || b[4] != 0xff {
@@ -77,7 +77,7 @@ func TestIPMIEventLog(t *testing.T) {
 	t.Run("T-IPMI-042", func(t *testing.T) {
 		t.Parallel()
 		const event = "eeee02aaaaaaaa20000412406f01ffff"
-		full := func(t *testing.T, changes ...machines.Change) (*replay, *lan, *ipmiclient.Session) {
+		full := func(t *testing.T, changes ...machines.Change) (*replay, *lan, *rmcptest.Session) {
 			r := modelServed(t, levelRig(t, "counted", changes...))
 			l := lanOf(t, r)
 			s := l.Operates()

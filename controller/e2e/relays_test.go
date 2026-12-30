@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/redfish"
 	"github.com/sineferro/roost/platform/profile"
-	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
@@ -156,7 +156,7 @@ func TestRelaysExpandDepth(t *testing.T) {
 	}
 	r := reader{bodies: bodies}
 	expand := func(a, b *answering) string {
-		reads := controller.WithQueries(controller.Reads{From: r, Bounds: rfbody.Bounds{Bodies: 64, Bytes: 1 << 20},
+		reads := controller.WithQueries(controller.Reads{From: r, Bounds: redfish.ExpandLimits{Bodies: 64, Bytes: 1 << 20},
 			Bounded: func() {}, Queries: profile.Queries{Expand: map[string]profile.Value[profile.Expansion]{
 				"": {V: profile.Expansion{Levels: 3}}}}})
 		s, _ := twoRelays(t, a, b, bodies, reads)

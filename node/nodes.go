@@ -13,7 +13,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/start/admission"
 	"github.com/sineferro/roost/start/importer"
 	"github.com/sineferro/tyto/ingest/recorded"
@@ -80,14 +80,14 @@ func Bind(r *admission.Resolved, cfg Config, reps Replicas, clk clock.Clock) ([]
 		addrs := []struct {
 			of string
 			at *string
-		}{{RedfishListener, &c.RedfishAddr}, {AdminListener, &c.AdminAddr}, {IPMIListener, &c.IPMIAddr}}
+		}{{RedfishListener, &c.RedfishAddr}, {AdminListener, &c.Admin.Address}, {IPMIListener, &c.IPMIAddr}}
 		if !wantsIPMI(r, cfg) {
 			addrs = addrs[:2]
 		}
 		for _, a := range addrs {
 			var err error
 			if *a.at, err = nth(*a.at, i+1); errors.Is(err, ErrListen) {
-				return nil, &ListenError{a.of}
+				return nil, &ListenError{Listener: a.of}
 			} else if err != nil {
 				return nil, err
 			}
@@ -103,6 +103,9 @@ func Bind(r *admission.Resolved, cfg Config, reps Replicas, clk clock.Clock) ([]
 	nodes, err := built(r, cfgs, clk)
 	for _, n := range nodes {
 		if err == nil {
+			if n != nodes[0] {
+				n.first = nodes[0]
+			}
 			err = ofStated(n.index, n.open(clk))
 		}
 	}

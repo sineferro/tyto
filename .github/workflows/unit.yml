@@ -45,7 +45,6 @@ jobs:
             > "$RUNNER_TEMP/procs.go"
           echo "nproc $(nproc), GOMAXPROCS $(go run "$RUNNER_TEMP/procs.go")"
           make test COUNT=1 JSONDIR=timings
-          make reaper COUNT=1
       - name: gate cases, from the tagged pass
         run: make gate-ci FROM=timings/test-hooks.json
       # Every test's events, kept so that test times can be studied across runs: from a pull request too, where a slower
@@ -56,3 +55,15 @@ jobs:
           name: test-timings
           path: timings/
           retention-days: 14
+  # The tests that run QEMU, once more under the reaper of the systems that are not Linux: beside the rest.
+  reaper:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            Makefile
+      - run: make reaper COUNT=1

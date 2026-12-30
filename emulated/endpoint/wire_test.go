@@ -10,7 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/testing/await"
 	"github.com/sineferro/tyto/emulated/mctp"
 	"github.com/sineferro/tyto/emulated/pldm"
 )
@@ -57,13 +58,8 @@ func (b *bus) dial(context.Context) (net.Conn, error) {
 func (b *bus) sent(t *testing.T) (out [][2]byte) {
 	t.Helper()
 	for {
-		select {
-		case r := <-b.got:
-			if out = append(out, r); r[0] == 'p' {
-				return out
-			}
-		case <-time.After(10 * time.Second):
-			t.Fatalf("no stop after %v", out)
+		if out = append(out, await.Within(t, b.got, "the stop")); out[len(out)-1][0] == 'p' {
+			return out
 		}
 	}
 }
@@ -198,13 +194,7 @@ func TestWire(t *testing.T) {
 			defer func() { cancel(); <-done }()
 			next := func() []byte {
 				t.Helper()
-				select {
-				case f := <-sends:
-					return f
-				case <-time.After(10 * time.Second):
-					t.Fatal("nothing was sent")
-				}
-				return nil
+				return await.Within(t, sends, "what is sent")
 			}
 			u.inst++
 			u.deliverQueued(u.msg(mctp.TypePLDM, request(u.inst, pldm.TypeUpdate, pldm.CmdUpdateComponent,

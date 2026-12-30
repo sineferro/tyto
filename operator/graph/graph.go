@@ -8,47 +8,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"iter"
-	"regexp"
 	"slices"
-	"strings"
 	"sync"
-	"sync/atomic"
-	"unicode"
 
-	"github.com/graph-gophers/graphql-go"
-	wrong "github.com/graph-gophers/graphql-go/errors"
-	"github.com/graph-gophers/graphql-go/trace/noop"
-
+	"github.com/sineferro/libhootl/api/gqlguard"
 	"github.com/sineferro/tyto/operator"
-)
-
-// The limits of a question.
-const (
-	// maxDepth lets the question pass by which clients read a schema, which has 15.
-	maxDepth = 16
-	// maxVisits is of parts, keys, places and texts of lists, each as often as the question comes by it.
-	maxVisits = 30_000
-	// maxAnswer is about the bytes of an answer: the machine's own texts in it, and fieldSize for each field. The free names of
-	// a visit could otherwise have each long path of a large machine many times over.
-	maxAnswer = 2 << 20
-	fieldSize = 16
-	// maxFields is what a question names, with its fragments written out wherever they are used.
-	maxFields = 1000
-	// maxDefinitions is of operations and fragments. The library looks at what a fragment has again for each operation that comes
-	// to it, and only then counts anything.
-	maxDefinitions = 16
-	// maxName is of bytes, and longer than any name of the schema or of a client's making.
-	maxName = 255
-	// freeNames is how many colons a question has for nothing. Each may give a field another name, by which it is answered once
-	// more, at every part that has it. So with each so many of them a visit counts for one more.
-	freeNames = 16
-	// freeLetters is how many letters names have for nothing beyond the usualName first ones of each. They are in the answer at
-	// every part, so with each so many of them too a visit counts for one more.
-	freeLetters = 64
-	usualName   = 20
-	// maxTold is how many mistakes of a question are told.
-	maxTold = 10
 )
 
 // Machine is a node's machine as a question finds it, all of one life and one instant.
@@ -67,152 +31,25 @@ type Machine struct {
 }
 
 // parsed is the schema. The first question of the process makes it, and it knows nothing of any node.
-var parsed = sync.OnceValue(func() *graphql.Schema {
-	return graphql.MustParseSchema(Schema(), &root{}, graphql.UseStringDescriptions(), graphql.MaxDepth(maxDepth),
-		graphql.MaxSelections(maxFields), graphql.DisableFieldSelections(), graphql.Tracer(counting{}),
-		graphql.MaxParallelism(1), // the walk waits for nothing, and shares the processors with what keeps the node's time
-		graphql.Logger(quiet{}), graphql.PanicHandler(quiet{}))
-})
+var parsed = sync.OnceValue(func() *gqlguard.Schema { return gqlguard.New(Schema(), &root{}, maxAnswer) })
 
-type asked struct{}
+// maxAnswer is about how many bytes an answer may have.
+const maxAnswer = 2 << 20
 
 // Ask answers a question about m. operation is the one to answer of several, "" for the only one. Its errors are
-// operator.Mistakes, operator.ErrDeep, operator.ErrMuch and that of ctx.
+// those of gqlguard, but that a fault goes on as the panic that it was.
 func Ask(ctx context.Context, m Machine, text, operation string, variables map[string]any) (json.RawMessage, error) {
-	if definitions(text) > maxDefinitions || dear(text, variables) {
-		return nil, operator.ErrMuch
+	data, err := parsed().Ask(ctx, func(b *gqlguard.Budget) any { return about(m, b) }, text, operation, variables)
+	if f, is := errors.AsType[gqlguard.Fault](err); is {
+		panic(f.Of)
 	}
-	ctx, refuse := context.WithCancelCause(ctx)
-	defer refuse(nil)
-	answer := exec(context.WithValue(ctx, asked{}, about(m, text, refuse)), text, operation, variables)
-	if err := context.Cause(ctx); err != nil {
-		return nil, err
-	}
-	if err := why(answer.Errors); err != nil {
-		return nil, err
-	}
-	return answer.Data, nil
-}
-
-// exec has the library answer. It panics for some texts that are no GraphQL, as one with an escape that Go does not know. A panic
-// of a resolver does not come this way: quiet takes it.
-func exec(ctx context.Context, text, operation string, variables map[string]any) (answer *graphql.Response) {
-	s := parsed()
-	defer func() {
-		if recover() != nil {
-			answer = &graphql.Response{Errors: []*wrong.QueryError{wrong.Errorf("the question cannot be read")}}
-		}
-	}()
-	return s.Exec(ctx, text, operation, variables)
-}
-
-// aside is what of a question is not its structure: texts and comments. For the library a text that a quote follows at once opens
-// a block, whatever is in it.
-var aside = regexp.MustCompile(`"(?:[^"\\\n]|\\.)*"(?:"(?s:\\"""|.)*?(?:"""|\z))?|#[^\r\n]*`)
-
-// definitions is how many operations and fragments a question has: the braces that nothing is around.
-func definitions(text string) int {
-	n, depth := 0, 0
-	for _, r := range aside.ReplaceAllString(text, " ") {
-		switch r {
-		case '{', '(', '[':
-			if r == '{' && depth == 0 {
-				n++
-			}
-			depth++
-		case '}', ')', ']':
-			depth--
-		}
-	}
-	return n
-}
-
-// dear is whether the library would take long to check a question, which nothing stops once it has begun, not even that the
-// client leaves. For each operation it looks at each use of a variable or a fragment and at each list, of a type too, and for
-// each of those at what is in the variables. It writes long names into the mistakes that it finds, again for each.
-func dear(text string, variables map[string]any) bool {
-	bare := aside.ReplaceAllString(text, " ")
-	for name := range names(bare) {
-		if len(name) > maxName {
-			return true
-		}
-	}
-	uses := strings.Count(bare, "$") + strings.Count(bare, "...")
-	looks := uses + strings.Count(bare, "[")
-	return looks*definitions(text) > maxFields ||
-		looks*values(variables)+uses*strings.Count(text, `"`)/2 > maxVisits
-}
-
-// values is how many values v is, with those within it.
-func values(v any) int {
-	n := 1
-	switch v := v.(type) {
-	case []any:
-		for _, in := range v {
-			n += values(in)
-		}
-	case map[string]any:
-		for _, in := range v {
-			n += values(in)
-		}
-	}
-	return n
-}
-
-// names is the names and the numbers of a text.
-func names(text string) iter.Seq[string] {
-	return strings.FieldsFuncSeq(text, func(r rune) bool {
-		return r != '_' && !unicode.IsLetter(r) && !unicode.IsDigit(r)
-	})
-}
-
-// weight is what a visit counts in a question.
-func weight(text string) int64 {
-	text = aside.ReplaceAllString(text, " ") // the keys of a machine have colons
-	long := 0
-	for name := range names(text) {
-		long += max(0, len(name)-usualName)
-	}
-	return 1 + int64(strings.Count(text, ":")/freeNames+long/freeLetters)
-}
-
-// why is the error for those of an answer. A fault of this package goes on as the panic that it was.
-func why(errs []*wrong.QueryError) error {
-	var all operator.Mistakes
-	for _, e := range errs {
-		if f, is := errors.AsType[fault](e.Err); is {
-			panic(f.of)
-		}
-		switch {
-		case e.Rule == "MaxDepthExceeded":
-			return operator.ErrDeep
-		case e.Rule == "OverlapValidationLimitExceeded", errors.Is(e.Err, graphql.ErrTooManySelections):
-			return operator.ErrMuch
-		}
-		if e.Message == "graphql-ws protocol header is missing" { // which is of another way to ask
-			e.Message = "no subscriptions are offered by the schema"
-		}
-		m := operator.Mistake{Message: e.Message}
-		for _, at := range e.Locations {
-			m.Locations = append(m.Locations, operator.Location(at))
-		}
-		if all = append(all, m); len(all) == maxTold {
-			break
-		}
-	}
-	if all == nil {
-		return nil
-	}
-	return all
+	return data, err
 }
 
 // question is one that is being answered.
 type question struct {
 	Machine
-	each   int64 // what a visit counts
-	left   atomic.Int64
-	room   atomic.Int64 // in the answer
-	refuse context.CancelCauseFunc
+	*gqlguard.Budget
 
 	computers, controllers, components, sources, signals func() map[string][]int // each by its own name
 	wired, relayed, bodied                               func() map[string][]int // by computer, the one before and part
@@ -272,9 +109,9 @@ func lazily[A any](rows []A, name func(*A) string) func() map[string][]int {
 	return sync.OnceValue(func() map[string][]int { return by(rows, name) })
 }
 
-func about(m Machine, text string, refuse context.CancelCauseFunc) *question {
+func about(m Machine, b *gqlguard.Budget) *question {
 	s := &m.Structure
-	q := &question{Machine: m, refuse: refuse, each: weight(text),
+	q := &question{Machine: m, Budget: b,
 		computers:   lazily(s.Computers, func(c *operator.StructureComputer) string { return c.Computer }),
 		controllers: lazily(s.Controllers, func(c *operator.StructureController) string { return c.Controller }),
 		components:  lazily(s.Components, func(c *operator.StructureComponent) string { return c.Component }),
@@ -311,8 +148,6 @@ func about(m Machine, text string, refuse context.CancelCauseFunc) *question {
 		numbers:  sync.OnceValue(func() *numbers { return waysTo(m.Numbers()) }),
 		bodied:   lazily(s.Controllers, func(c *operator.StructureController) string { return c.Component }),
 	}
-	q.left.Store(maxVisits)
-	q.room.Store(maxAnswer)
 	return q
 }
 
@@ -335,39 +170,18 @@ func ways(p operator.MachinePresentation) *shown {
 	return s
 }
 
-// visit counts n parts, and says whether the question may have them. Once it may not, nothing more is answered.
-func (q *question) visit(n int) bool {
-	if q.left.Add(-q.each*int64(n)) >= 0 {
-		return true
-	}
-	q.refuse(operator.ErrMuch)
-	return false
-}
-
-// text is s, counted into the answer.
-func (q *question) text(s string) string {
-	q.fill(len(s))
-	return s
-}
-
-func (q *question) fill(n int) {
-	if q.room.Add(-int64(n)) < 0 {
-		q.refuse(operator.ErrMuch)
-	}
-}
-
 // maybe is text of what may not be known.
 func (q *question) maybe(s string) *string {
 	if s == "" {
 		return nil
 	}
-	return new(q.text(s))
+	return new(q.Text(s))
 }
 
 // one is the row of a name, nil where there is none.
 func one[A any](q *question, all map[string][]int, name string, as func(int) *A) *A {
 	is := all[name]
-	if len(is) == 0 || !q.visit(1) {
+	if len(is) == 0 || !q.Visit(1) {
 		return nil
 	}
 	return as(is[0])
@@ -375,7 +189,7 @@ func one[A any](q *question, all map[string][]int, name string, as func(int) *A)
 
 // list is the rows at those places. It is counted before any of it is made.
 func list[A any](q *question, all []int, as func(int) *A) []*A {
-	if !q.visit(len(all)) {
+	if !q.Visit(len(all)) {
 		return nil
 	}
 	are := make([]*A, len(all))
@@ -387,7 +201,7 @@ func list[A any](q *question, all []int, as func(int) *A) []*A {
 
 // some is the rows from 0 to n that keep takes, or all without one. Those that it leaves out were looked at, and count.
 func some[A any](q *question, n int, keep func(int) bool, as func(int) *A) []*A {
-	if !q.visit(n) {
+	if !q.Visit(n) {
 		return nil
 	}
 	are := []*A{}
@@ -400,37 +214,11 @@ func some[A any](q *question, n int, keep func(int) bool, as func(int) *A) []*A 
 }
 
 func (q *question) texts(all []string) []string {
-	if !q.visit(len(all)) {
+	if !q.Visit(len(all)) {
 		return nil
 	}
 	for _, s := range all {
-		q.text(s)
+		q.Text(s)
 	}
 	return slices.Concat([]string{}, all)
-}
-
-// counting counts every field into the answer, and as visits those that are asked of the schema itself, which no type here gives.
-type counting struct{ noop.Tracer }
-
-func (c counting) TraceField(ctx context.Context, _, of, _ string, _ bool, _ map[string]any) (context.Context,
-	func(*wrong.QueryError)) {
-	q := ctx.Value(asked{}).(*question)
-	q.fill(fieldSize)
-	if strings.HasPrefix(of, "__") {
-		q.visit(1)
-	}
-	return ctx, func(*wrong.QueryError) {}
-}
-
-// fault is a panic of a resolver.
-type fault struct{ of any }
-
-func (fault) Error() string { return "graph: a fault" }
-
-// quiet leaves it to Ask to tell of a panic.
-type quiet struct{}
-
-func (quiet) LogPanic(context.Context, any) {}
-func (quiet) MakePanicError(_ context.Context, of any) *wrong.QueryError {
-	return &wrong.QueryError{Err: fault{of}}
 }

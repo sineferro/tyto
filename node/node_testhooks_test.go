@@ -21,7 +21,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/api/endpoint"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/platform/statekey"
@@ -373,9 +374,9 @@ func bootStart(t *testing.T, dir string, at time.Time) (*Node, error) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	n, err := New(res, Config{RedfishAddr: testkit.Loopback(), AdminAddr: testkit.Loopback(),
-		IPMIAddr: testkit.Loopback(), AdminToken: adminSecret,
-		Accounts: []controller.Account{replayAccount}, Seed: []byte("settle")}, clock.NewDriven(at))
+	n, err := New(res, Config{RedfishAddr: testkit.Loopback(),
+		Admin:    endpoint.Config{Address: testkit.Loopback(), Token: adminSecret},
+		IPMIAddr: testkit.Loopback(), Accounts: []controller.Account{replayAccount}, Seed: []byte("settle")}, clock.NewDriven(at))
 	if err == nil {
 		t.Cleanup(func() { n.Close() })
 	}
@@ -573,9 +574,10 @@ func startedOn(t *testing.T, dir string, req admission.Request) string {
 	res, err := admitted.Resolved(dir, req)
 	var n *Node
 	if err == nil {
-		n, err = New(res, Config{RedfishAddr: testkit.Loopback(), AdminAddr: testkit.Loopback(),
-			IPMIAddr: testkit.Loopback(), AdminToken: adminSecret,
-			Accounts: []controller.Account{replayAccount}, Seed: []byte("start")}, clock.NewDriven(epoch))
+		n, err = New(res, Config{RedfishAddr: testkit.Loopback(),
+			Admin:    endpoint.Config{Address: testkit.Loopback(), Token: adminSecret},
+			IPMIAddr: testkit.Loopback(), Accounts: []controller.Account{replayAccount}, Seed: []byte("start")},
+			clock.NewDriven(epoch))
 	}
 	if err != nil {
 		kind, _ := admission.KindOf(err)

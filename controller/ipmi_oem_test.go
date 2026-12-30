@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/files/jsondoc"
+	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/roost/platform/profile"
-	"github.com/sineferro/roost/redfish/rfbody"
-	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/machine/machinetest"
 )
@@ -74,7 +74,7 @@ func TestOEMWriteKinds(t *testing.T) {
 			t.Errorf("%s: the write ends %v, want %v", c.name, err, c.refused)
 		}
 		body := s.foundAt(boundsPath, Live(s.m.View()))
-		at, err := rfbody.Locate(body, c.at)
+		at, err := jsondoc.Locate(body, c.at)
 		if err != nil {
 			t.Fatal(err)
 		}

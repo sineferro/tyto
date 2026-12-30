@@ -9,7 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/testing/await"
 )
 
 // restless is a node that settles and unsettles when the test says, and wakes whoever waits on it each time. It tells
@@ -53,15 +54,8 @@ func settling(ctx context.Context, clk clock.Clock, s settler, by time.Duration)
 // returned requires the wait to have returned nil, in the time of a test, which no clock of the test's moves.
 func returned(t *testing.T, done <-chan error, why string) {
 	t.Helper()
-	failsafe := time.NewTimer(5 * time.Second)
-	defer failsafe.Stop()
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Errorf("the wait returned %v %s, want nil", err, why)
-		}
-	case <-failsafe.C:
-		t.Fatalf("the wait had not returned %s", why)
+	if err := await.Within(t, done, "the end of the wait "+why); err != nil {
+		t.Errorf("the wait returned %v %s, want nil", err, why)
 	}
 }
 

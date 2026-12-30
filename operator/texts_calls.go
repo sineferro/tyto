@@ -96,8 +96,9 @@ var callTexts = map[string]callText{
 	"machine-changes": {
 		group: groupMachine, summary: "Read what changed in the machine",
 		text: "Gives the changes of the machine's state after one that the caller has seen, oldest first and at " +
-			"most 4096. The machine keeps a number of changes only. `whole` says whether all of those asked for are " +
-			"here.",
+			"most 4096. An answer never ends inside an instant: of what changed at one `at` it has all that " +
+			"has changed so far, or nothing. `more` says whether to ask again at once. The machine keeps a number " +
+			"of changes only. `whole` is false when the caller has to read `machine` again instead.",
 		params: map[string]string{"after": "The number of the last change that the caller has, which is the `seq` of " +
 			"the answer before or of `machine`. 0 or none asks from the first."},
 		refuses: []string{"bad-body"},
@@ -406,8 +407,9 @@ var callTexts = map[string]callText{
 	},
 	"controller-factory-default": {
 		group: groupControllers, summary: "Reset a controller to factory",
-		text: "Resets a controller and clears what was stored in it. The settings that clients made go, the " +
-			"accounts are those that it started with, and there is no lockdown.",
+		text: "Resets a controller and clears what was stored in it. The settings and the event " +
+			"subscriptions that clients made go, the accounts are those that it started with, and there is no " +
+			"lockdown. The event log stays.",
 		example: `{"controller":"bmc"}`,
 		refuses: []string{"bad-body", "no-controller", "controller-lost", "absent", "bmc-emulated-simulated"},
 	},
@@ -475,13 +477,13 @@ var callTexts = map[string]callText{
 		text: "Has a part show a symptom when a client asks for its measurements or its certificates. It stays " +
 			"until `attestation-clear` or a new part.",
 		example: `{"part":"gpu1","symptom":"mismatch"}`,
-		refuses: []string{"bad-body", "no-attested-part", "bmc-emulated-simulated"},
+		refuses: []string{"bad-body", "no-attested-part", "bmc-emulated-simulated", "hmc-emulated-simulated"},
 	},
 	"attestation-clear": {
 		group: groupControllers, summary: "Clear a symptom of attestation",
 		text:    "Ends one symptom of a part. A symptom that the part does not have is no refusal.",
 		example: `{"part":"gpu1","symptom":"mismatch"}`,
-		refuses: []string{"bad-body", "no-attested-part", "bmc-emulated-simulated"},
+		refuses: []string{"bad-body", "no-attested-part", "bmc-emulated-simulated", "hmc-emulated-simulated"},
 	},
 	"attestation-root": {
 		group: groupControllers, summary: "Read the root certificate of attestation",
@@ -525,7 +527,7 @@ var callTexts = map[string]callText{
 			"controller set has. It can be of one controller and of one component only.",
 		example: `{"form":"bad-image","controller":"bmc","count":1}`,
 		refuses: []string{"bad-body", "bad-request", "no-controller", "no-component", "no-refusal", "no-updates",
-			"no-capability", "arms-full", "bmc-emulated-simulated"},
+			"no-capability", "arms-full", "bmc-emulated-simulated", "hmc-emulated-simulated"},
 	},
 	"update-refuse-clear": {
 		group: groupUpdates, summary: "Clear a refusal of updates",
@@ -539,7 +541,7 @@ var callTexts = map[string]callText{
 			"controller and of one component only.",
 		example: `{"phase":"verify","count":1}`,
 		refuses: []string{"bad-body", "bad-request", "no-controller", "no-component", "no-phases", "arms-full",
-			"bmc-emulated-simulated"},
+			"bmc-emulated-simulated", "hmc-emulated-simulated"},
 	},
 	"update-stall-clear": {
 		group: groupUpdates, summary: "Clear a stall of updates",
@@ -619,6 +621,15 @@ var callTexts = map[string]callText{
 			"now. The body is what `snapshot` or `snapshot-taken` gave, from a node of the same platform. Pins, " +
 			"attestation symptoms and updates under way go. A schedule entry cannot make this call. The example shows " +
 			"only the outline of one.",
+		example: `{"format":1,"machine":{},"controllers":{}}`,
+		refuses: []string{"bad-body", "not-snapshot", "host-on", "snapshot-host-on", "bmc-emulated-simulated",
+			"hmc-emulated-simulated"},
+	},
+	"restore-check": {
+		group: groupSnapshots, summary: "Ask whether a saved state could be put back",
+		text: "Judges a snapshot as `restore` would now, with the same body and the same refusals, and changes nothing. " +
+			"Ask every node of a site before you restore the first. The node may change until then, so `restore` judges " +
+			"again. A schedule entry cannot make this call. The example shows only the outline of a snapshot.",
 		example: `{"format":1,"machine":{},"controllers":{}}`,
 		refuses: []string{"bad-body", "not-snapshot", "host-on", "snapshot-host-on", "bmc-emulated-simulated",
 			"hmc-emulated-simulated"},

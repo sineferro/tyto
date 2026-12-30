@@ -205,5 +205,5 @@ A command's `--help` lists the same codes.
 | ---- | ------- |
 | 0 | stopped by a signal, or by the end of standard input |
 | 2 | usage error: a bad flag, setting or address |
-| 4 | the input is refused |
+| 4 | the input is refused, or a file of credentials is open to its group or others |
 | 5 | internal error |

@@ -17,7 +17,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 )
@@ -354,6 +354,7 @@ func nest(n int) any {
 }
 
 func TestHostileSnapshots(t *testing.T) {
+	t.Parallel()
 	_, _, blob := restoreRig(t)
 	t.Run("the canonical form of a snapshot restores", func(t *testing.T) {
 		m, _, _ := restoreRig(t)

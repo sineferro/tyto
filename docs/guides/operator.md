@@ -35,7 +35,7 @@ Reads are `GET` and take no body:
 | `clock` | `{"now": ..., "scale": 1}` |
 | `machine/power` | each computer of the machine, by name, and its power as `machine` shows its `<computer>.power`: `[{"computer": "host", "power": "powering-on"}]`, one of `on`, `off`, `powering-on` and `powering-off` (a modelled node only) |
 | `machine` | the state of the machine, by key: `{"now", "life", "seq", "structureDigest", "presentationDigest", "state": [{"key": "host.power", "value": "on"}, ...]}` ([below](#follow-the-machine); a modelled node only) |
-| `machine/changes?after=7` | what changed in it after an event, at most 4096 changes (the same) |
+| `machine/changes?after=7` | what changed in it after an event, whole instants of at most 4096 changes together (the same) |
 | `machine/identity` | the numbers of the hardware that can be changed, those of its parts and those that a Redfish resource shows and no part has ([below](#change-the-numbers-of-the-hardware); a modelled node only) |
 | `machine/structure` | what the machine is made of, with its state at the same instant ([below](#read-the-structure-of-the-machine); a modelled node only) |
 | `machine/presentation` | how it is shown: the PCI functions a computer's operating system finds, and the places of Redfish and the sensors of IPMI that show each key; and the numbers of its hardware beside [those that it started with](#what-is-not-as-it-was-at-first) (the same) |
@@ -150,7 +150,8 @@ running takes nothing typed, and one that powers off, resets or loses its AC los
 `machine-console` reads what was typed and discards it. A `text` is UTF-8 in JSON, so write a control character as its
 escape: `"\r\n"`, `"\u001b[0m"`.
 
-`restore` is a write that is no act: `POST /admin/v1/restore` takes a snapshot as its body and answers 204.
+Two more writes are no acts, and take a snapshot as their body: `POST /admin/v1/restore` puts it back, and
+`POST /admin/v1/restore/check` only says whether that [would be refused](#ask-before-a-restore). Both answer 204.
 
 "Modelled" means a node served with `--platform`. On a node that only replays a capture those routes are not there, and
 the API answers 404. The names in a body, such as `host`, `feed-a` and `bmc`, are the ones the platform tree gives; the
@@ -170,7 +171,7 @@ example-token-of-the-dashboard
 example-token-of-the-class
 ```
 
-Each has at least 16 bytes, and none may be the admin's or there twice. Take a line out while the node runs, and that token
+Each has at least 16 characters, and none may be the admin's or there twice. Take a line out while the node runs, and that token
 ends while the others go on. Without either setting there are none, and nothing else changes.
 
 The file is read again as calls come. One that is gone by then, or that the node cannot take, as with a line that is too short,
@@ -296,7 +297,17 @@ window and its deferred effects. History keeps its instants: a metric report ent
 applied or was refused. On a clock behind the snapshot that history is dated after now, as on a BMC whose clock was
 set back, and a report entry takes its next refresh at the node's now.
 
+A snapshot whose firmware is that of one other bundle takes the node [to that bundle](#move-to-another-bundle) as part of the
+restore, before the machine is put back, so nothing of the snapshot is dropped for the rules of the bundle that the node was at.
+The connections of the clients are closed then, as at any move, and the firmware steps do not judge it. Where no bundle or
+several state the firmware of the snapshot, the node takes it at the bundle that it is at, whole or not at all: a value, a
+report entry or a log that this bundle has no place for refuses it. Move the node to the snapshot's bundle with `level` first.
+A controller that the bundle holds dark is put back as the snapshot has it, and as a new one where the snapshot has none.
+
 A snapshot holds nothing of a console. A restore drops what was typed and not read, and leaves what the host wrote.
+
+Nor does it hold how often each computer lost its power, which the machine counts so that a BMC run from its firmware sees each
+cycle. The count goes on over a restore, and the restore itself adds nothing to it.
 
 A node that runs its host as a virtual machine (`serve --vm`) or runs a program as its software (`serve --host-program`)
 holds no process in a snapshot, so it answers `snapshot` with 409
@@ -304,7 +315,27 @@ while the computer is on or changing its power (a power-on or power-off waiting,
 condition and for a snapshot that holds the computer so. Take it with the computer off, as the example above does.
 
 On a node that does not model a machine, such as a replay, the machine and controller routes (all but
-`controller/session-timeout`), the calls of snapshots and `restore` answer 404.
+`controller/session-timeout`), the calls of snapshots, `restore` and `restore/check` answer 404.
+
+#### Ask before a restore
+
+To put several nodes back together, ask each of them first, so that none is changed where one would refuse:
+
+```
+$ curl -s -o /dev/null -w '%{http_code}\n' -H "$AUTH" --data-binary @snap.json $O/restore/check
+204
+```
+
+The answer is the one that `restore` would give now, with the same reasons, and the node stays as it is. A node may change between
+the two calls, by a power-on say, so `restore` judges the snapshot again.
+
+#### Snapshots of another release
+
+A snapshot has two format numbers: `format`, of the whole, and `machine.format`, of the machine's part. A node takes the `format`
+that it writes, and the `machine.format` that it writes or the one before. No release promises to take a snapshot across a change
+of either number. With the same numbers a snapshot is still checked whole: it has to be of the same platform, name the controllers
+that the bundle serves, and hold only what this node's machine and controllers could hold. So one is refused too where the platform
+tree has changed under it. Ask with `restore/check`.
 
 ### Move to another bundle
 
@@ -332,7 +363,7 @@ The move leaves the active slots of each firmware the new bundle's `components` 
 a node started at that bundle holds them.
 
 A node also moves itself. When a firmware slot becomes active, whether a controller's reset realised it, `machine/firmware`
-wrote it or a `restore` brought it back, the node moves to the one bundle whose `components` versions are the machine's
+wrote it or a `restore` brings it back, the node moves to the one bundle whose `components` versions are the machine's
 active ones, by the same move and with the same effects, and the firmware steps never judge it: the machine holds what
 it holds. Where no bundle or several state those versions it stays, and `status` lists the versions the machine holds
 as a combination no capture was taken in. Where the move fails it stays too, and `status` lists them as ones that the move
@@ -736,15 +767,20 @@ To follow it, read `machine` once, or `machine/structure`, then ask for the chan
 
 ```
 $ curl -s -H "$AUTH" "$O/machine/changes?after=41"
-{"now":"2026-03-04T12:05:00Z","life":0,"seq":42,"structureDigest":"a2d4fd9e7d57bc30546d782ebeeffb16fe1bcbdf5ca6f2176db95c892f911823","presentationDigest":"d7761489950b98e5e7db3c74d98315cce68ea1e96fb94fea355fb39fb935b4e6","whole":true,"seed":"4be1c0a2","changes":[{"seq":42,"at":"2026-03-04T12:05:00Z","key":"host.power","value":"off"}]}
+{"now":"2026-03-04T12:05:00Z","life":0,"seq":42,"structureDigest":"a2d4fd9e7d57bc30546d782ebeeffb16fe1bcbdf5ca6f2176db95c892f911823","presentationDigest":"d7761489950b98e5e7db3c74d98315cce68ea1e96fb94fea355fb39fb935b4e6","whole":true,"more":false,"seed":"4be1c0a2","changes":[{"seq":42,"at":"2026-03-04T12:05:00Z","key":"host.power","value":"off"}]}
 ```
 
+An answer has at most 4096 changes, and never ends inside an instant: of what changed at one `at` it has all that has
+changed so far, or nothing. Where `more` is true, there are later changes that it had no room for, though it may have fewer
+than 4096: ask again at once, as you are behind the machine until `more` is false. Where more than 4096 changes are left of
+the next instant alone, the answer has none of them, and `whole` is false.
+
 A key that the machine no longer holds has `"gone": true`. [The keys and their values][roost: keys.md] are roost's, and
-hold as its format does. Read `machine` again where `whole` is false, as the node no longer has every change since then,
-and where `life` is not the one you read it in: events are numbered within a life, which a move to another level or a
-restart after a crash ends. Read it again too where `seed` is not the one you had: the node was started anew, and counts
-its lives and its events from the start. A node given a `--seed` has the same one in every run, so leave the flag out
-where you need to tell.
+hold as its format does. Read `machine` again where `whole` is false, and go on from its `seq`: the node no longer
+has every change since then, or cannot give an instant in one answer. Do so too where `life` is not the one you read it in:
+events are numbered within a life, which a move to another level or a restart after a crash ends. And do so where `seed` is
+not the one you had: the node was started anew, and counts its lives and its events from the start. A node given a
+`--seed` has the same one in every run, so leave the flag out where you need to tell.
 
 A computer that the hardware file has run only while something holds, such as a card in one of its modes, has `host.halted`
 where that kept it from starting: the key that did, as `card.mode.active`. It has power and runs nothing until a reset or a
@@ -1195,7 +1231,8 @@ as the body, or to its `MultipartHttpPushUri` as the `UpdateFile` part of a form
 the task it made, and the task is read at that path. The image is hashed as it streams and kept nowhere, so a client may
 push far more than memory holds; one over the set's `maxImage` is refused unread, and the connection closes. An upload
 must declare its length: a chunked one, or one with no `Content-Length`, is answered 411 unread and the connection
-closes, and one of no bytes is refused as malformed. A form's `UpdateParameters` may hold members tyto does not read,
+closes, and one of no bytes is refused as malformed. An answer to a body that was not read whole says `Connection: close`, and a
+client that sends all of its body first can still read it. A form's `UpdateParameters` may hold members tyto does not read,
 such as `ForceUpdate` or `Oem`; `Targets` and `@Redfish.OperationApplyTime` are held to their types, and where the set
 states `targets`, an update writes only the firmware its `Targets` name, each with or without its leading slash: the one whose
 version the resource shows, or all that the set's `targetFirmware` has it stand for
@@ -1413,7 +1450,8 @@ to each client of the service's server-sent event stream. A controller that is d
 logs and sends nothing, and what the machine does meanwhile is lost to it. A snapshot holds the logs; a restore puts
 them back, drops the subscriptions clients made and ends every stream. A controller reset and a move to another level
 end the streams too; a move carries the subscriptions clients made, and the events waiting for each, to the new level,
-which lists them beside those of its own capture, less any a client deleted.
+which lists them beside those of its own capture, less any a client deleted. A controller reset keeps them too. A factory default
+drops them, and lists those captured again; the logs keep their entries over it.
 [bounds.md](../bounds.md#event-logs-and-the-event-service) gives the limits.
 
 ### Writes of objects and arrays
@@ -1422,6 +1460,11 @@ On a modelled node a PATCH of an object is one of its members, at any depth: eac
 alone, and those it leaves out stay as they are. An object without a member, `{}`, asks for nothing. A PATCH that names a
 property and comes down to nothing, as `{"NTP": {}}`, is answered as done and changes nothing, an account's too. A body of
 `{}`, or of annotations alone, has the family's `malformed` form.
+
+A property that DMTF's schema marks as read-only, in the version that the resource's `@odata.type` names, has the family's
+`notWritable` form. The family's data comes first: a property that it names as one that a client writes, as `pointers` of
+`stored-settings` does, takes the write whatever the schema says. A resource that `stored-settings` keeps whole names none.
+A snapshot that holds a value that a client could not have written so is refused as a whole.
 
 `{}` is judged against what was captured at its place, whatever a client has written there since. Over a string, a number, a
 boolean or an array it is refused as a value of the wrong type. Over a null, or at a property that the resource does not show,
@@ -1530,7 +1573,7 @@ The reasons a client can meet:
 | `bmc-emulator-clock` | 409 | The BMC runs from its firmware image in an emulator, on wall time, which the node's scale and advance cannot move |
 | `bmc-emulated-request` | 409 | The BMC runs from its firmware image in an emulator, whose requests and answers the node never reads or rewrites: a fault that needs them, a pin or a desync |
 | `bmc-emulated-simulated` | 409 | The call is on the simulated controller, or moves its level, or is of a snapshot, and the node's BMC is an emulated one |
-| `hmc-emulated-simulated` | 409 | The node's HMC alone is emulated, so the node takes no snapshot, no restore and no level move of its simulated one, and refuses the calls on the HMC other than a reset or a reset to factory, and the pins, desyncs and update failures that name it |
+| `hmc-emulated-simulated` | 409 | The node's HMC alone is emulated, so the node takes no snapshot, no restore and no level move of its simulated one, and refuses the calls on the HMC other than a reset or a reset to factory, and the pins, desyncs, failed applies, and refusals and stalls of updates that name it, and the attestation symptoms of a part that it alone attests. One of an update that names no controller is for the other controllers alone |
 | `emulated-own-number` | 409 | The number is the controller's own, whose firmware runs in an emulator and keeps it itself or makes it up, and the board has no place where tyto could give it |
 | `host-on` | 409 | The host that runs in a virtual machine is on or changing its power, so the node takes no snapshot and no restore |
 | `snapshot-host-on` | 409 | The snapshot holds the host on or changing its power, which a virtual machine cannot be restored to |

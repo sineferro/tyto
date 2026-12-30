@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/testing/await"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/backend"
 )
@@ -176,11 +177,7 @@ func within(t *testing.T, what string, f func()) {
 	t.Helper()
 	done := make(chan struct{})
 	go func() { f(); close(done) }()
-	select {
-	case <-done:
-	case <-time.After(failsafe):
-		t.Fatalf("%s hangs", what)
-	}
+	await.Within(t, done, what)
 }
 
 // A program that a script runs, or leaves running, ends with the script: in the proof of the settings, at a kill and at

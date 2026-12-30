@@ -59,7 +59,7 @@ func TestStrictDecoding(t *testing.T) {
 	t.Parallel()
 	t.Run("T-MODEL-077", func(t *testing.T) {
 		for _, r := range registered(t) {
-			if r.Max == 0 || r.ID == "restore" {
+			if r.Max == 0 || strings.HasPrefix(r.ID, "restore") {
 				continue
 			}
 			method, ok := r.Method, sampleOf(t, r.Method, r.Path)
@@ -84,7 +84,7 @@ func TestStrictDecoding(t *testing.T) {
 func TestEmptyStrings(t *testing.T) {
 	t.Parallel()
 	for _, r := range registered(t) {
-		if r.Max == 0 || r.ID == "restore" {
+		if r.Max == 0 || strings.HasPrefix(r.ID, "restore") {
 			continue
 		}
 		method, ok := r.Method, sampleOf(t, r.Method, r.Path)

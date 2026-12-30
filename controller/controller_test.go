@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/testing/await"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/controller/update"
-	"github.com/sineferro/tyto/internal/nodeclock"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -42,19 +42,14 @@ func TestGuard(t *testing.T) {
 				f()
 			}
 			base := clock.NewDriven(time.Unix(0, 0))
-			clk := nodeclock.Guarded(base, guard)
+			clk := clock.Guarded(base, guard)
 			svc := &Events{Interval: time.Minute, EventService: platform.EventService{Timeout: time.Second}}
 			s := &Sim{m: broken{}, guard: guard, clk: clk, book: &logbook{m: broken{}, clk: clk,
 				sent: &sender{svc: svc, clk: clk, guard: guard, client: &http.Client{Transport: broken{}}}}}
 			run(s)
 			base.Advance(time.Second)
-			select {
-			case p := <-caught:
-				if p == nil {
-					t.Error("the guard ran it with no panic")
-				}
-			case <-time.After(10 * time.Second):
-				t.Fatal("no panic came to the guard")
+			if await.Within(t, caught, "a panic to come to the guard") == nil {
+				t.Error("the guard ran it with no panic")
 			}
 			if !s.book.mu.TryLock() {
 				t.Error("the controller holds a lock past the panic")

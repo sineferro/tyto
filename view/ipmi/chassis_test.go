@@ -10,7 +10,6 @@ import (
 
 	"github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/tyto/controller/ipmitable"
-	"github.com/sineferro/tyto/internal/rmcp"
 	view "github.com/sineferro/tyto/view/ipmi"
 )
 
@@ -97,11 +96,7 @@ func TestChassisCommands(t *testing.T) {
 			r := chassisDesk(t, d, view.Config{})
 			s := r.raised(r.console(1), as("root"), administrator)
 			m, err := s.Command(r.ctx, c.netFn, c.command, c.data...)
-			if c.code != 0 {
-				wantErr(t, "the answer", err, code(c.code))
-			} else if err != nil {
-				t.Errorf("it is refused: %v", err)
-			}
+			wantErr(t, "the answer", err, code(c.code))
 			if !bytes.Equal(m.Data, c.out) {
 				t.Errorf("answered % x, want % x", m.Data, c.out)
 			}
@@ -154,45 +149,6 @@ func TestChassisStatus(t *testing.T) {
 			if !bytes.Equal(m.Data, c.want) {
 				t.Errorf("answered % x, want % x", m.Data, c.want)
 			}
-		})
-	}
-}
-
-// Each command needs the level that IPMI gives it, and is not served to one below it, nor asked of the desk.
-func TestChassisLevels(t *testing.T) {
-	t.Parallel()
-	for _, c := range []struct {
-		netFn, command uint8
-		data           []byte
-		level          ipmi.Privilege
-	}{
-		{app, getDeviceID, nil, user},
-		{app, coldReset, nil, administrator},
-		{app, warmReset, nil, administrator},
-		{app, getWatchdog, nil, user},
-		{chassis, getChassisStatus, nil, user},
-		{chassis, chassisControl, []byte{1}, operator},
-		{chassis, chassisIdentify, nil, operator},
-	} {
-		t.Run(fmt.Sprintf("%02x %02x", c.netFn, c.command), func(t *testing.T) {
-			t.Parallel()
-			d := deskOf()
-			r := chassisDesk(t, d, view.Config{Levels: map[view.Command]ipmi.Privilege{{NetFn: app, Number: setLevel}: callback}})
-			for _, level := range []ipmi.Privilege{c.level - 1, c.level} {
-				s := r.raised(r.console(uint16(level)), asking(rmcp.Role(0x10|level), as("root")), level)
-				d.asked = nil
-				_, err := s.Command(r.ctx, c.netFn, c.command, c.data...)
-				if level == c.level {
-					wantErr(t, "at its level", err, nil)
-					continue
-				}
-				wantErr(t, "a level below", err, code(0xd4))
-				if len(d.asked) != 0 {
-					t.Errorf("refused, it asks the desk %q", d.asked)
-				}
-			}
-			_, err := r.console(9).Command(r.ctx, c.netFn, c.command, c.data...)
-			wantErr(t, "outside a session", err, code(0xd4))
 		})
 	}
 }

@@ -4,13 +4,12 @@ package capability
 
 import (
 	"cmp"
-	"encoding/json"
 	"maps"
 
+	"github.com/sineferro/libhootl/files/jsondoc"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/platform/statekey"
-	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
 )
@@ -38,8 +37,7 @@ func buildPost(s *Set, b *building, caps platform.Capabilities) error {
 		return ErrConfig
 	}
 	var booted string
-	if v, err := rfbody.Locate(res.Body, c.Pointer); err != nil || json.Unmarshal(res.Body[v.Start:v.End], &booted) != nil ||
-		booted == "" {
+	if jsondoc.Get(res.Body, c.Pointer, &booted) != nil || booted == "" {
 		return ErrConfig
 	}
 	codes := map[string]string{}

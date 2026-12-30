@@ -6,9 +6,9 @@ import (
 	"encoding/binary"
 	"slices"
 
+	"github.com/sineferro/libhootl/net/rmcp"
 	"github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/tyto/controller/ipmitable"
-	"github.com/sineferro/tyto/internal/rmcp"
 )
 
 // The completion codes that IPMI fixes, as against those that a configuration may state.
@@ -33,9 +33,9 @@ const (
 var ownCommands = map[Command]entry{
 	{netFnApp, cmdCapabilities}: {0, (*call).capabilities},
 	{netFnApp, cmdCipherSuites}: {0, (*call).cipherSuites},
-	{netFnApp, cmdSetLevel}:     {ipmi.PrivilegeUser, (*call).setLevel},
-	{netFnApp, cmdCloseSession}: {ipmi.PrivilegeCallback, (*call).closeSession},
-	{netFnApp, cmdSessionInfo}:  {ipmi.PrivilegeUser, (*call).sessionInfo},
+	{netFnApp, cmdSetLevel}:     {rmcp.PrivilegeUser, (*call).setLevel},
+	{netFnApp, cmdCloseSession}: {rmcp.PrivilegeCallback, (*call).closeSession},
+	{netFnApp, cmdSessionInfo}:  {rmcp.PrivilegeUser, (*call).sessionInfo},
 }
 
 // thisChannel says whether a channel number, as a request writes it, is the channel served: its own number, or the one a
@@ -51,8 +51,8 @@ func (c *call) capabilities(_ *session, data []byte) (uint8, []byte) {
 	if len(data) != 2 {
 		return e.cfg.codes.Length, nil
 	}
-	level := ipmi.Privilege(data[1] & 0x0f)
-	if !e.thisChannel(data[0]) || level < ipmi.PrivilegeCallback || level > ipmi.PrivilegeOEM {
+	level := rmcp.Privilege(data[1] & 0x0f)
+	if !e.thisChannel(data[0]) || level < rmcp.PrivilegeCallback || level > rmcp.PrivilegeOEM {
 		return e.cfg.codes.Field, nil
 	}
 	types, extended := e.cfg.types, byte(0)
@@ -89,9 +89,9 @@ func (c *call) setLevel(s *session, data []byte) (uint8, []byte) {
 	if len(data) != 1 {
 		return e.cfg.codes.Length, nil
 	}
-	switch level := ipmi.Privilege(data[0]); {
+	switch level := rmcp.Privilege(data[0]); {
 	case level == 0:
-	case level < ipmi.PrivilegeUser || level > ipmi.PrivilegeOEM:
+	case level < rmcp.PrivilegeUser || level > rmcp.PrivilegeOEM:
 		return e.cfg.codes.Field, nil
 	case level > s.limit:
 		return levelOverLimit, nil
@@ -115,7 +115,7 @@ func (c *call) closeSession(s *session, data []byte) (uint8, []byte) {
 		}
 		handle = data[4]
 	}
-	if self := id == s.id || id == 0 && len(data) == 5 && handle == s.handle; !self && s.level < ipmi.PrivilegeAdministrator {
+	if self := id == s.id || id == 0 && len(data) == 5 && handle == s.handle; !self && s.level < rmcp.PrivilegeAdministrator {
 		return e.cfg.codes.Privilege, nil
 	}
 	target, missing := e.sessionOf(id), byte(invalidSessionID)

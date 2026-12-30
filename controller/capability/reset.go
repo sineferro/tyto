@@ -4,7 +4,6 @@ package capability
 
 import (
 	"encoding/json"
-	"slices"
 	"strings"
 
 	"github.com/sineferro/roost/platform"
@@ -16,7 +15,6 @@ const resetAction = "/Actions/ComputerSystem.Reset"
 
 // reset is a system's reset: the act each ResetType does to the computer the system stands for.
 type reset struct {
-	src     controller.Recorded
 	systems map[string]string
 	acts    map[string]platform.ResetAct
 }
@@ -28,7 +26,7 @@ var dmtfResets = map[string]platform.ResetAct{"On": platform.ActOn, "ForceOn": p
 	"PushPowerButton": platform.ActButton}
 
 func buildReset(s *Set, b *building, caps platform.Capabilities) error {
-	s.reset = &reset{src: b.ctx.Source, systems: b.ctx.Systems, acts: caps.Reset.Acts}
+	s.reset = &reset{systems: b.ctx.Systems, acts: caps.Reset.Acts}
 	s.parts = append(s.parts, s.reset)
 	return nil
 }
@@ -37,23 +35,19 @@ func (*reset) claims() []controller.Place                           { return nil
 func (*reset) properties(map[controller.Place]controller.WriteRule) {}
 func (*reset) shown(string, machine.Instant) []controller.Property  { return nil }
 
-// action takes a POST of a system's reset: its body names one ResetType, a string the system advertises, inline or in
-// its ActionInfo.
+// action takes a POST of a system's reset, whose body the controller has judged: it names one ResetType that the system
+// advertises. One that has no act is left to the controller's unsupported answer.
 func (r *reset) action(path string, props []controller.Property) controller.ActionOutcome {
 	system, ok := strings.CutSuffix(path, resetAction)
 	computer, known := r.systems[system]
 	if !ok || !known {
 		return controller.ActionOutcome{}
 	}
-	if len(props) != 1 || props[0].Pointer != "/ResetType" {
-		return controller.ActionOutcome{Verdict: controller.Malformed}
-	}
 	var rt string
-	if props[0].Value[0] != '"' || json.Unmarshal(props[0].Value, &rt) != nil {
-		return controller.ActionOutcome{Verdict: controller.TypeError, Property: "ResetType"}
-	}
-	if allowed, _ := controller.Advertised(r.src, system, "ComputerSystem.Reset", "ResetType"); !slices.Contains(allowed, rt) {
-		return controller.ActionOutcome{Verdict: controller.NotInList, Property: "ResetType"}
+	for _, p := range props {
+		if p.Pointer == "/ResetType" {
+			_ = json.Unmarshal(p.Value, &rt)
+		}
 	}
 	act, given := r.acts[rt]
 	if !given {

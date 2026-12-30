@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/platform"
-	"github.com/sineferro/tyto/emulated/i2c"
+	"github.com/sineferro/tyto/emulated/cpld"
 )
 
 func TestCPLDConfigPart(t *testing.T) {
@@ -32,7 +32,7 @@ func TestCPLDConfigPart(t *testing.T) {
 		if err != nil || len(parts) != 9 {
 			t.Fatalf("newParts = %d parts, %v", len(parts), err)
 		}
-		c, ok := parts[0].Device.(*i2c.CPLDConfig)
+		c, ok := parts[0].Device.(*cpld.Port)
 		if !ok {
 			t.Fatalf("part 0 is %T", parts[0].Device)
 		}

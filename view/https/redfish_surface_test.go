@@ -17,7 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/testing/await"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/view/fault"
 	"github.com/sineferro/tyto/view/life"
@@ -151,7 +152,7 @@ func livingOn(t *testing.T, conns int, made func(*clock.Driven) *life.Surface) *
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- serve(ctx, ln, cert, c, fs, s, clk, Limits{Conns: conns, Guard: time.Minute},
+		done <- Serve(ctx, ln, cert, c, fs, s, Limits{Conns: conns, Guard: time.Minute},
 			func() { t.Error("an answer panicked") })
 	}()
 	var stopped atomic.Bool
@@ -179,13 +180,7 @@ func livingOn(t *testing.T, conns int, made func(*clock.Driven) *life.Surface) *
 // next is the state of the next request or connection the surface was put, which the listener must have reached.
 func next(t *testing.T, ch chan life.State) life.State {
 	t.Helper()
-	select {
-	case st := <-ch:
-		return st
-	case <-time.After(failsafe):
-		t.Fatal("the listener put nothing to its surface")
-		return ""
-	}
+	return await.Within(t, ch, "a state put to the surface")
 }
 
 func (a *alive) set(t *testing.T, state life.State, end time.Duration) {
@@ -212,16 +207,6 @@ func (a *alive) request(t *testing.T, c *tls.Conn) *bufio.Reader {
 		t.Fatal(err)
 	}
 	return bufio.NewReader(c)
-}
-
-// within waits for ch, within the failsafe.
-func within(t *testing.T, ch <-chan struct{}, what string) {
-	t.Helper()
-	select {
-	case <-ch:
-	case <-time.After(failsafe):
-		t.Fatalf("%s never came", what)
-	}
 }
 
 // resetUnanswered fails unless r reads nothing and then a reset, as the death of the process that held the connection
@@ -280,9 +265,9 @@ func TestSurfaceStuck(t *testing.T) {
 	t.Run("T-MODEL-417", func(t *testing.T) {
 		t.Run("a connection made while stuck is not handshaken until the surface is up again", func(t *testing.T) {
 			a := living(t, defaults.Conns)
-			within(t, a.s.waits, "the listener's watch of its surface") // the first wait of the sweep, and then it is parked
+			await.Within(t, a.s.waits, "the listener's watch of its surface") // the first wait of the sweep, then it is parked
 			a.set(t, life.Stuck, 0)
-			within(t, a.s.waits, "the sweep's wait on the change") // from here the only waiter is a connection
+			await.Within(t, a.s.waits, "the sweep's wait on the change") // from here the only waiter is a connection
 			hs := a.handshaking(t)
 			if st := next(t, a.s.connected); st != life.Stuck {
 				t.Fatalf("the connection met %s, want stuck", st)
@@ -350,10 +335,10 @@ func TestSurfaceHeldAfterAnswer(t *testing.T) {
 			a := living(t, defaults.Conns)
 			a.c.enter, a.c.proceed = make(chan struct{}, 1), make(chan struct{})
 			_, br := a.open(t)
-			within(t, a.c.enter, "the request")
+			await.Within(t, a.c.enter, "the request")
 			a.set(t, life.Stuck, 0)
 			close(a.c.proceed)
-			within(t, a.c.done, "the answer's end")
+			await.Within(t, a.c.done, "the answer's end")
 			a.set(t, life.Up, 0)
 			resetUnanswered(t, br, "the request taken as the surface stuck")
 			if got := a.c.dones.Load(); got != 1 {
@@ -367,10 +352,10 @@ func TestSurfaceHeldAfterAnswer(t *testing.T) {
 			a := living(t, defaults.Conns)
 			a.c.enter, a.c.proceed = make(chan struct{}, 1), make(chan struct{})
 			_, br := a.open(t)
-			within(t, a.c.enter, "the request")
+			await.Within(t, a.c.enter, "the request")
 			a.set(t, life.Crashed, 0)
 			close(a.c.proceed)
-			within(t, a.c.done, "the answer's end")
+			await.Within(t, a.c.done, "the answer's end")
 			resetUnanswered(t, br, "the request taken as the surface crashed")
 			if got := a.c.dones.Load(); got != 1 {
 				t.Errorf("the answer was done %d times, want once", got)
@@ -380,7 +365,7 @@ func TestSurfaceHeldAfterAnswer(t *testing.T) {
 			a := living(t, defaults.Conns)
 			a.c.enter, a.c.proceed = make(chan struct{}, 1), make(chan struct{})
 			_, br := a.open(t)
-			within(t, a.c.enter, "the request")
+			await.Within(t, a.c.enter, "the request")
 			a.set(t, life.Stale, 0)
 			close(a.c.proceed)
 			if head, _ := readAnswer(t, br); statusLine(head) != "HTTP/1.1 200 OK" {
@@ -511,7 +496,7 @@ func TestSurfaceCrashed(t *testing.T) {
 				a.c.enter = make(chan struct{})
 				c, br := a.open(t)
 				next(t, a.s.connected)
-				within(t, a.c.enter, "the first request")
+				await.Within(t, a.c.enter, "the first request")
 				readAnswer(t, br)
 				a.set(t, life.Stuck, time.Minute)
 				send(t, c, get)
@@ -598,13 +583,8 @@ func TestSurfaceTriggers(t *testing.T) {
 				t.Errorf("a connection of the process up was told %d open, want itself alone", n)
 			}
 			c.Close()
-			select {
-			case n := <-a.s.opens:
-				if n != 0 {
-					t.Errorf("its close was told %d open, want none of the process up", n)
-				}
-			case <-time.After(failsafe):
-				t.Fatal("the close was never told")
+			if n := await.Within(t, a.s.opens, "the close"); n != 0 {
+				t.Errorf("its close was told %d open, want none of the process up", n)
 			}
 		})
 		t.Run("a request on a connection whose process has died since counts toward no trigger, before any sweep",
@@ -647,11 +627,7 @@ func TestSurfaceLoad(t *testing.T) {
 			<-a.s.opens
 		}
 		c.Close()
-		select {
-		case <-a.s.opens:
-		case <-time.After(failsafe):
-			t.Fatal("the client's leaving was never told")
-		}
+		await.Within(t, a.s.opens, "the client's leaving")
 		a.clk.Advance(time.Second)
 		if n := a.c.calls.Load(); n != 0 {
 			t.Errorf("the controller was asked %d times, want none for a client that left", n)
@@ -726,7 +702,7 @@ func slowStreaming(t *testing.T) (addr string, clk *clock.Driven, sf *life.Surfa
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- serve(ctx, ln, cert, s, nil, w, clk, Limits{Conns: 4, Guard: time.Minute},
+		done <- Serve(ctx, ln, cert, s, nil, w, Limits{Conns: 4, Guard: time.Minute},
 			func() { t.Error("an answer panicked") })
 	}()
 	t.Cleanup(func() {
@@ -878,7 +854,7 @@ func TestSurfaceTook(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			done := make(chan error, 1)
 			go func() {
-				done <- serve(ctx, takenFor{ln, tt.of, 1}, cert, &scripted{answer: okAnswer}, nil, ours, clk, defaults,
+				done <- Serve(ctx, takenFor{ln, tt.of, 1}, cert, &scripted{answer: okAnswer}, nil, ours, defaults,
 					func() {})
 			}()
 			defer func() {

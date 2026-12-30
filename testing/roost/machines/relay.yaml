@@ -1198,5 +1198,5 @@ resources:
           MetricValue: "100"
           Timestamp: "2026-01-01T00:00:00Z"
 failures:
-  - {path: /redfish/v1/Chassis/1/Gone, status: 404, form: error, error: {code: GeneralError, messageId: ResourceNotFound, args: ["${path}"]}}
+  - {path: /redfish/v1/Chassis/1/Gone, status: 404, form: error, error: {code: GeneralError, messageId: ResourceNotFound, args: [Resource, "${path}"]}}
   - {path: /redfish/v1/Chassis/1/Away, status: 404, form: empty}

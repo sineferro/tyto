@@ -15,8 +15,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/sineferro/libhootl/qemu/qmp"
 	"github.com/sineferro/tyto/internal/fetch"
-	"github.com/sineferro/tyto/internal/qemu/qmp"
 	"github.com/sineferro/tyto/machine/backend"
 )
 
@@ -490,7 +490,7 @@ func (v *VM) plug(c *qmp.Client, s *slot) bool {
 			"drive": node}})
 	}
 	for _, st := range steps {
-		if err := c.Run(st.cmd, st.args); err != nil {
+		if err := c.Run(v.base, st.cmd, st.args); err != nil {
 			if !errors.Is(err, qmp.ErrBroken) {
 				v.takeOut(c, s)
 			}
@@ -518,14 +518,14 @@ func (v *VM) takeOut(c *qmp.Client, s *slot) {
 	defer v.unexpect(usb)
 	t := v.cfg.Clock.NewTimer(v.lim.eject)
 	defer t.Stop()
-	if err := c.Run("device_del", map[string]any{"id": usb}); err == nil {
+	if err := c.Run(v.base, "device_del", map[string]any{"id": usb}); err == nil {
 		select {
 		case <-gone:
 		case <-c.Done():
 		case <-t.C():
 		}
 	}
-	_ = c.Run("blockdev-del", map[string]any{"node-name": fmt.Sprintf("media%d", s.port)})
+	_ = c.Run(v.base, "blockdev-del", map[string]any{"node-name": fmt.Sprintf("media%d", s.port)})
 }
 
 // expect is the signal that the program tells the device id was deleted.
@@ -580,7 +580,7 @@ func (v *VM) links(p *proc, c *qmp.Client) {
 		if down == p.down[k] {
 			continue
 		}
-		if c.Run("set_link", map[string]any{"name": fmt.Sprintf("nic%d", k), "up": !down}) == nil {
+		if c.Run(v.base, "set_link", map[string]any{"name": fmt.Sprintf("nic%d", k), "up": !down}) == nil {
 			if p.down == nil {
 				p.down = map[int]bool{}
 			}

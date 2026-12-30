@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/node/nodetest"
@@ -37,6 +37,7 @@ func wallNode(t *testing.T, a answers) (*node.Node, func()) {
 }
 
 func TestSessionDeleteHang(t *testing.T) {
+	t.Parallel()
 	t.Run("T-REPLAY-152", func(t *testing.T) {
 		n, stop := wallNode(t, sessionCapture(300))
 		armed(t, n, `{"kind":"hang","method":"DELETE","path":"`+sessionsAt+`/*"}`)

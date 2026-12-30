@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/node/nodetest"
 )
@@ -35,7 +35,7 @@ func pushImage(t *testing.T, r *replay, image string) *wire.Response {
 	req := r.Request("POST", pushURI, r.Extra)
 	req.Headers = append(req.Headers, wire.Header{Name: "Content-Type", Value: "application/octet-stream"},
 		wire.Header{Name: "Content-Length", Value: fmt.Sprint(len(image))})
-	req.Body = strings.NewReader(image)
+	req.Body = []byte(image)
 	return r.Send(t, req)
 }
 
@@ -191,42 +191,36 @@ func settled(t *testing.T, r *replay) {
 }
 
 func TestUpdateAcrossLevels(t *testing.T) {
+	t.Parallel()
 	uplevelled := func(t *testing.T) *replay { return levelledOf(t, machines.Named(t, "uplevels"), nil) }
-	t.Run("a move abandons an upload under way rather than wait for it", func(t *testing.T) {
-		r := uplevelled(t)
-		c, _ := raw(t, r.n)
-		req := r.Request("POST", pushURI, r.Extra)
-		req.Headers = append(req.Headers, wire.Header{Name: "Content-Length", Value: "1000"})
-		testkit.Must(t, wire.WriteRequestHead(c, req))
-		_, err := io.WriteString(c, "0123456789") // and then nothing: a client stalled mid-image
-		testkit.Must(t, err)
-		running(t, r)
-		adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"b2"}`) // within the failsafe: the upload stalls past it
-		if rep := updatesOf(t, r); len(rep.Runs) != 1 || rep.Runs[0].State != update.RunAbandoned {
-			t.Errorf("the ledger holds %+v after the move, want the upload abandoned", rep.Runs)
-		}
-		if got := pushImage(t, r, imageGood); got.Status != 202 {
-			t.Errorf("a push at the new level = %d, want taken", got.Status)
-		}
-	})
-	t.Run("a scheduled move fired by a lone advance abandons an upload under way rather than wait for it", func(t *testing.T) {
-		r := uplevelled(t)
-		adminWant(t, r.n, 200, "POST", "/admin/v1/schedule/add", `{"after":"1m","act":"level","body":{"bundle":"b2"}}`)
-		c, _ := raw(t, r.n)
-		req := r.Request("POST", pushURI, r.Extra)
-		req.Headers = append(req.Headers, wire.Header{Name: "Content-Length", Value: "1000"})
-		testkit.Must(t, wire.WriteRequestHead(c, req))
-		_, err := io.WriteString(c, "0123456789")
-		testkit.Must(t, err)
-		running(t, r)
-		adminWant(t, r.n, 200, "POST", "/admin/v1/clock/advance", `{"by":"2m"}`)
-		if rep := updatesOf(t, r); len(rep.Runs) != 1 || rep.Runs[0].State != update.RunAbandoned {
-			t.Errorf("the ledger holds %+v after the scheduled move, want the upload abandoned", rep.Runs)
-		}
-		if got := pushImage(t, r, imageGood); got.Status != 202 {
-			t.Errorf("a push at the new level = %d, want taken", got.Status)
-		}
-	})
+	for name, move := range map[string]func(*testing.T, *replay) func(){
+		"a move abandons an upload under way rather than wait for it": func(t *testing.T, r *replay) func() {
+			return func() { adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"b2"}`) }
+		},
+		"a scheduled move fired by a lone advance does too": func(t *testing.T, r *replay) func() {
+			adminWant(t, r.n, 200, "POST", "/admin/v1/schedule/add", `{"after":"1m","act":"level","body":{"bundle":"b2"}}`)
+			return func() { adminWant(t, r.n, 200, "POST", "/admin/v1/clock/advance", `{"by":"2m"}`) }
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := uplevelled(t)
+			moves := move(t, r)
+			c, _ := raw(t, r.n)
+			req := r.Request("POST", pushURI, r.Extra)
+			req.Headers = append(req.Headers, wire.Header{Name: "Content-Length", Value: "1000"})
+			testkit.Must(t, wire.WriteRequestHead(c, req))
+			_, err := io.WriteString(c, "0123456789") // and then nothing: a client stalled mid-image
+			testkit.Must(t, err)
+			running(t, r)
+			moves() // within the failsafe: the upload stalls past it
+			if rep := updatesOf(t, r); len(rep.Runs) != 1 || rep.Runs[0].State != update.RunAbandoned {
+				t.Errorf("the ledger holds %+v after the move, want the upload abandoned", rep.Runs)
+			}
+			if got := pushImage(t, r, imageGood); got.Status != 202 {
+				t.Errorf("a push at the new level = %d, want taken", got.Status)
+			}
+		})
+	}
 	t.Run("a Task id is never given twice, across a level that takes no updates", func(t *testing.T) {
 		r := uplevelled(t)
 		first, _ := wire.Get(pushImage(t, r, imageGood).Headers, "Location")

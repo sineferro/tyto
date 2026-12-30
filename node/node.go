@@ -18,7 +18,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/api/endpoint"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/start/admission"
@@ -31,9 +32,7 @@ import (
 	"github.com/sineferro/tyto/ingest/recorded"
 	"github.com/sineferro/tyto/internal/cloudinit"
 	"github.com/sineferro/tyto/internal/framing"
-	"github.com/sineferro/tyto/internal/nodeclock"
 	"github.com/sineferro/tyto/internal/testca"
-	"github.com/sineferro/tyto/internal/unixsocket"
 	"github.com/sineferro/tyto/machine/fw"
 	"github.com/sineferro/tyto/node/blueprint"
 	"github.com/sineferro/tyto/operator"
@@ -45,14 +44,10 @@ import (
 // Config is one node's settings.
 type Config struct {
 	RedfishAddr string // host:port
-	AdminAddr   string // host:port, or unix:<path>
 	IPMIAddr    string // host:port, over UDP; read only where the platform serves IPMI over LAN at one of its levels
-	AdminToken  string
-	// Tokens gives the tokens of the operator API as each request comes, the admin's and those that may only read; nil for
-	// AdminToken alone throughout.
-	Tokens func() operator.Tokens
-	// AdminTLS has the operator listener speak TLS; nil has it speak plain HTTP.
-	AdminTLS  *tls.Config
+	// Admin is what the user gave for the operator API: its address, tokens and certificate. The node sets the log, and that
+	// plain text may leave the computer.
+	Admin     endpoint.Config
 	Seed      []byte // every draw of the node derives from it; empty draws one for the node, which status reports
 	Accounts  []controller.Account
 	Generated bool       // Accounts is the one account serve generated for want of any given
@@ -105,7 +100,7 @@ const drawnSeed = 32
 
 // The errors New returns for a configuration it cannot bind.
 var (
-	ErrConfig = errors.New("node: a setting is missing or too short")
+	ErrConfig = errors.New("node: a setting is missing")
 	ErrListen = errors.New("node: cannot listen on an address")
 	ErrAddr   = errors.New("node: an address is empty")
 	ErrTestCA = errors.New("node: a test CA for a node that attests nothing")
@@ -120,11 +115,14 @@ const (
 )
 
 // ListenError is ErrListen at a node's start, and which listener could not be bound.
-type ListenError struct{ Listener string }
+type ListenError struct {
+	Listener string
+	Err      error // of the operator listener alone, with the exit code of package program
+}
 
 func (e *ListenError) Error() string { return ErrListen.Error() + ": " + e.Listener }
 
-func (e *ListenError) Unwrap() error { return ErrListen }
+func (e *ListenError) Unwrap() []error { return []error{ErrListen, e.Err} }
 
 // Node is one node, listening once New returns. Serve must be called to serve it and release its listeners.
 //
@@ -138,22 +136,23 @@ type Node struct {
 	// The fields stand by their guard; the package comment has the order of the locks.
 
 	// Set before the node serves, and fixed from then on.
-	redfish, admin net.Listener
-	ipmi           net.Listener  // nil for a platform that serves no IPMI over LAN
-	unserved       *surf.Surface // what the IPMI socket suits at a level that serves none
-	cert           tls.Certificate
-	tokens         func() operator.Tokens // the operator API's now
-	clk            *nodeclock.Scaled
-	cfg            Config
-	index          int
-	faults         *fault.Table       // kept across lives, as the operator set them
-	pins           *pins.Pins         // operator state: a restart keeps them
-	ledger         *update.Ledger     // the firmware updates the controllers took, and the images expected
-	host           hostBackend        // the virtual machine or the program that runs the host, nil for none
-	hostDisks      int                // the drives the VM was given
-	setup          *cloudinit.Service // what sets the VM's guest up; nil without a setup
-	bmc            bmc                // how the node drives the controller that answers as its BMC
-	behind         *emulatedBMC       // the emulated controller behind it, nil for none
+	redfish   net.Listener
+	admin     *endpoint.Server
+	first     *Node         // of those that start together, whose tokens and certificate the others share; nil for itself
+	ipmi      net.Listener  // nil for a platform that serves no IPMI over LAN
+	unserved  *surf.Surface // what the IPMI socket suits at a level that serves none
+	cert      tls.Certificate
+	clk       *clock.Scaled
+	cfg       Config
+	index     int
+	faults    *fault.Table       // kept across lives, as the operator set them
+	pins      *pins.Pins         // operator state: a restart keeps them
+	ledger    *update.Ledger     // the firmware updates the controllers took, and the images expected
+	host      hostBackend        // the virtual machine or the program that runs the host, nil for none
+	hostDisks int                // the drives the VM was given
+	setup     *cloudinit.Service // what sets the VM's guest up; nil without a setup
+	bmc       bmc                // how the node drives the controller that answers as its BMC
+	behind    *emulatedBMC       // the emulated controller behind it, nil for none
 	// att is what the controllers attest with, which outlives each life and each model: the test CA, the node's number, the
 	// symptoms the operator armed, which a restart keeps and a snapshot does not hold, and the machine's state as the node
 	// first started, which the captured measurements are of. The parts stay the ones measured then across a level move.
@@ -199,9 +198,6 @@ type Node struct {
 	served context.Context // Serve's: a node it has ended moves no more
 }
 
-// MinToken is the fewest bytes a token of the operator API may hold.
-const MinToken = 16
-
 // New builds the node of a start resolved and binds its listeners.
 func New(r *admission.Resolved, cfg Config, clk clock.Clock) (*Node, error) {
 	n, err := unopened(r, cfg, clk)
@@ -217,10 +213,10 @@ func New(r *admission.Resolved, cfg Config, clk clock.Clock) (*Node, error) {
 
 // unopened is the node that New builds, before it opens anything. Nodes of one start may be built side by side.
 func unopened(r *admission.Resolved, cfg Config, clk clock.Clock) (*Node, error) {
-	if len(cfg.AdminToken) < MinToken || !made(r) || cfg.Host != nil && cfg.HostProgram != "" {
+	if !made(r) || cfg.Host != nil && cfg.HostProgram != "" {
 		return nil, ErrConfig
 	}
-	if cfg.RedfishAddr == "" || cfg.AdminAddr == "" || cfg.IPMIAddr == "" && servesIPMI(r) {
+	if cfg.RedfishAddr == "" || cfg.Admin.Address == "" || cfg.IPMIAddr == "" && servesIPMI(r) {
 		return nil, ErrAddr
 	}
 	return start(r, cfg, clk)
@@ -266,11 +262,8 @@ func start(r *admission.Resolved, cfg Config, clk clock.Clock) (*Node, error) {
 	if err != nil {
 		return nil, err
 	}
-	n := &Node{clk: nodeclock.NewScaled(clk), tokens: cfg.Tokens, cfg: cfg, res: r, index: max(cfg.Index, 1),
+	n := &Node{clk: clock.NewScaled(clk), cfg: cfg, res: r, index: max(cfg.Index, 1),
 		tree: tree, places: places, ledger: update.NewLedger(), turn: newTurn()}
-	if n.tokens == nil {
-		n.tokens = func() operator.Tokens { return operator.Tokens{Admin: cfg.AdminToken} }
-	}
 	n.bmc = &simBMC{n}
 	n.att = capability.Attesting{CA: cfg.TestCA, Node: max(cfg.Index, 1), Armed: capability.NewArmed()}
 	n.pins = pins.NewPins(n.clk.Now)
@@ -322,8 +315,8 @@ func (n *Node) bind(clk clock.Clock) error {
 	if err = n.bindSurfaces(); err != nil {
 		return err
 	}
-	if n.admin, err = listenAdmin(n.cfg.AdminAddr); err != nil {
-		return &ListenError{AdminListener}
+	if n.admin, err = n.openAdmin(); err != nil {
+		return &ListenError{AdminListener, err}
 	}
 	n.validity.Exposure = operator.Exposed(n.admin.Addr())
 	return nil
@@ -333,12 +326,12 @@ func (n *Node) bind(clk clock.Clock) error {
 // a node whose BMC is emulated and has an address for it, its IPMI one.
 func (n *Node) bindSurfaces() (err error) {
 	if n.redfish, err = listen("tcp", n.cfg.RedfishAddr); err != nil {
-		return &ListenError{RedfishListener}
+		return &ListenError{Listener: RedfishListener}
 	}
 	if wantsIPMI(n.res, n.cfg) {
 		pc, err := boundPackets(n.cfg.IPMIAddr)
 		if err != nil {
-			return &ListenError{IPMIListener}
+			return &ListenError{Listener: IPMIListener}
 		}
 		n.ipmi, n.unserved = packets{pc}, surf.New(n.clk, platform.Surface{}, nil, nil)
 		_ = n.unserved.Set(surf.Crashed, 0) // which is a state to set
@@ -383,7 +376,10 @@ func faultSeed(seed []byte, index int) []byte {
 // Close releases a node that will not be served, one that New could not finish among them.
 func (n *Node) Close() {
 	n.sched.stop()
-	for _, ln := range []net.Listener{n.redfish, n.ipmi, n.admin} {
+	if n.admin != nil {
+		n.admin.Close()
+	}
+	for _, ln := range []net.Listener{n.redfish, n.ipmi} {
 		if ln != nil {
 			ln.Close()
 		}
@@ -394,22 +390,6 @@ func (n *Node) Close() {
 	n.closeHost()
 	n.closeHMC()
 	n.bmc.Close()
-}
-
-// listenAdmin binds a TCP address or, given unix:<path>, a socket only its owner may open, in place of one there that a
-// program which was killed left.
-func listenAdmin(addr string) (net.Listener, error) {
-	path, ok := strings.CutPrefix(addr, "unix:")
-	if !ok {
-		return listen("tcp", addr)
-	}
-	if path == "" {
-		return nil, ErrListen
-	}
-	if strings.HasPrefix(path, "@") {
-		return nil, ErrListen // an abstract socket has no file and no mode, so any local user may connect to it
-	}
-	return unixsocket.Listen(path, unixsocket.ListenOwned)
 }
 
 func (n *Node) log(format string, a ...any) {
@@ -440,6 +420,9 @@ func (n *Node) RedfishAddr() net.Addr { return n.redfish.Addr() }
 
 // AdminAddr is where the operator listener is bound.
 func (n *Node) AdminAddr() net.Addr { return n.admin.Addr() }
+
+// AdminReady says how to reach the operator API, with its token if nobody gave one.
+func (n *Node) AdminReady() endpoint.Ready { return n.admin.Ready() }
 
 // modelNow is the model the node runs now, nil for a replay: a level change replaces it.
 func (n *Node) modelNow() *model {

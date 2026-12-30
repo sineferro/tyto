@@ -13,12 +13,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/start/importer"
 	"github.com/sineferro/roost/testing/fixtures"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/roost/wire"
 )
 
 // A stale ETag stands in for the tag the body is served under, which a pin may have made fresh: each fresh tag is made

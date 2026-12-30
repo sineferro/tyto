@@ -64,6 +64,7 @@ func begins(t *testing.T, what string, m *machine.Core, frozen, first bool, seri
 
 // What the machine has and what it started with are read as of one instant, while the one becomes the other.
 func TestComparedAtOneInstant(t *testing.T) {
+	t.Parallel()
 	m := build(t, numbered(twoCards))
 	mustDo(t, m, freezes, machine.Applied)
 	done := make(chan struct{})

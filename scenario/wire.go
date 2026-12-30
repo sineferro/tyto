@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sineferro/libhootl/files/jsondoc"
 	"github.com/sineferro/roost/format/scenariofile"
-	"github.com/sineferro/roost/redfish/rfbody"
 )
 
 // reply is an answer to judge: a Redfish answer, or a run of the client, which alone has an exit.
@@ -242,7 +242,7 @@ func (r *play) items(e *scenariofile.Each) ([]string, Failure) {
 	if !ok || sv.raw == nil {
 		return nil, bad("substitution")
 	}
-	spans, err := rfbody.Elements(sv.raw)
+	spans, err := jsondoc.Elements(sv.raw)
 	if err != nil {
 		return nil, bad("substitution")
 	}

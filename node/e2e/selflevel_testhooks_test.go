@@ -13,12 +13,12 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/start/admission"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/node/nodetest"
@@ -180,6 +180,33 @@ func TestSelfLevel(t *testing.T) {
 			t.Errorf("the node is at %s as the restore of a b2 snapshot is answered, want b2", at)
 		}
 	})
+	t.Run("a restore is answered with status saying whether one bundle states the restored slots", func(t *testing.T) {
+		r, _, release := settledBy(t, levelRig(t, "levels",
+			machines.Replace("platforms/"+machines.Named(t, "levels").Machine.Platform+"/bundles/b3.yaml", imageL3, imageL2)))
+		defer release()
+		held := func(what, bundle string, rows int) {
+			t.Helper()
+			if at, got := r.n.Bundle(), uncovered(t, r); at != bundle || len(got) != rows {
+				t.Errorf("%s: the node is at %s with the rows %+v, want %s and %d", what, at, got, bundle, rows)
+			}
+		}
+		snaps := map[string]string{}
+		for _, version := range []string{"IMG-NOWHERE.bin", imageL2, imageL1} {
+			activate(t, r, version)
+			snaps[version] = snapshotOf(t, r.n)
+		}
+		restore := func(version string) { adminWant(t, r.n, 204, "POST", "/admin/v1/restore", snaps[version]) }
+		restore("IMG-NOWHERE.bin")
+		held("an image of no bundle", "b1", 1)
+		restore(imageL1)
+		held("the image of the node's bundle", "b1", 0)
+		restore(imageL2)
+		held("an image of two other bundles", "b1", 1)
+		adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"b2"}`)
+		held("a level that another bundle states too", "b2", 1)
+		restore(imageL1)
+		held("the image of another bundle alone", "b1", 0)
+	})
 	t.Run("T-MODEL-373", func(t *testing.T) {
 		t.Run("a pushed image and the controller's own reset take the node to that image's level", func(t *testing.T) {
 			w, _, release := watched(t, "")
@@ -189,7 +216,7 @@ func TestSelfLevel(t *testing.T) {
 			req := r.Request("POST", "/redfish/v1/UpdateService/update", r.Extra)
 			req.Headers = append(req.Headers, wire.Header{Name: "Content-Type", Value: "application/octet-stream"},
 				wire.Header{Name: "Content-Length", Value: fmt.Sprint(len(image))})
-			req.Body = strings.NewReader(image)
+			req.Body = []byte(image)
 			if got := r.Send(t, req); got.Status != 202 {
 				t.Fatalf("the push = %d %.200s, want 202", got.Status, got.Body)
 			}
@@ -428,7 +455,8 @@ func TestSelfLevel(t *testing.T) {
 			}
 		})
 		t.Run("for a refusal of the level is not tried again until the slots change", func(t *testing.T) {
-			cfg := levelsRig(t)
+			cfg, log := levelsRig(t), &guardedBuffer{}
+			cfg.Log = log
 			resolve, failing := cfg.Level, &atomic.Bool{}
 			failing.Store(true)
 			cfg.Level = func(bundle string) (*admission.Resolved, error) {
@@ -440,6 +468,9 @@ func TestSelfLevel(t *testing.T) {
 			r, _, release := settledBy(t, cfg)
 			defer release()
 			activate(t, r, imageL2)
+			if !strings.Contains(log.String(), "self-levelling to b2 failed: test: the level does not resolve\n") {
+				t.Errorf("the log is %q, want the bundle and the cause", log.String())
+			}
 			failing.Store(false)
 			adminWant(t, r.n, 204, "POST", "/admin/v1/machine/firmware",
 				`{"component":"bmc","firmware":"image","slot":"pending","version":"IMG-NEXT.bin"}`)

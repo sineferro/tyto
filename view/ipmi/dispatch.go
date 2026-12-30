@@ -6,9 +6,8 @@ import (
 	"errors"
 	"slices"
 
-	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/libhootl/net/rmcp"
 	"github.com/sineferro/tyto/controller/ipmitable"
-	"github.com/sineferro/tyto/internal/rmcp"
 )
 
 const (
@@ -22,7 +21,7 @@ const (
 
 // entry is a command the engine serves, and the level it needs.
 type entry struct {
-	level ipmi.Privilege
+	level rmcp.Privilege
 	run   runner
 }
 
@@ -59,7 +58,7 @@ func (c *call) route() []byte {
 	case rmcp.Packet:
 		return c.packet(d)
 	case nil:
-		if errors.Is(err, ipmi.ErrUnserved) {
+		if errors.Is(err, rmcp.ErrUnserved) {
 			return c.drop(&e.dropped.Unserved)
 		}
 		return c.drop(&e.dropped.Malformed)

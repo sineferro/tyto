@@ -7,9 +7,9 @@ import (
 	"errors"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/qemu/qmp"
 	"github.com/sineferro/roost/platform"
-	"github.com/sineferro/tyto/internal/qemu/qmp"
 )
 
 const (
@@ -76,17 +76,12 @@ var errNoRun = errors.New("emulated: no emulator runs")
 // LineLevel is whether the line key reads asserted on the emulator that runs now, by a query of its own, not the last
 // poll's reading.
 func (c *Controller) LineLevel(key string) (bool, error) {
-	c.mu.Lock()
-	var client *qmp.Client
-	if c.cur != nil {
-		client = c.cur.client
-	}
-	c.mu.Unlock()
-	if client == nil {
+	r := c.monitored()
+	if r == nil {
 		return false, errNoRun
 	}
 	l := c.cfg.Recipe.Lines[key]
-	v, _, err := client.Query("qom-get", map[string]any{"path": gpioPath, "property": l.Pin}, "")
+	v, err := r.client.Query(r.ctx, "qom-get", map[string]any{"path": gpioPath, "property": l.Pin})
 	var level bool
 	if err == nil {
 		err = json.Unmarshal(v, &level)
@@ -157,7 +152,7 @@ func (w *wire) note(key string, err error) error {
 
 func (w *wire) put(key string, asserted bool) error {
 	l := w.c.cfg.Recipe.Lines[key]
-	return w.note(key, w.r.client.Run("qom-set",
+	return w.note(key, w.r.client.Run(w.r.ctx, "qom-set",
 		map[string]any{"path": gpioPath, "property": l.Pin, "value": asserted == (l.Active == "high")}))
 }
 
@@ -253,7 +248,7 @@ const (
 // read is whether the output key is asserted now.
 func (w *wire) read(key string) (asserted bool, got reading, err error) {
 	l := w.c.cfg.Recipe.Lines[key]
-	v, seen, err := w.r.client.Query("qom-get", map[string]any{"path": gpioPath, "property": l.Pin}, resetName)
+	v, seen, err := w.r.client.QueryCounting(w.r.ctx, "qom-get", map[string]any{"path": gpioPath, "property": l.Pin}, resetName)
 	if err != nil {
 		return false, readNone, w.note(key, err)
 	}

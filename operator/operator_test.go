@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/belief"
 	"github.com/sineferro/tyto/controller/pins"
@@ -448,6 +448,7 @@ var routes = []struct{ method, path, body string }{
 	{"POST", "/admin/v1/snapshot/take", `{"name":"a"}`},
 	{"GET", "/admin/v1/snapshot/taken?name=a", ""},
 	{"POST", "/admin/v1/restore", `{"format":1}`},
+	{"POST", "/admin/v1/restore/check", `{"format":1}`},
 }
 
 // watched is a Backend that notes any call into it.
@@ -473,6 +474,7 @@ func watched(called *int) operator.Backend {
 		Surfaces:       &surfacing{n: called},
 		Snapshot:       func() ([]byte, error) { *called++; return []byte(`{}`), nil },
 		Restore:        func([]byte) error { *called++; return nil },
+		RestoreCheck:   func([]byte) error { *called++; return nil },
 		Level:          func(string) error { *called++; return nil },
 		Schedule:       &planned{called: called},
 		Attestation:    &attested{called: called},
@@ -589,7 +591,8 @@ func TestOperatorBodies(t *testing.T) {
 	t.Parallel()
 	t.Run("a streamed body is read no further than its cap", func(t *testing.T) {
 		for _, r := range routes {
-			if r.body == "" || r.path == "/admin/v1/restore" || r.method == "PATCH" { // whose own caps TestBodyCaps has
+			// TestBodyCaps has the caps of these.
+			if r.body == "" || strings.HasPrefix(r.path, "/admin/v1/restore") || r.method == "PATCH" {
 				continue
 			}
 			var called int
@@ -705,7 +708,7 @@ func TestMachineReads(t *testing.T) {
 		Changes: func(after uint64) operator.MachineChanges {
 			asked = append(asked, after)
 			return operator.MachineChanges{Now: noon, Life: 2, Seq: 9, StructureDigest: "ab", PresentationDigest: "cd",
-				Whole: true, Changes: []operator.MachineChange{
+				Whole: true, More: true, Changes: []operator.MachineChange{
 					{Seq: 8, At: noon, MachineValue: operator.MachineValue{Key: "host.power", Value: &text}},
 					{Seq: 9, At: noon, MachineValue: operator.MachineValue{Key: "f:card.absent"}, Gone: true}}}
 		},
@@ -731,7 +734,7 @@ func TestMachineReads(t *testing.T) {
 			`"structureDigest":"ab","presentationDigest":"cd","state":[{"key":"host.power","value":"on"},` +
 			`{"key":"q:card.temp","validity":"unpowered"}]}`,
 		"machine/changes?after=7": `{"now":` + string(at) + `,"life":2,"seq":9,` +
-			`"structureDigest":"ab","presentationDigest":"cd","whole":true,"seed":"0a1b",` +
+			`"structureDigest":"ab","presentationDigest":"cd","whole":true,"more":true,"seed":"0a1b",` +
 			`"changes":[{"seq":8,"at":` + string(at) + `,"key":"host.power","value":"on"},{"seq":9,"at":` +
 			string(at) + `,"key":"f:card.absent","gone":true}]}`,
 		"machine/structure": `{"now":` + string(at) + `,"life":2,"seq":7,"structureDigest":"ab","presentationDigest":"cd",` +

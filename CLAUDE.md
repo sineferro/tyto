@@ -7,8 +7,11 @@ never code in tyto. Module `github.com/sineferro/tyto`, Go 1.27, unix only (Linu
 scope and settled: no Windows code paths, shims, CI, install notes or review findings.
 
 What reads and makes the data is in roost, `github.com/sineferro/roost`, which tyto imports and which never imports tyto:
-the capture, record and sanitize tools, the formats, and packages such as `wire`, `yamlfile`, `exit` and `clock`. A change to
-one of them is made there. To work on both, use a Go workspace outside both; never commit a `replace` or a `go.work`.
+the capture, record and sanitize tools, the formats, and packages such as `yamlfile` and `exit`. What any program needs that
+stands in for hardware is in libhootl, `github.com/sineferro/libhootl`, which imports neither: the clock, HTTP/1.1 byte for byte
+(`wire`), IPMI over LAN (`rmcp`), a client of QEMU's monitor (`qmp`), the devices of an emulated controller's buses and the rest.
+A change to one of them is made there. To work on several, use a Go workspace outside them; never commit a `replace` or a
+`go.work`.
 
 Read `docs/concepts.md` first, then the package comment of the package you are changing. `CONTRIBUTING.md` is the human
 version of the rules below. Rules for this machine alone, if any, are in `CLAUDE.local.md` (git-ignored); read it too
@@ -27,8 +30,8 @@ A BMC capture, a recorded trace, an identity map and a sanitizer key hold real n
   - an accounts file (`local/` is git-ignored for it);
   - any further path `CLAUDE.local.md` names.
 - A sanitized capture is not yet safe: it is safe once its report has been read and `tyto capture verify` exits 0.
-  Captures live in a roost, never in tyto. A code owner approves any change under `testing/testdata/` (`CODEOWNERS`).
-- `testing/testdata/` holds only vendored public mockups (`dmtf/`).
+  Captures live in a roost, never in tyto. A code owner approves any change under `testing/roost/` (`CODEOWNERS`).
+- `testing/roost/` holds only invented values. The public mockups of DMTF are in libhootl.
   Fixtures the tests build from a seed are never committed.
 - Errors, logs, test failures and reports describe a possible leak by location, class, length and shape, never by
   its value.
@@ -113,10 +116,10 @@ files=$(git diff --name-only --diff-filter=d main -- "${pat[@]}"; git ls-files -
 - Tight code: no slop, no API without a caller, no knob nothing sets.
 - Standard library first, then the de facto library for the job: Cobra (only in `internal/command` and roost's
   `cli`), `log/slog`, `os.Root`, `go.yaml.in/yaml/v3` through roost's `yamlfile`. Custom code needs a stated reason, as
-  roost's `wire` has: `net/http` canonicalises headers and hides the bytes tyto must replay. Avoiding a dependency is
+  libhootl's `wire` has: `net/http` canonicalises headers and hides the bytes tyto must replay. Avoiding a dependency is
   not a reason.
 - The release binary links only the modules in `scripts/release-modules.txt`; `release_test.go` enforces it.
-- No wall clock and no `math/rand` in logic. Time comes through roost's `clock` package. In tests use `clock.Driven` for
+- No wall clock and no `math/rand` in logic. Time comes through libhootl's `clock` package. In tests use `clock.Driven` for
   anything that takes a clock, and `testing/synctest` only to bound a timer that cannot be injected.
 - Vendor-neutral core: a difference between machines is a difference in roost data. New behaviour arrives only as a
   capability named for what it does, switched on and parameterised from config, proved on an artificial machine in

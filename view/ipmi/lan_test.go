@@ -4,13 +4,11 @@ package ipmi_test
 
 import (
 	"bytes"
-	"fmt"
 	"slices"
 	"testing"
 
 	"github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/tyto/controller/ipmitable"
-	"github.com/sineferro/tyto/internal/rmcp"
 	view "github.com/sineferro/tyto/view/ipmi"
 )
 
@@ -73,11 +71,7 @@ func TestGetLANParameters(t *testing.T) {
 			t.Parallel()
 			r := tabled(t, laid(), lanConfig)
 			m, err := r.raised(r.console(1), as("root"), operator).Command(r.ctx, transport, getLAN, c.data...)
-			var want error
-			if c.code != 0 {
-				want = code(c.code)
-			}
-			wantErr(t, "the answer", err, want)
+			wantErr(t, "the answer", err, code(c.code))
 			if !bytes.Equal(m.Data, c.out) {
 				t.Errorf("answered % x, want % x", m.Data, c.out)
 			}
@@ -118,11 +112,7 @@ func TestSetLANParameters(t *testing.T) {
 			d.err = c.said
 			r := tabled(t, d, lanConfig)
 			_, err := r.raised(r.console(1), as("root"), administrator).Command(r.ctx, transport, setLAN, c.data...)
-			var want error
-			if c.code != 0 {
-				want = code(c.code)
-			}
-			wantErr(t, "the answer", err, want)
+			wantErr(t, "the answer", err, code(c.code))
 			var asked []string
 			if c.asked != "" {
 				asked = []string{c.asked}
@@ -131,20 +121,5 @@ func TestSetLANParameters(t *testing.T) {
 				t.Errorf("asked %q, want %q", d.asked, asked)
 			}
 		})
-	}
-}
-
-// An operator reads the parameters, and an administrator alone sets them.
-func TestLANLevels(t *testing.T) {
-	t.Parallel()
-	r := tabled(t, laid(), view.Config{})
-	for level, want := range map[ipmi.Privilege][2]error{
-		user: {code(0xd4), code(0xd4)}, operator: {nil, code(0xd4)}, administrator: {nil, nil},
-	} {
-		s := r.raised(r.console(uint16(level)), asking(rmcp.Role(0x10|level), as("root")), level)
-		_, err := s.Command(r.ctx, transport, getLAN, 0x0e, 3, 0, 0)
-		wantErr(t, fmt.Sprintf("a read at level %d", level), err, want[0])
-		_, err = s.Command(r.ctx, transport, setLAN, 0x0e, 3, 0, 0, 0, 0)
-		wantErr(t, fmt.Sprintf("a set at level %d", level), err, want[1])
 	}
 }

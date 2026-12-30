@@ -12,13 +12,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/libhootl/files/jsonwalk"
+	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/ipmitable"
-	"github.com/sineferro/tyto/internal/jsonwalk"
-	"github.com/sineferro/tyto/internal/rmcp"
 )
 
 // roomy is a policy under which a password may be too long for an IPMI key, with the lockout of policyA.
@@ -26,9 +25,9 @@ var roomy = policyA.with("MinPasswordLength", 1, "MaxPasswordLength", 64)
 
 // levelsA are the levels of the roles over IPMI, and channelA how its channel may be used, until a test sets another.
 var (
-	levelsA = map[string]ipmi.Privilege{"Administrator": ipmi.PrivilegeAdministrator, "Operator": ipmi.PrivilegeOperator,
-		"ReadOnly": ipmi.PrivilegeUser}
-	channelA = ipmitable.ChannelAccess{Mode: 0x22, Limit: ipmi.PrivilegeAdministrator}
+	levelsA = map[string]rmcp.Privilege{"Administrator": rmcp.PrivilegeAdministrator, "Operator": rmcp.PrivilegeOperator,
+		"ReadOnly": rmcp.PrivilegeUser}
+	channelA = ipmitable.ChannelAccess{Mode: 0x22, Limit: rmcp.PrivilegeAdministrator}
 )
 
 // ipmiRig is an account rig whose controller serves IPMI, with more accounts configured after the rig's own.
@@ -37,7 +36,7 @@ func ipmiRig(t *testing.T, more ...controller.Account) *wrig {
 	return ipmiRigOf(t, levelsA, more...)
 }
 
-func ipmiRigOf(t *testing.T, levels map[string]ipmi.Privilege, more ...controller.Account) *wrig {
+func ipmiRigOf(t *testing.T, levels map[string]rmcp.Privilege, more ...controller.Account) *wrig {
 	t.Helper()
 	ss := sessionsFrom([]byte("seed-ipmi"), append(slices.Clone(configured), more...), families[0].rules)
 	is := controller.IPMISettings{Levels: levels, Channel: channelA, Locks: true}
@@ -90,7 +89,7 @@ func (w *wrig) wantKey(what, name, password string) {
 	}
 	want, err := rmcp.NewKey([]byte(password))
 	testkit.Must(w.t, err)
-	s, _ := ipmi.LookupSuite(17)
+	s, _ := rmcp.LookupSuite(17)
 	h := rmcp.Handshake{Suite: s, ConsoleID: 1, SystemID: 2, Role: 4, User: "u"}
 	code, err := h.RAKP2Code(want)
 	testkit.Must(w.t, err)
@@ -533,7 +532,7 @@ func TestIPMIConcurrent(t *testing.T) {
 	w := ipmiRig(t)
 	at := w.enrolled("busy", "pw-busy-0", "Operator")
 	const turns = 200
-	s, _ := ipmi.LookupSuite(17)
+	s, _ := rmcp.LookupSuite(17)
 	h := rmcp.Handshake{Suite: s, ConsoleID: 1, SystemID: 2, Role: 4, User: "busy"}
 	codes := map[string]bool{}
 	var changes []*controller.Request

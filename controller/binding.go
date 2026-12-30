@@ -12,12 +12,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sineferro/libhootl/files/jsondoc"
+	"github.com/sineferro/libhootl/redfish"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/literal"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/platform/statekey"
-	"github.com/sineferro/roost/redfish"
-	"github.com/sineferro/roost/redfish/rfbody"
+
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -180,10 +181,10 @@ func (s *Sim) withReadings(path string, body []byte, view View, pinned []string)
 	named := map[string]string{} // the resource each object below the top names, by the object's pointer
 	type scalar struct {
 		pointer string
-		at      redfish.Span
+		at      jsondoc.Span
 	}
 	var scalars []scalar
-	err := rfbody.VisitStrict(body, maxScalars, func(raw []byte, kind byte, at redfish.Span) error {
+	err := jsondoc.VisitTrusted(body, maxScalars, func(raw []byte, kind byte, at jsondoc.Span) error {
 		pointer := string(raw)
 		scalars = append(scalars, scalar{pointer, at})
 		prefix, ok := strings.CutSuffix(pointer, idSuffix)
@@ -202,7 +203,7 @@ func (s *Sim) withReadings(path string, body []byte, view View, pinned []string)
 	held := map[string]string{}        // the objects below the top that hold more than their reference
 	stamps := map[string]time.Time{}   // each entry's Timestamp to write, by pointer
 	marks := map[string]bool{}         // each entry's stale mark to write, by pointer
-	spans := map[string]redfish.Span{} // each Timestamp's place, and each Status's State and Health
+	spans := map[string]jsondoc.Span{} // each Timestamp's place, and each Status's State and Health
 	lits := map[string][]byte{}        // and its literal
 	words := map[string]string{}       // each Status's State and Health to write, by pointer
 	var omit []string                  // the places whose member is left out
@@ -287,11 +288,11 @@ func (s *Sim) withReadings(path string, body []byte, view View, pinned []string)
 	}
 	if len(marks) > 0 {
 		at := slices.Sorted(maps.Keys(marks))
-		addrs := make([]rfbody.Address, len(at))
+		addrs := make([]redfish.Address, len(at))
 		for i, p := range at {
-			addrs[i] = rfbody.Address{Pointer: p}
+			addrs[i] = redfish.Address{Pointer: p}
 		}
-		if places, found, err := rfbody.LocateAll(body, addrs); err == nil {
+		if places, found, err := redfish.LocateAddresses(body, addrs); err == nil {
 			for i, p := range at {
 				if lit := string(body[places[i].Start:places[i].End]); found[i] && (lit == "true" || lit == "false") {
 					cuts = append(cuts, overwrite{places[i], []byte(strconv.FormatBool(marks[p])), false})
@@ -399,7 +400,7 @@ func memberItems(body []byte) [][]byte {
 	if !ok {
 		return nil
 	}
-	spans, err := rfbody.Elements(array)
+	spans, err := jsondoc.Elements(array)
 	if err != nil {
 		return nil
 	}
@@ -412,7 +413,7 @@ func memberItems(body []byte) [][]byte {
 
 // memberID is the resource a member names, or "" where it names none.
 func memberID(item []byte) string {
-	f, err := rfbody.Fields(item, idSuffix)
+	f, err := jsondoc.Fields(item, idSuffix)
 	if err != nil || f[idSuffix].Count != 1 {
 		return ""
 	}
@@ -437,8 +438,8 @@ func omitted(body []byte, pointers []string) []byte {
 	if len(pointers) == 0 {
 		return body
 	}
-	var at []redfish.Span
-	err := rfbody.VisitStrict(body, maxScalars, func(p []byte, _ byte, span redfish.Span) error {
+	var at []jsondoc.Span
+	err := jsondoc.VisitTrusted(body, maxScalars, func(p []byte, _ byte, span jsondoc.Span) error {
 		if slices.Contains(pointers, string(p)) {
 			at = append(at, span)
 		}
@@ -447,7 +448,7 @@ func omitted(body []byte, pointers []string) []byte {
 	if err != nil {
 		return body
 	}
-	slices.SortFunc(at, func(x, y redfish.Span) int { return y.Start - x.Start })
+	slices.SortFunc(at, func(x, y jsondoc.Span) int { return y.Start - x.Start })
 	for _, v := range at {
 		body = dropMember(body, v)
 	}
@@ -456,7 +457,7 @@ func omitted(body []byte, pointers []string) []byte {
 
 // dropMember is body without the object member whose value is at: from the comma before it, or where it is the first,
 // to the comma after it and the space beyond. An array's element has no member to drop, and stays.
-func dropMember(body []byte, at redfish.Span) []byte {
+func dropMember(body []byte, at jsondoc.Span) []byte {
 	space := func(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c == '\r' }
 	i := at.Start - 1
 	for i > 0 && space(body[i]) {
@@ -664,12 +665,12 @@ func unlisted(body []byte, listed []BoundProperty, elsewhere int) []byte {
 		return cmp.Or(strings.Count(y, "/")-strings.Count(x, "/"), strings.Compare(x, y))
 	})
 	for _, array := range order {
-		spans, found, err := rfbody.LocateAll(body, []rfbody.Address{{Pointer: array}, {Pointer: array + "@odata.count"}})
+		spans, found, err := jsondoc.LocateAll(body, []string{array, array + "@odata.count"})
 		if err != nil || !found[0] {
 			continue
 		}
 		at := spans[0]
-		elems, err := rfbody.Elements(body[at.Start:at.End])
+		elems, err := jsondoc.Elements(body[at.Start:at.End])
 		if err != nil || len(elems) == 0 {
 			continue
 		}
@@ -720,7 +721,7 @@ func meets(pointer string, pinned []string) bool {
 
 // overwrite is what is written over a place of a body.
 type overwrite struct {
-	at   redfish.Span
+	at   jsondoc.Span
 	text []byte
 	part bool // a part's absence wrote it
 }
@@ -742,8 +743,8 @@ func splice(body []byte, cuts []overwrite) []byte {
 
 // topLevel is the value of body's member name, where it has one at its top level.
 func topLevel(body []byte, name string) ([]byte, bool) {
-	ms, err := redfish.Members(body)
-	i := rfbody.Index(ms, name)
+	ms, err := jsondoc.Members(body)
+	i := jsondoc.Index(ms, name)
 	if err != nil || i < 0 {
 		return nil, false
 	}

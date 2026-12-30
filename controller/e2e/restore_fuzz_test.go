@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	rf "github.com/sineferro/roost/redfish"
-	"github.com/sineferro/roost/redfish/rfbody"
+	"github.com/sineferro/libhootl/files/jsondoc"
+
 	"github.com/sineferro/tyto/controller"
 )
 
@@ -51,7 +51,7 @@ func FuzzRestore(f *testing.F) {
 			t.Fatalf("restored %+v, saved back %+v", d, got)
 		}
 		served := w.read(path)
-		if err := rfbody.VisitScalars(served.Body, 1<<20, func([]byte, byte, rf.Span) error { return nil }); err != nil {
+		if err := jsondoc.VisitScalars(served.Body, 1<<20, func([]byte, byte, jsondoc.Span) error { return nil }); err != nil {
 			t.Fatalf("the restored value %q leaves the served body %q unreadable: %v", value, served.Body, err)
 		}
 		if got, held := valueAt(t, served, pointer); !empty && (!held || !sameJSON(got, value)) {

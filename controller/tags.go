@@ -12,9 +12,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sineferro/roost/redfish"
-	"github.com/sineferro/roost/redfish/rfbody"
-	"github.com/sineferro/roost/wire"
+	"github.com/sineferro/libhootl/files/jsondoc"
+	"github.com/sineferro/libhootl/net/wire"
+
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -83,8 +83,8 @@ const tagName = "@odata.etag"
 
 // repeated is body with the tag it repeats at its top level, in whatever form, fresh.
 func repeated(body []byte, fresh string) []byte {
-	ms, err := redfish.Members(body)
-	i := rfbody.Index(ms, tagName)
+	ms, err := jsondoc.Members(body)
+	i := jsondoc.Index(ms, tagName)
 	if err != nil || i < 0 {
 		return body
 	}

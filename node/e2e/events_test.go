@@ -17,10 +17,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/node/nodetest"
 )
@@ -1200,4 +1200,32 @@ func streamAt(t *testing.T, r *replay, path string) *stream {
 		})
 	}()
 	return s
+}
+
+func TestFactoryDefaultEvents(t *testing.T) {
+	r := logged(t)
+	at := subscribe(t, r, "http://example.invalid/a", "")
+	note(t, r)
+	before, _ := entriesOf(t, r)
+	bmcReset(t, r.n)
+	bmcBooted(t, r)
+	if got := r.Fetch(t, "GET", at); got.Status != 200 {
+		t.Errorf("a subscription after a reset = %d, want 200", got.Status)
+	}
+	bmcDefaulted(t, r.n)
+	bmcBooted(t, r)
+	if got := r.Fetch(t, "GET", at); got.Status != 404 {
+		t.Errorf("a subscription after a factory default = %d, want 404", got.Status)
+	}
+	if after, _ := entriesOf(t, r); !slices.Contains(after, before[len(before)-1]) {
+		t.Errorf("the log lists %v after a factory default, want the last of %v still there", after, before)
+	}
+	d := newSink(t, accepting)
+	if again := subscribe(t, r, d.URL, "again"); again == at {
+		t.Errorf("a new subscription has the place %s of the one dropped", again)
+	}
+	note(t, r)
+	if got := deliveredOf(t, nodetest.Within(t, d.got)); got.Context != "again" {
+		t.Errorf("the new subscription is sent %+v, want its own context", got)
+	}
 }

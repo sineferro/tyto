@@ -14,12 +14,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sineferro/libhootl/files/jsondoc"
+	"github.com/sineferro/libhootl/net/wire"
+	"github.com/sineferro/libhootl/redfish"
 	"github.com/sineferro/roost/capture"
+	"github.com/sineferro/roost/crawl"
 	"github.com/sineferro/roost/format/capdir"
-	"github.com/sineferro/roost/redfish"
-	"github.com/sineferro/roost/redfish/rfbody"
+
 	"github.com/sineferro/roost/start/importer"
-	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
 )
 
@@ -90,12 +92,12 @@ type Live func(path string) Moving
 type Moving struct {
 	Whole bool
 	Heads []string
-	Body  func(captured []byte) func(redfish.Change) bool
+	Body  func(captured []byte) func(jsondoc.Change) bool
 }
 
 // always is a Body that judges each change alone.
-func always(moves func(redfish.Change) bool) func([]byte) func(redfish.Change) bool {
-	return func([]byte) func(redfish.Change) bool { return moves }
+func always(moves func(jsondoc.Change) bool) func([]byte) func(jsondoc.Change) bool {
+	return func([]byte) func(jsondoc.Change) bool { return moves }
 }
 
 // Served is what moves in a node served for a compare: its accounts are the run's own, never the captured unit's, and a
@@ -108,24 +110,24 @@ func Served(clocks []controller.Place) Live {
 }
 
 func servedAt(path string, clocks []controller.Place) Moving {
-	moved := func(c redfish.Change) bool { return c.Kind == string(Value) || c.Kind == string(Length) }
+	moved := func(c jsondoc.Change) bool { return c.Kind == string(Value) || c.Kind == string(Length) }
 	heads := []string{"ETag", "Content-Length"}
 	switch kept := strings.TrimSuffix(path, "/"); {
 	case strings.HasPrefix(kept, accountsAt+"/"):
 		return Moving{Whole: true}
 	case kept == accountsAt:
-		return Moving{Heads: heads, Body: always(func(c redfish.Change) bool {
+		return Moving{Heads: heads, Body: always(func(c jsondoc.Change) bool {
 			return strings.HasPrefix(c.Pointer, "/Members/") ||
 				moved(c) && (c.Pointer == "/Members" || c.Pointer == "/Members@odata.count" || c.Pointer == "/@odata.etag")
 		})}
 	case strings.HasPrefix(kept, reportsAt+"/"):
-		return Moving{Heads: heads, Body: always(func(c redfish.Change) bool {
+		return Moving{Heads: heads, Body: always(func(c jsondoc.Change) bool {
 			value, ok := strings.CutPrefix(c.Pointer, "/MetricValues/")
 			_, rest, _ := strings.Cut(value, "/")
 			return moved(c) && (c.Pointer == "/Timestamp" || c.Pointer == "/@odata.etag" || ok && rest == "Timestamp")
 		})}
 	}
-	return Moving{Body: func(captured []byte) func(redfish.Change) bool {
+	return Moving{Body: func(captured []byte) func(jsondoc.Change) bool {
 		var ids map[string]string
 		// shown says whether the controller writes its clock at pointer: in the resource at path, exactly as asked
 		// for, or in an object that holds a clock's resource whole, as a collection that inlines
@@ -136,7 +138,7 @@ func servedAt(path string, clocks []controller.Place) Moving {
 			}
 			if ids == nil {
 				ids = map[string]string{}
-				_ = rfbody.VisitScalars(captured, math.MaxInt, func(p []byte, _ byte, at redfish.Span) error {
+				_ = jsondoc.VisitScalars(captured, math.MaxInt, func(p []byte, _ byte, at jsondoc.Span) error {
 					if prefix, ok := strings.CutSuffix(string(p), "/@odata.id"); ok {
 						if id, err := jsontext.AppendUnquote(nil, captured[at.Start:at.End]); err == nil {
 							ids[prefix] = string(id)
@@ -150,7 +152,7 @@ func servedAt(path string, clocks []controller.Place) Moving {
 				return ok && prefix != "" && ids[prefix] == c.Path
 			})
 		}
-		return func(c redfish.Change) bool {
+		return func(c jsondoc.Change) bool {
 			form := dateForm(c.Was)
 			return form != "" && form == dateForm(c.Now) && shown(c.Pointer)
 		}
@@ -346,7 +348,7 @@ func keyOf(path, query string) string {
 	if query == "" {
 		return path
 	}
-	if c, ok := rfbody.CanonicalQuery(query); ok {
+	if c, ok := redfish.CanonicalQuery(query); ok {
 		return path + "?\x00" + c
 	}
 	return path + "?" + query
@@ -396,7 +398,7 @@ func unreadOf(s *importer.Store, reached map[string]bool, lost []importer.Resour
 		}
 	}
 	linked := linkedIn(all)
-	for _, p := range redfish.Seeds {
+	for _, p := range crawl.Seeds {
 		linked[strings.TrimSuffix(p, "/")] = true
 	}
 	byKey := map[string]importer.Resource{}
@@ -441,7 +443,7 @@ func unreadOf(s *importer.Store, reached map[string]bool, lost []importer.Resour
 func linkedIn(all []importer.Resource) map[string]bool {
 	linked := map[string]bool{}
 	for _, res := range all {
-		doc, err := redfish.Parse(res.Body, math.MaxInt, math.MaxInt64)
+		doc, err := redfish.ReadResource(res.Body, math.MaxInt, math.MaxInt64)
 		if err != nil {
 			continue
 		}
@@ -453,7 +455,7 @@ func linkedIn(all []importer.Resource) map[string]bool {
 			}
 			ref := redfish.ParseRef(l.Raw)
 			path, query, _ := strings.Cut(ref.Key, "?")
-			if key := keyOf(path, query); l.Rule == "" && !ref.External && key != keyOf(res.Path, res.Query) {
+			if key := keyOf(path, query); l.Kind == redfish.ToResource && !ref.External && key != keyOf(res.Path, res.Query) {
 				linked[key] = true
 			}
 		}
@@ -468,12 +470,12 @@ func linkedIn(all []importer.Resource) map[string]bool {
 func seedsOf(s *importer.Store, family []string) []string {
 	all := append(s.Resources(), s.Failures()...)
 	linked := linkedIn(all)
-	for _, p := range slices.Concat(redfish.Seeds, family) {
+	for _, p := range slices.Concat(crawl.Seeds, family) {
 		linked[keyOf(p, "")] = true
 	}
 	out := slices.Clone(family)
 	for _, r := range all {
-		if !linked[keyOf(r.Path, "")] && redfish.Seedable(r.Path) {
+		if !linked[keyOf(r.Path, "")] && crawl.Seedable(r.Path) {
 			out = append(out, r.Path)
 		}
 	}
@@ -556,15 +558,15 @@ func answer(got Read, want importer.Resource, m Moving, decode coder) []Differen
 	if bytes.Equal(gotBody, wantBody) {
 		return out
 	}
-	a, aerr := redfish.Walk(wantBody, capture.DefaultMaxLinks, capture.DefaultMaxLinkBytes)
-	b, berr := redfish.Walk(gotBody, capture.DefaultMaxLinks, capture.DefaultMaxLinkBytes)
+	a, aerr := jsondoc.ReadTree(wantBody, capture.DefaultMaxLinks, capture.DefaultMaxLinkBytes)
+	b, berr := jsondoc.ReadTree(gotBody, capture.DefaultMaxLinks, capture.DefaultMaxLinkBytes)
 	if aerr != nil || berr != nil {
 		at("", Form)
 		return out
 	}
 	// Every change is found before the live ones are dropped, so that they take no place from the rest; the walk already
 	// bounds how many there can be.
-	changes, _ := redfish.Compare(a, b, math.MaxInt)
+	changes, _ := jsondoc.Compare(a, b, math.MaxInt)
 	if len(changes) == 0 {
 		at("", Form)
 	}
@@ -664,12 +666,13 @@ func Crawled(d *capdir.Dir) iter.Seq2[Read, error] {
 	}
 }
 
-// failedRead says whether a capture line's error is of a read that got no whole answer: of the transport, or of bytes
-// that broke the protocol. One of an answer the capture declines, such as an event stream, is the node's answer.
+// failedRead says whether a capture line's error is of a read that got no whole answer: of the transport, of a request that
+// could not be written, or of bytes that broke the protocol. One of an answer the capture declines, such as an event
+// stream, is the node's answer.
 func failedRead(words string) bool {
 	switch words {
 	case "timeout", "reset", "refused", "EOF", "connection failed", "tls handshake failed":
 		return true
 	}
-	return strings.HasPrefix(words, "wire: malformed ")
+	return strings.HasPrefix(words, wire.ErrMalformed.Error()) || strings.HasPrefix(words, wire.ErrInvalid.Error())
 }

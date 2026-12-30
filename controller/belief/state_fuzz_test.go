@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/libhootl/files/jsonwalk"
 	"github.com/sineferro/tyto/controller/belief"
-	"github.com/sineferro/tyto/internal/jsonwalk"
 )
 
 // FuzzState holds the state reader to its form: what it refuses it refuses in fixed words, and a state it reads and a

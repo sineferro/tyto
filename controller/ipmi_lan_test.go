@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/platform/statekey"
-	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
@@ -27,6 +27,11 @@ func (judging) Act(string, []Property, machine.Instant) machine.Act      { retur
 func (judging) Shown(string, []byte, machine.Instant) []Property         { return nil }
 func (judging) Action(string, []Property, machine.Instant) ActionOutcome { return ActionOutcome{} }
 func (j judging) Check(string, Property, machine.Instant) Verdict        { return Verdict(j) }
+func (judging) Sole(string, []Property) (sole, other string)             { return "", "" }
+
+func (judging) Form(string, string, []Property, machine.Instant) ActionOutcome {
+	return ActionOutcome{}
+}
 
 func addressAt(path string, settable bool) []LANParameter {
 	return []LANParameter{{Key: "address", Number: ipmi.LANAddress, Stated: true, Data: ipmi.DefaultLAN(ipmi.LANAddress),

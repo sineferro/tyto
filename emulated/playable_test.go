@@ -4,6 +4,8 @@ package emulated
 
 import (
 	"errors"
+	"maps"
+	"slices"
 	"testing"
 
 	"github.com/sineferro/roost/platform"
@@ -26,6 +28,14 @@ func playable() *platform.Recipe {
 			{Kind: platform.PartCPLDConfig, Chip: "lcmxo2-4000hc"}, {Kind: platform.PartCPLDConfig, Chip: "lcmxo3lf-4300c"},
 			{Kind: platform.PartClock, Chip: "nct3018y"}, {Kind: platform.PartSensor}},
 		Clock: &platform.RecipeClock{RTC: "two-counter", At: 0xffffffec},
+	}
+}
+
+// Every reading that a roost names is one that a part shows, and no other is.
+func TestReadings(t *testing.T) {
+	want := slices.Sorted(maps.Keys(platform.ReadingKinds))
+	if got := slices.Sorted(slices.Values(Readings[:])); !slices.Equal(got, want) {
+		t.Errorf("the readings are %q, want %q", got, want)
 	}
 }
 

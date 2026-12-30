@@ -12,15 +12,14 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"go.yaml.in/yaml/v3"
-
+	"github.com/sineferro/libhootl/net/unixsocket"
 	"github.com/sineferro/roost/program/exit"
 	"github.com/sineferro/roost/yamlfile"
 	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/internal/cloudinit"
-	"github.com/sineferro/tyto/internal/qemu"
 	"github.com/sineferro/tyto/machine/vm"
 	"github.com/sineferro/tyto/node"
+	"go.yaml.in/yaml/v3"
 )
 
 // hostFile is the settings file --vm names: how the host of the computer the BMC powers is run as a virtual machine.
@@ -451,7 +450,7 @@ var portRules = fmt.Sprintf("virtio-ports is a list of at most %d ports of the g
 
 // socketFits says whether path is one that a unix socket may have for a node whose number has two digits.
 func socketFits(path string) bool {
-	return utf8.ValidString(path) && len(strings.ReplaceAll(path, "%n", "64")) <= qemu.MaxSocket
+	return utf8.ValidString(path) && len(strings.ReplaceAll(path, "%n", "64")) <= unixsocket.MaxPath
 }
 
 const networkRules = "a tap excludes the rest and exists, a boot file needs a directory, a directory is there, and an address " +

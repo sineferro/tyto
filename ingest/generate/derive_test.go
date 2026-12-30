@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/binding"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/start/quantity"
@@ -164,7 +165,7 @@ func TestDeriveStatedAt(t *testing.T) {
 	}
 	pl.Sets["bmc"].Stated = slices.Repeat(pl.Sets["bmc"].Stated, 1<<15)
 	_, err = generate.Derive(generate.Inputs{Resources: rs, Platform: pl})
-	if _, named := errors.AsType[*quantity.StatedError](err); named || !errors.Is(err, quantity.ErrTooLarge) {
+	if _, named := errors.AsType[*quantity.StatedError](err); named || !errors.Is(err, binding.ErrTooLarge) {
 		t.Errorf("Derive of rows over the bound together = %v, want them over it, naming no row", err)
 	}
 }
@@ -246,7 +247,7 @@ func TestRowsLeft(t *testing.T) {
 	for n, over := range map[int]bool{left: false, left + 1: true} {
 		pl.Sets = map[string]*platform.Set{"bmc": {ID: "bmc/L1", ControllerSet: platform.ControllerSet{Stated: rows[:1+n]}}}
 		_, err := generate.Derive(generate.Inputs{Resources: rs, Platform: pl})
-		if errors.Is(err, quantity.ErrTooLarge) != over {
+		if errors.Is(err, binding.ErrTooLarge) != over {
 			t.Errorf("%d rows beside the power row, of %d left: %v, want over the bound %v", n, left, err, over)
 		}
 	}

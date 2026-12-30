@@ -13,6 +13,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/sineferro/libhootl/testing/update"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/view/https"
@@ -44,7 +45,7 @@ func TestDocumentGolden(t *testing.T) {
 	golden := func(file string, b operator.Backend) func(*testing.T) {
 		return func(t *testing.T) {
 			got := document(t, b)
-			if *rewrite {
+			if update.Asked() {
 				if err := os.MkdirAll("../docs/reference", 0o755); err != nil {
 					t.Fatal(err)
 				}
@@ -65,7 +66,8 @@ func TestDocumentGolden(t *testing.T) {
 		full, replay := string(document(t, fullBackend(new(int)))), string(document(t, replayBackend()))
 		for _, id := range []string{"machine-button", "machine-power", "machine", "machine-changes",
 			"machine-structure", "machine-presentation", "graphql", "controller-clocks",
-			"controller-reset", "level", "snapshot", "snapshot-take", "snapshot-taken", "restore"} {
+			"controller-reset", "level", "snapshot", "snapshot-take", "snapshot-taken", "restore",
+			"restore-check"} {
 			if !strings.Contains(full, `"operationId":"`+id+`"`) || strings.Contains(replay, `"operationId":"`+id+`"`) {
 				t.Errorf("%s is in the full document and not the replay one: want both", id)
 			}

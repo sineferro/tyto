@@ -290,6 +290,7 @@ func TestLiveClockOffset(t *testing.T) {
 // A flash is in the middle of taking an image only while a block that the image fills, and that only an update writes, is
 // erased: the running firmware's own writes to its file system and its boot environment are no update.
 func TestMidWriting(t *testing.T) {
+	t.Parallel()
 	env := &platform.RecipeEnv{At: 0x140000, Size: 0x20000}
 	image := bytes.Repeat([]byte{0x5a}, 0x4000000)
 	erase := func(b []byte, at, n int) []byte { copy(b[at:at+n], bytes.Repeat([]byte{0xff}, n)); return b }

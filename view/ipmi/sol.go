@@ -8,9 +8,9 @@ import (
 	"slices"
 	"time"
 
+	"github.com/sineferro/libhootl/net/rmcp"
 	"github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/tyto/controller/ipmitable"
-	"github.com/sineferro/tyto/internal/rmcp"
 )
 
 // SOL is what serial over LAN is served of: the serial console of a computer, which is the machine's. A session that activates

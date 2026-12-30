@@ -17,13 +17,14 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/files/jsondoc"
+	"github.com/sineferro/libhootl/net/wire"
+	"github.com/sineferro/libhootl/redfish"
 	"github.com/sineferro/roost/ipmi/sel"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/statekey"
-	"github.com/sineferro/roost/redfish"
-	"github.com/sineferro/roost/redfish/rfbody"
-	"github.com/sineferro/roost/wire"
+
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -130,7 +131,7 @@ func (s *Sim) newLogbook(w *Writes) (*logbook, error) {
 		unlit: acOff(snap), out: holds(snap, s.out)}
 	for _, l := range w.Logs {
 		res, ok := s.src.Captured(l.Entries)
-		if !ok || res.Status/100 != 2 || !rfbody.Object(res.Body) {
+		if !ok || res.Status/100 != 2 || !jsondoc.IsObject(res.Body) {
 			return nil, ErrLog
 		}
 		items, paged := s.chain(l.Entries)
@@ -144,7 +145,7 @@ func (s *Sim) newLogbook(w *Writes) (*logbook, error) {
 		}
 		g := &grown{EventLog: l, head: untagged(res.Header), shell: withoutMember(res.Body, linkName), captured: items}
 		if svc, ok := s.src.Captured(l.Service); ok && svc.Status/100 == 2 {
-			if v, err := rfbody.Locate(svc.Body, "/DateTime"); err == nil {
+			if v, err := jsondoc.Locate(svc.Body, "/DateTime"); err == nil {
 				g.dated = svc.Body[v.Start:v.End]
 			}
 		}
@@ -162,7 +163,7 @@ func (s *Sim) newLogbook(w *Writes) (*logbook, error) {
 // stateMembers settles which form the members of g's collection have, that of its model or of what was captured, and puts the
 // captured ones of the other form in it: one whose entry was not captured by itself stays as it is.
 func (s *Sim) stateMembers(g *grown) {
-	link := func(item []byte) bool { _, ok := rfbody.Reference(item); return ok }
+	link := func(item []byte) bool { _, ok := redfish.Reference(item); return ok }
 	g.whole = g.Model.Members == platform.LogWhole ||
 		g.Model.Members == "" && slices.ContainsFunc(g.captured, func(it []byte) bool { return !link(it) })
 	if g.Model.Members == "" {
@@ -175,7 +176,7 @@ func (s *Sim) stateMembers(g *grown) {
 		}
 		p := memberID(it)
 		res, ok := s.src.Captured(p)
-		if !ok || res.Status/100 != 2 || !rfbody.Object(res.Body) {
+		if !ok || res.Status/100 != 2 || !jsondoc.IsObject(res.Body) {
 			continue
 		}
 		g.restated[p] = res.Body
@@ -349,6 +350,16 @@ func (b *logbook) rebooted(until time.Time) {
 	// Woken before it looks, so that an until that passes between the two is not missed.
 	b.wakeAt(until)
 	b.up(b.clk.Now())
+}
+
+// unsubscribe leaves the subscriptions captured alone.
+func (b *logbook) unsubscribe() {
+	if b == nil || b.sent == nil {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.sent.dropped()
 }
 
 // boots has the logs be of a controller that is booting until until, as one already under way.
@@ -665,18 +676,18 @@ func (g *grown) date(at time.Time) string {
 
 // withMembers is body, a collection, holding items as its Members, and their count where it has one.
 func withMembers(body []byte, items [][]byte) []byte {
-	members, err := redfish.Members(body)
+	members, err := jsondoc.Members(body)
 	if err != nil {
 		return body
 	}
-	var at []redfish.Entry
+	var at []jsondoc.Member
 	for _, name := range []string{"Members", "Members@odata.count"} {
-		if i := rfbody.Index(members, name); i >= 0 {
+		if i := jsondoc.Index(members, name); i >= 0 {
 			at = append(at, members[i])
 		}
 	}
 	// The later span first, so that the earlier one still holds.
-	slices.SortFunc(at, func(a, b redfish.Entry) int { return b.Value.Start - a.Value.Start })
+	slices.SortFunc(at, func(a, b jsondoc.Member) int { return b.Value.Start - a.Value.Start })
 	out := slices.Clone(body)
 	for _, e := range at {
 		with := []byte(strconv.Itoa(len(items)))

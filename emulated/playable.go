@@ -7,9 +7,10 @@ import (
 	"math"
 	"regexp"
 
+	"github.com/sineferro/libhootl/qemu/devices/i2c"
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/tyto/emulated/cpld"
 	"github.com/sineferro/tyto/emulated/ffs"
-	"github.com/sineferro/tyto/emulated/i2c"
 )
 
 // RecipeError is what a recipe asks and tyto cannot do: its place, and why in fixed words.
@@ -27,6 +28,9 @@ const (
 	layoutTwoCounter = "two-counter"
 	clockSpan        = 20
 )
+
+// Readings are the names that a recipe has for what a PMBus part measures.
+var Readings = [i2c.Readings]string{i2c.VIN: "vin", i2c.VOUT: "vout", i2c.IOUT: "iout", i2c.PIN: "pin", i2c.TEMP: "temp"}
 
 // linePin is the name of a pin of the GPIO controller at gpioPath.
 var linePin = regexp.MustCompile(`^gpio([A-Z]|A[A-C])[0-7]$`)
@@ -89,7 +93,7 @@ func unplayed(x platform.RecipeI2C) (key, why string) {
 			return "chip", "a clock chip that tyto does not play"
 		}
 	case platform.PartCPLDConfig:
-		if !i2c.HasCPLD(x.Chip) {
+		if !cpld.Has(x.Chip) {
 			return "chip", "a CPLD that tyto does not play"
 		}
 	case platform.PartPMBus:
@@ -102,12 +106,12 @@ func unplayed(x platform.RecipeI2C) (key, why string) {
 		case !shunt && x.Shunt != 0:
 			return "shunt", "a key that the chip does not take"
 		}
-		for _, r := range i2c.ReadingNames {
+		for _, r := range Readings {
 			if _, ok := x.Signals[r]; !ok {
 				return "signals/" + r, "a reading of the chip without its signal"
 			}
 		}
-		if len(x.Signals) != len(i2c.ReadingNames) {
+		if len(x.Signals) != len(Readings) {
 			return "signals", "a reading that the chip does not have"
 		}
 	}

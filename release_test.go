@@ -116,9 +116,9 @@ func TestReleaseModules(t *testing.T) {
 	}
 }
 
-// The release build links neither the scenario runner, nor any test code, of the roost's module either, nor a client library
-// that the harness alone uses, with the test hooks or without. The probe of a package that does link them proves the probe
-// sees them.
+// The release build links neither the scenario runner, nor any test code, of roost's module and libhootl's either, nor a client
+// library that the harness alone uses, with the test hooks or without. The probe of a package that does link them proves the
+// probe sees them.
 func TestReleaseLinksNoTestCode(t *testing.T) {
 	const mod = "github.com/sineferro/tyto/"
 	linked := func(pkg string, tags ...string) (test, libs []string) {
@@ -131,7 +131,8 @@ func TestReleaseLinksNoTestCode(t *testing.T) {
 		for _, p := range strings.Fields(string(out)) {
 			switch {
 			case p == mod+"scenario" || strings.HasPrefix(p, mod+"scenario/") || strings.HasPrefix(p, mod+"testing/") ||
-				strings.HasPrefix(p, "github.com/sineferro/roost/testing/"):
+				strings.HasPrefix(p, "github.com/sineferro/roost/testing/") ||
+				strings.HasPrefix(p, "github.com/sineferro/libhootl/") && strings.HasSuffix(p, "test"):
 				test = append(test, p)
 			case strings.HasPrefix(p, "github.com/stmcginnis/gofish") || strings.HasPrefix(p, "github.com/bmc-toolbox/"):
 				libs = append(libs, p)
@@ -152,6 +153,9 @@ func TestReleaseLinksNoTestCode(t *testing.T) {
 	}
 	if test, _ := linked("./internal/dev/gaterun"); !slices.Contains(test, "github.com/sineferro/roost/testing/machines") {
 		t.Errorf("the probe missed the roost module's test support that the scenario runner's command links: %v", test)
+	}
+	if test, _ := linked("./testing/roostrun"); !slices.Contains(test, "github.com/sineferro/libhootl/net/rmcp/rmcptest") {
+		t.Errorf("the probe missed libhootl's test support that the scenario runner links: %v", test)
 	}
 	if !slices.Contains(libs, "github.com/stmcginnis/gofish") {
 		t.Errorf("the probe missed the Go client that the client harness links: %v", libs)

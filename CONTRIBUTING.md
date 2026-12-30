@@ -16,8 +16,6 @@ BMC captures, recorded traces, identity maps and sanitizer keys hold real names,
 - Don't attach raw data to an issue or a pull request, and don't paste from it. If you think something leaks, describe
   it by where it is, what kind of value it is, and its length and shape, never the value itself. `docs/security.md`
   explains why.
-- `testing/testdata/` holds only the vendored public DMTF mockups (`dmtf/`). A code owner reviews every change
-  there.
 
 ## What tyto expects of a change
 
@@ -26,9 +24,9 @@ To see what we suggest to AI coding agents working on tyto (writing tests first,
 [`CLAUDE.md`](CLAUDE.md); take what helps.
 A few things in tyto work differently from most Go projects, and a change has to respect them:
 
-- **Time.** Code never reads the wall clock or uses `math/rand`. Time comes from roost's `clock` package, so tests can drive
-  it: a test advances a `clock.Driven` once the code under test is waiting (`Driven.BlockUntil`), never by sleeping.
-- **Wire bytes.** roost's `wire` package exists because `net/http` rewrites headers that tyto must replay byte for
+- **Time.** Code never reads the wall clock or uses `math/rand`. Time comes from libhootl's `clock` package, so tests can
+  drive it: a test advances a `clock.Driven` once the code under test is waiting (`Driven.BlockUntil`), never by sleeping.
+- **Wire bytes.** libhootl's `wire` package exists because `net/http` rewrites headers that tyto must replay byte for
   byte. Don't replace it with `net/http`.
 - **Test hooks.** Tests run with the `testhooks` build tag, and again without it, as the release build has no hooks.
 - **The release binary** links only the modules in `scripts/release-modules.txt`; a test enforces it.
@@ -74,7 +72,8 @@ as an outside dependency that is fetched when the test runs: don't vendor it, co
 
 What reads or makes the data is in [roost](https://github.com/sineferro/roost): the capture, record and sanitize tools,
 the readers of a capture and a roost, and the format's reference pages. A change to one of those goes there. A change
-that needs both, such as a new capability, starts in roost, and tyto then takes the release that has it. To work on both
+that needs both, such as a new capability, starts in roost, and tyto then takes the release that has it. The clock, the wire
+and the protocols that both build on are in [libhootl](https://github.com/sineferro/libhootl), on the same terms. To work on both
 at once, join two checkouts in a Go workspace outside both, and commit neither a `replace` nor a `go.work`.
 [`docs/development.md`](docs/development.md#two-repositories) has the steps, and those of taking a release of roost.
 

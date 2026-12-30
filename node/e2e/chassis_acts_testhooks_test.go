@@ -46,6 +46,7 @@ func shelfMachine(t *testing.T) *machines.M {
 }
 
 func TestChassisActs(t *testing.T) {
+	t.Parallel()
 	t.Run("T-ACTION-003", func(t *testing.T) {
 		t.Run("a shelf with no system is turned off and on by its chassis' reset", func(t *testing.T) {
 			r := firstModelled(t, shelfMachine(t))

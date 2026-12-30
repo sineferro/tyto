@@ -20,14 +20,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/qemu/devices/i2c"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/emulated/emutest"
-	"github.com/sineferro/tyto/emulated/i2c"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node/board"
 )
@@ -767,6 +767,7 @@ func TestLiveLimits(t *testing.T) {
 
 // The live steps cannot run here, but the tree they boot can be read: it must load, keeping the power parts and powering them.
 func TestLiveRig(t *testing.T) {
+	t.Parallel()
 	file, err := os.ReadFile(filepath.Join("testdata", "emulation", "catalina.yaml"))
 	testkit.Must(t, err)
 	kept := withoutParts(string(file))
@@ -799,8 +800,8 @@ func TestLiveRig(t *testing.T) {
 			continue
 		}
 		parts++
-		got := board.PowerOf(x, view)
-		if !got.Present || !got.On || got.Valid != [i2c.Readings]bool{true, true, true, true, true} {
+		got, present := board.PowerOf(x, view)
+		if !present || !got.On || got.Valid != [i2c.Readings]bool{true, true, true, true, true} {
 			t.Errorf("%s shows %+v: its readings would all be refused", x.Of, got)
 		}
 	}
@@ -817,8 +818,8 @@ func TestLiveRig(t *testing.T) {
 		if x.Kind != platform.PartPMBus {
 			continue
 		}
-		got := board.PowerOf(x, view)
-		if !got.Present || got.On || got.Valid != [i2c.Readings]bool{i2c.VIN: true, i2c.TEMP: true} {
+		got, present := board.PowerOf(x, view)
+		if !present || got.On || got.Valid != [i2c.Readings]bool{i2c.VIN: true, i2c.TEMP: true} {
 			t.Errorf("%s with its load off shows %+v: want its input volts and temperature alone", x.Of, got)
 		}
 	}

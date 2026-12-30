@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/testing/await"
 	"github.com/sineferro/roost/platform/statekey"
-	"github.com/sineferro/tyto/internal/nodeclock"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -151,16 +151,11 @@ func TestRunnerGuard(t *testing.T) {
 				f()
 			}
 			base := clock.NewDriven(time.Unix(0, 0))
-			r := New(Controller{Machine: broken{}, Clock: nodeclock.Guarded(base, guard), Tell: shown, Guard: guard}, nil)
+			r := New(Controller{Machine: broken{}, Clock: clock.Guarded(base, guard), Tell: shown, Guard: guard}, nil)
 			run(r)
 			base.Advance(time.Second)
-			select {
-			case p := <-caught:
-				if p == nil {
-					t.Error("the guard ran it with no panic")
-				}
-			case <-time.After(10 * time.Second):
-				t.Fatal("no panic came to the guard")
+			if await.Within(t, caught, "a panic to come to the guard") == nil {
+				t.Error("the guard ran it with no panic")
 			}
 			if !r.mu.TryLock() {
 				t.Error("the Runner holds its lock past the panic")

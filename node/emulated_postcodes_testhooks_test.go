@@ -114,6 +114,7 @@ func none(t *testing.T, f *qemutest.Proc) {
 }
 
 func TestEmulatedPostCodes(t *testing.T) {
+	t.Parallel()
 	t.Run("T-EMUC-189", func(t *testing.T) {
 		t.Run("each boot gives the codes that the set states, and one before the node none", func(t *testing.T) {
 			e, f := postRig(t, "stage")

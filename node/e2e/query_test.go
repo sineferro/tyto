@@ -15,16 +15,16 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/net/wire"
+	"github.com/sineferro/libhootl/redfish"
 	"github.com/sineferro/roost/format/capdir"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"
-	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/roost/start/importer"
 	"github.com/sineferro/roost/testing/fixtures"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/roost/wire"
 )
 
 // A query answer captured for a path never captured plain is served to an authenticated GET of exactly that query as
@@ -420,7 +420,7 @@ func cappedExpansion(t *testing.T, m *machines.M, s *importer.Store, body []byte
 	if m.Relayed(0) == "" {
 		return whole
 	}
-	capped := wantExpanded(t, s, body, rfbody.Expand{Kind: '.', Levels: levels}, relayCap)
+	capped := wantExpanded(t, s, body, redfish.Expand{Kind: '.', Levels: levels}, relayCap)
 	if bytes.Equal(capped, whole) || bytes.Equal(whole, wantInlined(t, s, body, levels-1)) {
 		t.Fatalf("machine %s: a relay serving %d levels at level %d is no different from one serving more", m.Name, relayCap,
 			levels)

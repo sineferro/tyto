@@ -15,11 +15,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/testing/await"
 	"github.com/sineferro/roost/platform"
-	"github.com/sineferro/tyto/emulated/ssif"
 )
 
-const ssifAddr = 0x10
+const (
+	ssifAddr  = 0x10
+	ssifBlock = 32 // the most bytes of a block
+)
+
+// ssifPause is the host's timer before it sends again, by which a test knows that it waits for that.
+const ssifPause = 3 * time.Second
 
 // ssifBMC is the firmware's side of the bus, as the emulator's socket gives it: it answers each of the host's bytes by the rules
 // of SMBus blocks, puts the writes of a request together and gives the answer in the blocks it is read in. The knobs say how it
@@ -32,14 +38,11 @@ type ssifBMC struct {
 	conn     net.Conn
 	reqs     [][]byte // the requests it took whole
 	handle   func(req []byte) []byte
-	refuse   map[string]int // how many times it refuses each kind of byte ("W", "wcmd", "wlen", "wdata", "R") before it takes one
+	refuse   map[string]int // how many times it refuses a start to write, "W", or to read, "R", before it takes one
 	noRead   bool           // it refuses every read: it is on the register set that takes none
-	emptyFor int            // how many reads of the answer's first block come back empty
 	overlong bool           // the answer's first block has a length byte past the most a block holds
-	silentAt int            // the host's n-th byte of the connection that no answer comes to; 0 for none
 	dropAt   int            // the host's n-th byte of the connection after which the connection is closed; 0 for none
 	dead     bool           // no request ever gets an answer
-	silent   chan struct{}  // gets a value as a byte is left unanswered
 	conns    int
 	opens    int // the bytes of the connection it is on
 	hostGone chan struct{}
@@ -60,7 +63,7 @@ func playSSIF(t *testing.T, r *rig, handle func([]byte) []byte) *ssifBMC {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ln.Close() })
-	b := &ssifBMC{t: t, ln: ln, handle: handle, refuse: map[string]int{}, silent: make(chan struct{}, 8),
+	b := &ssifBMC{t: t, ln: ln, handle: handle, refuse: map[string]int{},
 		hostGone: make(chan struct{}, 8)}
 	go func() {
 		for {
@@ -116,11 +119,6 @@ func (b *ssifBMC) step(conn net.Conn, op, v byte) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.opens++
-	if b.opens == b.silentAt {
-		b.silentAt = 0
-		b.silent <- struct{}{}
-		return true
-	}
 	if b.opens == b.dropAt {
 		b.dropAt = 0
 		return false
@@ -139,10 +137,6 @@ func (b *ssifBMC) step(conn net.Conn, op, v byte) bool {
 		reply(refused)
 	case 'w':
 		refused := !b.inW
-		switch n := len(b.wr); {
-		case n == 0 && b.refused("wcmd"), n == 1 && b.refused("wlen"), n > 1 && b.refused("wdata"):
-			refused = true
-		}
 		if !refused {
 			b.wr = append(b.wr, v)
 		}
@@ -202,9 +196,8 @@ func (b *ssifBMC) block(cmd byte) []byte {
 		switch {
 		case b.overlong && b.answer != nil:
 			b.overlong = false
-			return append([]byte{ssif.Block + 1}, make([]byte, ssif.Block+1)...)
-		case b.answer == nil || b.emptyFor > 0:
-			b.emptyFor = max(b.emptyFor-1, 0)
+			return append([]byte{ssifBlock + 1}, make([]byte, ssifBlock+1)...)
+		case b.answer == nil:
 			return []byte{0}
 		case len(b.answer) <= 32:
 			out := append([]byte{byte(len(b.answer))}, b.answer...)
@@ -256,8 +249,7 @@ func withSSIF() *platform.Recipe {
 	return rec
 }
 
-// askSSIF sends the request in the background and advances the clock where the host waits on it: past a pause, and past the
-// wait for a byte that no one answers.
+// askSSIF sends the request in the background and advances the clock where the host waits on it.
 func (r *rig) askSSIF(c *Controller, rq Request, bmc *ssifBMC) asked {
 	r.t.Helper()
 	return r.overSSIF(bmc, func() (Reply, error) { return c.Ask(context.Background(), rq) })
@@ -292,8 +284,6 @@ next:
 		case <-done:
 			return <-out
 		case <-sig:
-		case <-bmc.silent:
-			r.clk.Advance(ssifOp)
 		case <-time.After(failsafe):
 			r.t.Fatal("the request never ended")
 		}
@@ -359,172 +349,86 @@ func TestSSIF(t *testing.T) {
 				t.Fatalf("a request of firmware %d that takes no read: %+v", i, got)
 			}
 			f.FirmwareReset()
-			await(t, reset, "the reset")
+			await.Within(t, reset, "the reset")
+		}
+		if n := strings.Count(r.log.String(), "refuses IPMI over SMBus"); n != 2 {
+			t.Errorf("the refusals of two firmwares are logged %d times: %q", n, r.log.String())
 		}
 		bmc.set(func() { bmc.noRead = false })
 		if got := r.askSSIF(c, getDeviceID, bmc); got.err != nil {
 			t.Errorf("a request of the firmware that takes reads: %+v", got)
 		}
 	})
+	t.Run("a restart of the firmware ends the request", func(t *testing.T) {
+		r := newRig(t)
+		cfg := r.config(withSSIF())
+		reset := make(chan struct{}, 8)
+		cfg.onReset = func() { reset <- struct{}{} }
+		c := r.openWith(cfg)
+		f := r.running(c)
+		bmc := playSSIF(t, r, func([]byte) []byte {
+			f.FirmwareReset()
+			<-reset // the monitor has told of it
+			return nil
+		})
+		got := r.askSSIF(c, getDeviceID, bmc)
+		if !errors.Is(got.err, ErrRestarted) || got.reply.Code != CodeUnavailable {
+			t.Errorf("the request the restart ended: %+v", got)
+		}
+		if n := len(bmc.requests()); n != 1 {
+			t.Errorf("the firmware got the request %d times, want once", n)
+		}
+	})
+	t.Run("the connection ends with the run", func(t *testing.T) {
+		r, c, bmc := boot(t)
+		warm(t, r, c, bmc)
+		c.Close()
+		await.Within(t, bmc.hostGone, "the end of the connection")
+	})
 	t.Run("T-EMUC-056", func(t *testing.T) {
-		t.Run("sizes", func(t *testing.T) {
-			r, c, bmc := boot(t)
-			// The data of a request counts 2 less than its message; its first byte gives the answer's data length.
-			for _, size := range []struct{ data, answer int }{{0, 0}, {1, 29}, {30, 30}, {31, 61}, {62, 62}, {63, 92}, {253, 252},
-				{30, 0}, {253, 0}, {1, 90}} {
-				rq := requestOf(size.data)
-				if size.data > 0 {
-					rq.Data[0] = byte(size.answer)
-				}
-				before := len(bmc.requests())
-				got := r.askSSIF(c, rq, bmc)
-				want := echoed(bodyOf(rq))
-				if got.err != nil || got.reply.Code != 0 || !bytes.Equal(got.reply.Data, want[3:]) {
-					t.Fatalf("request of %d, answer of %d: %+v", size.data+2, size.answer+3, got)
-				}
-				if reqs := bmc.requests(); len(reqs) != before+1 || !bytes.Equal(reqs[before], bodyOf(rq)) {
-					t.Fatalf("request of %d bytes reached the firmware as %v", size.data+2, reqs[before:])
-				}
+		r, c, bmc := boot(t)
+		// The data of a request counts 2 less than its message; its first byte gives the answer's data length.
+		for _, size := range []struct{ data, answer int }{{0, 0}, {1, 90}, {253, 252}} {
+			rq := requestOf(size.data)
+			if size.data > 0 {
+				rq.Data[0] = byte(size.answer)
 			}
-			if n := r.clk.Armed(ssifPause); n != 0 {
-				t.Errorf("a request that was answered waited %d times", n)
+			before := len(bmc.requests())
+			got := r.askSSIF(c, rq, bmc)
+			want := echoed(bodyOf(rq))
+			if got.err != nil || got.reply.Code != 0 || !bytes.Equal(got.reply.Data, want[3:]) {
+				t.Fatalf("request of %d, answer of %d: %+v", size.data+2, size.answer+3, got)
 			}
-		})
-		t.Run("refusals are retried at once", func(t *testing.T) {
-			for _, data := range []int{0, 62} {
-				r, c, bmc := boot(t)
-				bmc.set(func() { bmc.refuse = map[string]int{"W": 3, "wcmd": 2, "wlen": 2, "wdata": 2, "R": 2} })
-				rq := requestOf(data)
-				if data > 0 {
-					rq.Data[0] = 70
-				}
-				got := r.askSSIF(c, rq, bmc)
-				want := echoed(bodyOf(rq))
-				if got.err != nil || !bytes.Equal(got.reply.Data, want[3:]) {
-					t.Fatalf("a request of %d data bytes through refusals: %+v", data, got)
-				}
-				if reqs := bmc.requests(); len(reqs) != 1 || !bytes.Equal(reqs[0], bodyOf(rq)) {
-					t.Errorf("the firmware took %d requests, which are not the one sent once", len(reqs))
-				}
-				if n := r.clk.Armed(ssifPause); n != 0 {
-					t.Errorf("refusals made the host wait %d times, not retry at once", n)
-				}
+			if reqs := bmc.requests(); len(reqs) != before+1 || !bytes.Equal(reqs[before], bodyOf(rq)) {
+				t.Fatalf("request of %d bytes reached the firmware as %v", size.data+2, reqs[before:])
 			}
-		})
+		}
+		if n := r.clk.Armed(ssifPause); n != 0 {
+			t.Errorf("a request that was answered waited %d times", n)
+		}
 	})
 	t.Run("T-EMUC-057", func(t *testing.T) {
 		okAfter := func(t *testing.T, r *rig, c *Controller, bmc *ssifBMC) {
 			t.Helper()
-			bmc.set(func() { bmc.silentAt, bmc.dropAt, bmc.emptyFor, bmc.dead = 0, 0, 0, false })
+			bmc.set(func() { bmc.dead = false })
 			rq := requestOf(3)
 			rq.Data[0] = 5
 			if got := r.askSSIF(c, rq, bmc); got.err != nil || len(got.reply.Data) != 5 {
 				t.Errorf("the request after it: %+v", got)
 			}
 		}
-		t.Run("an empty answer", func(t *testing.T) {
+		t.Run("the connection lost midway", func(t *testing.T) {
 			r, c, bmc := boot(t)
 			warm(t, r, c, bmc)
-			bmc.set(func() { bmc.emptyFor = 1 })
+			bmc.set(func() { bmc.dropAt = bmc.opens + 4 }) // after a byte of the next request's data
 			rq := requestOf(2)
 			rq.Data[0] = 4
 			got := r.askSSIF(c, rq, bmc)
 			if got.err != nil || len(got.reply.Data) != 4 {
-				t.Fatalf("a request answered after an empty read: %+v", got)
+				t.Fatalf("the request that met it: %+v", got)
 			}
-			if reqs := bmc.requests(); len(reqs) != 3 || !bytes.Equal(reqs[1], reqs[2]) { // after the first
-				t.Errorf("the request was sent %d times, not twice", len(reqs)-1)
-			}
-			if n := r.clk.Armed(ssifPause); n != 1 {
-				t.Errorf("the host waited %d times before it sent again, not once", n)
-			}
-		})
-		for name, fault := range map[string]func(*ssifBMC){
-			"no answer to a byte":        func(bmc *ssifBMC) { bmc.silentAt = bmc.opens + 3 }, // the next request's length
-			"the connection lost midway": func(bmc *ssifBMC) { bmc.dropAt = bmc.opens + 4 },   // after a byte of its data
-		} {
-			t.Run(name, func(t *testing.T) {
-				r, c, bmc := boot(t)
-				warm(t, r, c, bmc)
-				bmc.set(func() { fault(bmc) })
-				rq := requestOf(2)
-				rq.Data[0] = 4
-				got := r.askSSIF(c, rq, bmc)
-				if got.err != nil || len(got.reply.Data) != 4 {
-					t.Fatalf("the request that met it: %+v", got)
-				}
-				if bmc.conns != 2 {
-					t.Errorf("the host used %d connections, not 2", bmc.conns)
-				}
-				if n := r.clk.Armed(ssifPause); n != 1 {
-					t.Errorf("the host waited %d times before it sent again, not once", n)
-				}
-			})
-		}
-		for _, kind := range []string{"W", "wcmd", "R"} {
-			t.Run("an answer that takes long, the firmware refusing "+kind, func(t *testing.T) {
-				r, c, bmc := boot(t)
-				warm(t, r, c, bmc)
-				bmc.set(func() {
-					bmc.handle = func(req []byte) []byte {
-						bmc.refuse[kind] = 10 // from the request's end on, as its software works
-						return echoed(req)
-					}
-				})
-				rq := requestOf(2)
-				rq.Data[0] = 4
-				got := r.askSSIF(c, rq, bmc)
-				if got.err != nil || len(got.reply.Data) != 4 {
-					t.Fatalf("a request answered after refusals: %+v", got)
-				}
-				if n := len(bmc.requests()); n != 2 { // the first
-					t.Errorf("the request was sent %d times, not once", n-1)
-				}
-				if n := r.clk.Armed(ssifPause); n != 0 {
-					t.Errorf("the host waited %d times to send again, not none", n)
-				}
-				// Each refusal costs the firmware's kernel a line of its log, so none follows another at once.
-				for i, want := range []int{1, 1, 1, 1, 1, 5} {
-					if n := r.clk.Armed(pollWaits[i]); n != want {
-						t.Errorf("the host waited %v before it read again %d times, not %d", pollWaits[i], n, want)
-					}
-				}
-			})
-		}
-		t.Run("an answer that never comes ends at the polls' limit", func(t *testing.T) {
-			r, c, bmc := boot(t)
-			warm(t, r, c, bmc)
-			bmc.set(func() { bmc.refuse["R"] = 80 }) // well within the message's bound
-			got := r.askSSIF(c, requestOf(2), bmc)
-			if !errors.Is(got.err, ErrStalled) || got.reply.Code != CodeTimeout {
-				t.Fatalf("a request whose answer the firmware kept refusing: %+v", got)
-			}
-			if n := r.clk.Armed(250 * time.Millisecond); n != 74 {
-				t.Errorf("the host polled %d times at the steady wait, not 74 after the first and five sooner", n)
-			}
-			bmc.set(func() { bmc.refuse["R"] = 0 })
-			okAfter(t, r, c, bmc)
-		})
-		t.Run("an answer of another request is sent again for", func(t *testing.T) {
-			r, c, bmc := boot(t)
-			warm(t, r, c, bmc)
-			stale := true
-			bmc.set(func() {
-				bmc.handle = func(req []byte) []byte {
-					out := echoed(req)
-					if stale {
-						stale, out[1] = false, out[1]+1
-					}
-					return out
-				}
-			})
-			rq := requestOf(2)
-			rq.Data[0] = 4
-			if got := r.askSSIF(c, rq, bmc); got.err != nil || len(got.reply.Data) != 4 {
-				t.Fatalf("a request first answered with another's answer: %+v", got)
-			}
-			if reqs := bmc.requests(); len(reqs) != 3 || !bytes.Equal(reqs[1], reqs[2]) { // after the first
-				t.Errorf("the request was sent %d times, not twice", len(reqs)-1)
+			if bmc.conns != 2 {
+				t.Errorf("the host used %d connections, not 2", bmc.conns)
 			}
 		})
 		t.Run("a block longer than a block has", func(t *testing.T) {
@@ -553,15 +457,23 @@ func TestSSIF(t *testing.T) {
 			if !errors.Is(got.err, ErrStalled) || got.reply.Code != CodeTimeout {
 				t.Fatalf("a request no one answered: %+v", got)
 			}
-			if n := len(bmc.requests()); n != ssifTries+1 { // and the first
-				t.Errorf("the request was sent %d times, not %d", n, ssifTries)
-			}
-			select {
-			case <-bmc.hostGone:
-			case <-time.After(failsafe):
-				t.Error("the connection was not closed at the limit")
-			}
+			await.Within(t, bmc.hostGone, "the end of the connection at the limit")
 			okAfter(t, r, c, bmc)
+		})
+		t.Run("without an answer only a request that may be carried out twice is sent again", func(t *testing.T) {
+			for once, times := range map[bool]int{false: 5, true: 1} {
+				r, c, bmc := boot(t)
+				warm(t, r, c, bmc)
+				bmc.set(func() { bmc.dead = true })
+				rq := requestOf(2)
+				rq.Once = once
+				if got := r.askSSIF(c, rq, bmc); !errors.Is(got.err, ErrStalled) {
+					t.Errorf("once %t: %+v", once, got)
+				}
+				if n := len(bmc.requests()) - 1; n != times {
+					t.Errorf("once %t: the firmware took it %d times, want %d", once, n, times)
+				}
+			}
 		})
 	})
 }

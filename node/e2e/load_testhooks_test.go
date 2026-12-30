@@ -25,9 +25,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"
@@ -517,6 +517,7 @@ func TestLoadStepsDown(t *testing.T) {
 }
 
 func TestLoadUnserved(t *testing.T) {
+	t.Parallel()
 	t.Run("T-LOAD-003", func(t *testing.T) {
 		const ladder = "{slow: {when: {requests: 3, within: 1h}, delay: 1s}}"
 		for _, servedOnly := range []bool{false, true} {
@@ -957,6 +958,102 @@ func TestLoadLast(t *testing.T) {
 					}
 				})
 			}
+			t.Run("a restart that an operator set in place of the recovery's is left to end by itself", func(t *testing.T) {
+				events, gate := make(chan string, 16), make(chan struct{})
+				faulting(t, func(node int, unit string) {
+					if node == 1 && (unit == "recovering" || unit == "recovered" || unit == "recovery over") {
+						events <- unit
+						if unit == "recovering" {
+							<-gate
+						}
+					}
+				})
+				let := sync.OnceFunc(func() { close(gate) })
+				t.Cleanup(let)
+				r := bmcLadder(t, always)
+				answeredAtOnce(t, r, root, 200)
+				tried(t, r.n.RedfishAddr().String(), root)
+				nodetest.Within(t, events)
+				setSurface(t, r, "up", "")
+				setSurface(t, r, "restarting", "")
+				let()
+				if got := nodetest.Within(t, events); got != "recovery over" {
+					t.Errorf("the recovery went to %s though the restart is the operator's", got)
+				}
+			})
+			t.Run("a recovery is not made of a controller that is gone by then", func(t *testing.T) {
+				// gated holds the first recovery until let, and gives what the hooks then tell.
+				gated := func(t *testing.T, also func(unit string)) (events chan string, let func()) {
+					events, gate := make(chan string, 16), make(chan struct{})
+					faulting(t, func(_ int, unit string) {
+						switch unit {
+						case "recovering":
+							events <- unit
+							<-gate
+						case "recovered", "recovery over":
+							events <- unit
+						default:
+							also(unit)
+						}
+					})
+					let = sync.OnceFunc(func() { close(gate) })
+					t.Cleanup(let)
+					return events, let
+				}
+				unmade := func(t *testing.T, events chan string) {
+					t.Helper()
+					if got := nodetest.Within(t, events); got != "recovery over" {
+						t.Errorf("the recovery went to %s, want it over and not made", got)
+					}
+				}
+				t.Run("the node has moved to another level", func(t *testing.T) {
+					left := make(chan struct{})
+					events, let := gated(t, func(unit string) {
+						if unit == "left" {
+							close(left)
+						}
+					})
+					r := modelServed(t, levelsLadder(t, always))
+					answeredAtOnce(t, r, levelSystem, 200)
+					r.wantDropped(t, "GET", levelSystem)
+					nodetest.Within(t, events)
+					var moved sync.WaitGroup
+					moved.Go(func() { adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"b2"}`) })
+					defer moved.Wait()
+					nodetest.Within(t, left)
+					let()
+					unmade(t, events)
+				})
+				t.Run("the relayed controller has crashed", func(t *testing.T) {
+					entered, crash := make(chan struct{}), make(chan struct{})
+					var once atomic.Bool
+					events, let := gated(t, func(unit string) {
+						if unit == "satellite" && once.CompareAndSwap(false, true) {
+							close(entered)
+							<-crash
+							panic("the relayed controller, mid-request")
+						}
+					})
+					m, cfg := laddered(t, map[string]string{"satellite": always})
+					r := modelServed(t, cfg)
+					relayed := m.Relayed(0)
+					status := make(chan int, 1)
+					slow := &replay{Replay: nodetest.ReplayAt(t, r.n.RedfishAddr().String()), n: r.n}
+					go func() { status <- slow.StatusOf("GET", relayed) }()
+					end := sync.OnceFunc(func() { close(crash) })
+					t.Cleanup(end)
+					nodetest.Within(t, entered)
+					answeredAtOnce(t, r, relayed, 200)
+					answeredAtOnce(t, r, relayed, 200)
+					nodetest.Within(t, events)
+					end()
+					if got := nodetest.Within(t, status); got != 503 {
+						t.Fatalf("the request that the relayed controller panicked in = %d, want 503", got)
+					}
+					let()
+					unmade(t, events)
+				})
+			})
 			t.Run("a panic restarting a controller that recovered is the node's crash", func(t *testing.T) {
 				recovered := drew(t, "recovered")
 				r := bmcLadder(t, always)
@@ -1053,6 +1150,7 @@ func withoutAuthorization(hs []wire.Header) []wire.Header {
 }
 
 func TestLoadRefusal(t *testing.T) {
+	t.Parallel()
 	t.Run("T-LOAD-006", func(t *testing.T) {
 		for _, c := range []struct {
 			name, refusing, retry string

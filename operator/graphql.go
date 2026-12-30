@@ -3,45 +3,19 @@
 package operator
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
 	"encoding/json/jsontext"
 	"errors"
-	"mime"
 	"net/http"
 	"reflect"
-	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/sineferro/libhootl/api/gqlguard"
 )
-
-// Why a question in GraphQL has no answer, beside Mistakes.
-var (
-	ErrDeep = errors.New("operator: the question goes too deep")
-	ErrMuch = errors.New("operator: the question visits too much")
-)
-
-// Mistakes is a question that is none of the schema's.
-type Mistakes []Mistake
-
-func (Mistakes) Error() string { return "operator: the question does not fit the schema" }
-
-// Mistake is one, in the form that GraphQL has for it.
-type Mistake struct {
-	Message   string     `json:"message"`
-	Locations []Location `json:"locations,omitempty"`
-}
-
-// Location is a place in a question, from 1.
-type Location struct {
-	Line   int `json:"line"`
-	Column int `json:"column"`
-}
 
 // Moment is what an answer is of: a life of the node, the last event in it, and the node's time.
 type Moment struct {
@@ -52,7 +26,6 @@ type Moment struct {
 
 const (
 	graphqlPath = "graphql"
-	graphqlType = "application/graphql-response+json"
 	graphqlOff  = "graphql-off"
 	// maxQuestionBytes is the most the body of a question holds.
 	maxQuestionBytes = 32 << 10
@@ -90,8 +63,8 @@ func (answeredBody) TransformSchema(_ huma.Registry, s *huma.Schema) *huma.Schem
 
 // unansweredBody is the body of every refusal of a question: the word of this API, and what GraphQL has for people.
 type unansweredBody struct {
-	Reason string   `json:"reason"`
-	Errors Mistakes `json:"errors"`
+	Reason string            `json:"reason"`
+	Errors gqlguard.Mistakes `json:"errors"`
 }
 
 func (unansweredBody) TransformSchema(r huma.Registry, s *huma.Schema) *huma.Schema {
@@ -136,20 +109,20 @@ type toldKey struct{}
 // told is what the refusal of a question says beyond what any other could.
 type told struct {
 	word     string
-	mistakes Mistakes
+	mistakes gqlguard.Mistakes
 }
 
 // unanswered is the refusal of a question for err, of which it tells the writer around it.
 func unanswered(ctx context.Context, err error) error {
 	no := ctx.Value(toldKey{}).(*told)
-	mistakes, are := errors.AsType[Mistakes](err)
+	mistakes, are := errors.AsType[gqlguard.Mistakes](err)
 	switch {
 	case are:
 		no.mistakes = mistakes
 		return Invalid("bad-question")
-	case errors.Is(err, ErrDeep):
+	case errors.Is(err, gqlguard.ErrDeep):
 		return Invalid("too-deep")
-	case errors.Is(err, ErrMuch):
+	case errors.Is(err, gqlguard.ErrMuch):
 		return Invalid("too-much")
 	case errors.Is(err, errOff):
 		no.word = graphqlOff
@@ -161,89 +134,24 @@ func unanswered(ctx context.Context, err error) error {
 // inGraphQL gives the call for questions the form that GraphQL has over HTTP: every refusal has errors, and the type of an
 // answer is GraphQL's own for a client that wants it. It stands outside all that keeps the refusals of other calls bare.
 func inGraphQL(next http.Handler) http.Handler {
+	questions := gqlguard.OverHTTP(next, unansweredFor)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != apiPrefix+graphqlPath {
 			next.ServeHTTP(w, r)
 			return
 		}
-		no := &told{}
-		q := &questionWriter{ResponseWriter: w, own: wantsGraphQL(strings.Join(r.Header.Values("Accept"), ","))}
-		next.ServeHTTP(q, r.WithContext(context.WithValue(r.Context(), toldKey{}, no)))
-		q.refuse(no)
+		questions.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), toldKey{}, &told{})))
 	})
 }
 
-// wantsGraphQL says whether a client names GraphQL's type, and wants JSON's no more than that.
-func wantsGraphQL(accept string) bool {
-	its, plain, closest := 0., 0., 0
-	for one := range strings.SplitSeq(accept, ",") {
-		name, with, err := mime.ParseMediaType(one)
-		if err != nil {
-			continue
-		}
-		q := 1.
-		if text, is := with["q"]; is {
-			q, _ = strconv.ParseFloat(text, 64) //nolint:errcheck // 0 for none
-		}
-		if name == graphqlType {
-			its = q
-		}
-		if near := 1 + slices.Index([]string{"*/*", "application/*", "application/json"}, name); near > closest {
-			plain, closest = q, near
-		}
-	}
-	return its > 0 && its >= plain
-}
-
-type questionWriter struct {
-	http.ResponseWriter
-	own     bool // answer with GraphQL's type
-	refused int  // the status of a refusal, 0 for none
-	body    []byte
-}
-
-// Unwrap is for http.ResponseController, by which a body has its time.
-func (w *questionWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
-
-func (w *questionWriter) WriteHeader(status int) {
-	if status >= http.StatusBadRequest {
-		w.refused = status
-		return
-	}
-	w.typed()
-	w.ResponseWriter.WriteHeader(status)
-}
-
-func (w *questionWriter) Write(b []byte) (int, error) {
-	if w.refused == 0 {
-		return w.ResponseWriter.Write(b)
-	}
-	w.body = append(w.body, b...)
-	return len(b), nil
-}
-
-func (w *questionWriter) typed() {
-	kind := "application/json"
-	if w.own {
-		kind = graphqlType
-	}
-	w.Header().Set("Content-Type", kind)
-}
-
-// refuse writes the refusal that was held, where there is one.
-func (w *questionWriter) refuse(no *told) {
-	if w.refused == 0 {
-		return
-	}
-	is := unansweredBody{Reason: cmp.Or(no.word, Reason(w.refused, w.body), words[w.refused]), Errors: no.mistakes}
+// unansweredFor is the body of a refusal, of which body is what any other call would have said.
+func unansweredFor(r *http.Request, status int, body []byte) any {
+	no := r.Context().Value(toldKey{}).(*told)
+	is := unansweredBody{Reason: cmp.Or(no.word, Reason(status, body), words[status]), Errors: no.mistakes}
 	if is.Errors == nil {
-		is.Errors = Mistakes{{Message: inWords(is.Reason, w.refused)}}
+		is.Errors = gqlguard.Mistakes{{Message: inWords(is.Reason, status)}}
 	}
-	w.typed()
-	w.ResponseWriter.WriteHeader(w.refused)
-	var b bytes.Buffer
-	_ = marshal(&b, is) // texts alone
-	_, _ = w.ResponseWriter.Write(b.Bytes())
+	return is
 }
 
 // unansweredTexts are what the refusals say to people that no call lists a reason for.
@@ -267,9 +175,9 @@ func answeredInGraphQL(oapi *huma.OpenAPI, op *huma.Operation) {
 	no := &huma.MediaType{Schema: oapi.Components.Schemas.Schema(reflect.TypeFor[unansweredBody](), true, "")}
 	for code, r := range op.Responses {
 		if code == strconv.Itoa(op.DefaultStatus) {
-			r.Content[graphqlType] = r.Content["application/json"]
+			r.Content[gqlguard.ContentType] = r.Content["application/json"]
 			continue
 		}
-		r.Content = map[string]*huma.MediaType{"application/json": no, graphqlType: no}
+		r.Content = map[string]*huma.MediaType{"application/json": no, gqlguard.ContentType: no}
 	}
 }

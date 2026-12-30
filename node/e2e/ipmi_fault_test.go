@@ -6,11 +6,11 @@ import (
 	"errors"
 	"testing"
 
-	proto "github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/testing/ipmiclient"
 )
 
 // lastLogged is the last row of the log of the requests over IPMI, checked by its fault, its command and its code, nil for none.
@@ -44,7 +44,7 @@ func TestIPMIFaults(t *testing.T) {
 		}
 		silent := func(t *testing.T, what string, err error) {
 			t.Helper()
-			if !errors.Is(err, ipmiclient.ErrSilent) {
+			if !errors.Is(err, rmcptest.ErrSilent) {
 				t.Errorf("%s: %v, want no answer", what, err)
 			}
 		}
@@ -53,7 +53,7 @@ func TestIPMIFaults(t *testing.T) {
 			armed(t, r.n, `{"kind":"ipmi-code","netFn":6,"command":59,"code":192,"count":2}`)
 			l.Works("a command of another number", s)
 			for range 2 {
-				if _, err := s.SetPrivilege(l.Ctx, 4); !errors.Is(err, ipmiclient.CompletionError(0xc0)) {
+				if _, err := s.SetPrivilege(l.Ctx, 4); !errors.Is(err, rmcptest.CompletionError(0xc0)) {
 					t.Errorf("under the fault: %v, want the code 0xc0", err)
 				}
 				lastLogged(t, r.n, "under the fault", "ipmi-code", sessionLevel, new(uint8(0xc0)))
@@ -95,7 +95,7 @@ func TestIPMIFaults(t *testing.T) {
 		t.Run("a session expires as a command comes in it, and no other does", func(t *testing.T) {
 			s, other := l.In(replayAccount), l.In(replayAccount)
 			armed(t, r.n, `{"kind":"ipmi-expire","count":1}`)
-			if _, err := l.C.Capabilities(l.Ctx, proto.PrivilegeUser); err != nil {
+			if _, err := l.C.Capabilities(l.Ctx, rmcp.PrivilegeUser); err != nil {
 				t.Errorf("a request outside a session: %v", err)
 			}
 			lastLogged(t, r.n, "outside a session", "", 0x38, ok)
@@ -150,7 +150,7 @@ func TestIPMIFaults(t *testing.T) {
 			l.Works("before the act", s)
 			wantFaultsApplied(t, r.n, "before the act")
 			advancedBy(t, r.n, "5s")
-			if _, err := s.Command(l.Ctx, 6, sessionInfo, 0); !errors.Is(err, ipmiclient.CompletionError(0xc1)) {
+			if _, err := s.Command(l.Ctx, 6, sessionInfo, 0); !errors.Is(err, rmcptest.CompletionError(0xc1)) {
 				t.Errorf("after the act: %v, want the code 0xc1", err)
 			}
 			faultsCleared(t, r.n)
@@ -163,7 +163,7 @@ func TestIPMIFaults(t *testing.T) {
 				t.Errorf("Redfish under its fault = %d, want 503", got)
 			}
 			wantFaultsApplied(t, r.n, "after a read over Redfish", 0, 1)
-			if _, err := s.Command(l.Ctx, 6, sessionInfo, 0); !errors.Is(err, ipmiclient.CompletionError(0xc0)) {
+			if _, err := s.Command(l.Ctx, 6, sessionInfo, 0); !errors.Is(err, rmcptest.CompletionError(0xc0)) {
 				t.Errorf("IPMI under its fault: %v, want the code 0xc0", err)
 			}
 			wantFaultsApplied(t, r.n, "after a command over IPMI", 1, 1)

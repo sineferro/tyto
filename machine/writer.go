@@ -12,7 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/platform/statekey"
 )
 
@@ -159,7 +159,7 @@ func (m *Core) Events(after uint64) ([]Batch, <-chan struct{}, bool) {
 	m.pub.mu.Lock()
 	defer m.pub.mu.Unlock()
 	i, _ := slices.BinarySearchFunc(m.pub.hist, after, func(b Batch, seq uint64) int {
-		if lastSeq(b) <= seq {
+		if b.Last() <= seq {
 			return -1
 		}
 		return 1
@@ -212,8 +212,6 @@ func weight(b Batch) int {
 	}
 	return n
 }
-
-func lastSeq(b Batch) uint64 { return b.Events[len(b.Events)-1].Seq }
 
 // submit queues f for the writer and waits for it. A false answer means the writer has stopped and f did not
 // run: once the writer takes f it always finishes it.
@@ -508,7 +506,7 @@ func (m *Core) show() {
 			m.pub.events, m.pub.bytes = m.pub.events-len(m.pub.hist[n].Events), m.pub.bytes-weight(m.pub.hist[n])
 		}
 		if n > 0 {
-			m.pub.dropped = lastSeq(m.pub.hist[n-1])
+			m.pub.dropped = m.pub.hist[n-1].Last()
 			clear(m.pub.hist[:n])
 			m.pub.hist = m.pub.hist[n:]
 		}

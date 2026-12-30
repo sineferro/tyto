@@ -2,7 +2,7 @@
 
 package ipmitable
 
-import "github.com/sineferro/roost/ipmi"
+import "github.com/sineferro/libhootl/net/rmcp"
 
 // UserTable is the users of a managed system, as the user commands tell of them.
 type UserTable struct {
@@ -17,7 +17,7 @@ type UserEntry struct {
 	Enabled bool
 	Fixed   bool // its name cannot be changed
 	Access  uint8
-	Limit   ipmi.Privilege // zero for no access
+	Limit   rmcp.Privilege // zero for no access
 	NoSOL   bool           // it may not activate serial over LAN
 }
 
@@ -32,7 +32,7 @@ const (
 // ChannelAccess is how a channel may be used.
 type ChannelAccess struct {
 	Mode  uint8 // an access mode and the bits beside it, as Get Channel Access shows them
-	Limit ipmi.Privilege
+	Limit rmcp.Privilege
 }
 
 // The bits of ChannelAccess.Mode, and the access modes that a LAN channel here has.
@@ -52,5 +52,5 @@ func (a ChannelAccess) Disabled() bool { return a.Mode&ModeMask == ModeDisabled 
 func (a ChannelAccess) Valid() bool {
 	mode := a.Mode & ModeMask
 	return a.Mode < 1<<6 && (mode == ModeDisabled || mode == ModeAlwaysAvailable) &&
-		a.Limit >= ipmi.PrivilegeCallback && a.Limit <= ipmi.PrivilegeOEM
+		a.Limit >= rmcp.PrivilegeCallback && a.Limit <= rmcp.PrivilegeOEM
 }

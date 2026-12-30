@@ -3,6 +3,7 @@
 package machine
 
 import (
+	"maps"
 	"slices"
 	"time"
 
@@ -24,6 +25,7 @@ type txn struct {
 	first     *baseline
 
 	wrote    []ConsoleWrite // what a host writes to its console
+	cut      []string       // the computers whose power went, one for each time
 	lost     []string       // the parts that went without power in it, which may have it again
 	unread   []string       // the computers whose hosts lose what was typed to them
 	orders   []hostOrder    // what the backends of computers are told, once it commits
@@ -184,7 +186,17 @@ func (m *Core) did(tx *txn, cause Command) {
 	d := deed{cause: cause, changes: changes, targets: tx.order, left: tx.base}
 	if len(changes) > 0 {
 		d.left = tx.base.next(tx.base.seq+uint64(len(changes)), changes, slots)
+		if len(tx.cut) > 0 {
+			d.left.cuts = maps.Clone(d.left.cuts)
+			if d.left.cuts == nil {
+				d.left.cuts = map[string]uint64{}
+			}
+			for _, id := range tx.cut {
+				d.left.cuts[id]++
+			}
+		}
 	}
+	tx.cut = nil
 	tx.done = append(tx.done, d)
 }
 

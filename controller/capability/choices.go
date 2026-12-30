@@ -7,9 +7,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sineferro/libhootl/files/jsondoc"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/statekey"
-	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
 )
@@ -137,7 +137,7 @@ func (c *choice) spelt(b *building, at controller.Place) (truth, ok bool) {
 	if !captured || res.Status/100 != 2 || len(res.Body) > maxBody {
 		return false, false
 	}
-	v, err := rfbody.Locate(res.Body, at.Pointer)
+	v, err := jsondoc.Locate(res.Body, at.Pointer)
 	if err != nil {
 		return false, false
 	}

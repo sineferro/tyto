@@ -9,16 +9,16 @@ import (
 	"slices"
 	"time"
 
+	"github.com/sineferro/libhootl/net/rmcp"
 	"github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/tyto/controller/ipmitable"
-	"github.com/sineferro/tyto/internal/rmcp"
 )
 
 // settings are a Config with its defaults filled in and its rules checked, and what is built once from it.
 type settings struct {
 	guid        [16]byte
 	channel     uint8
-	limit       ipmi.Privilege
+	limit       rmcp.Privilege
 	suites      []offered
 	suiteLimits bool
 	maxSessions int
@@ -50,19 +50,19 @@ type settings struct {
 
 // offered is a suite and the highest level it is said to be for, zero where it has no limit.
 type offered struct {
-	ipmi.Suite
-	limit ipmi.Privilege
+	rmcp.Suite
+	limit rmcp.Privilege
 }
 
 // told is the level that the LAN configuration gives for the suite. One without a limit has a common controller's default.
-func (o offered) told() ipmi.Privilege { return cmp.Or(o.limit, ipmi.PrivilegeAdministrator) }
+func (o offered) told() rmcp.Privilege { return cmp.Or(o.limit, rmcp.PrivilegeAdministrator) }
 
 // held is the highest level that a login with the suite may have, whatever the channel allows.
-func (s *settings) held(o offered) ipmi.Privilege {
+func (s *settings) held(o offered) rmcp.Privilege {
 	if !s.suiteLimits {
-		return ipmi.PrivilegeOEM
+		return rmcp.PrivilegeOEM
 	}
-	return cmp.Or(o.limit, ipmi.PrivilegeOEM)
+	return cmp.Or(o.limit, rmcp.PrivilegeOEM)
 }
 
 func refused(rule string) error { return fmt.Errorf("%w: %s", ErrConfig, rule) }
@@ -126,7 +126,7 @@ func newSettings(cfg Config) (settings, error) {
 	switch {
 	case s.channel > ipmi.MaxChannel:
 		return s, refused("channel")
-	case s.limit > ipmi.PrivilegeOEM:
+	case s.limit > rmcp.PrivilegeOEM:
 		return s, refused("channel limit")
 	case s.maxSessions < 1 || s.maxSessions > ipmi.MaxSessions:
 		return s, refused("number of sessions")
@@ -161,13 +161,13 @@ func (s *settings) offer(suites []Suite) error {
 	}
 	var seen [256]bool
 	for _, o := range suites {
-		suite, ok := ipmi.LookupSuite(o.ID)
+		suite, ok := rmcp.LookupSuite(o.ID)
 		switch {
 		case !ok || !rmcp.Serves(suite):
 			return refused("cipher suite")
 		case seen[o.ID]:
 			return refused("cipher suite twice")
-		case o.Limit > ipmi.PrivilegeOEM:
+		case o.Limit > rmcp.PrivilegeOEM:
 			return refused("cipher suite limit")
 		}
 		seen[o.ID] = true
@@ -200,13 +200,13 @@ func (s *settings) addCommands(cfg Config) error {
 		}
 	}
 	for k, h := range cfg.Handlers {
-		if _, taken := s.commands[k]; taken || !ipmi.IsRequest(k.NetFn) || h.Run == nil || h.Level > ipmi.PrivilegeOEM {
+		if _, taken := s.commands[k]; taken || !ipmi.IsRequest(k.NetFn) || h.Run == nil || h.Level > rmcp.PrivilegeOEM {
 			return refused("handler")
 		}
 		s.commands[k] = entry{h.Level, adapt(h)}
 	}
 	for k, level := range cfg.Levels {
-		if level < ipmi.PrivilegeCallback || level > ipmi.PrivilegeOEM || ipmi.Sessionless(k.NetFn, k.Number) {
+		if level < rmcp.PrivilegeCallback || level > rmcp.PrivilegeOEM || ipmi.Sessionless(k.NetFn, k.Number) {
 			return refused("command level")
 		}
 		if e, ok := s.commands[k]; ok {

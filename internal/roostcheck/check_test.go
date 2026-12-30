@@ -13,6 +13,7 @@ import (
 
 	"github.com/sineferro/roost/format/scenariofile"
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/binding"
 	"github.com/sineferro/roost/program/exit"
 	"github.com/sineferro/roost/start/admission"
 	"github.com/sineferro/roost/start/importer"
@@ -110,12 +111,12 @@ func TestDescribe(t *testing.T) {
 			"m.yaml is refused: " + model + ": row 3 of controllers/bmc/L1.yaml " + quantity.ErrWord.Error()},
 		"a row of no index": {admission.Refuse(admission.KindModel, fmt.Errorf("%s %w", canary, quantity.ErrQuantity)),
 			"m.yaml is refused: " + model + ": a row " + quantity.ErrQuantity.Error()},
-		"rows over a bound together": {admission.Refuse(admission.KindModel, fmt.Errorf("%s %w", canary, quantity.ErrTooLarge)),
+		"rows over a bound together": {admission.Refuse(admission.KindModel, fmt.Errorf("%s %w", canary, binding.ErrTooLarge)),
 			"m.yaml is refused: " + model + ": the stated rows are over a bound they are read within"},
 		"rows over the bound on tries": {admission.Refuse(admission.KindModel, fmt.Errorf("%s %w %w", canary,
-			quantity.ErrManyTries, quantity.ErrTooLarge)), "m.yaml is refused: " + model + ": " + quantity.ErrManyTries.Error()},
+			quantity.ErrManyTries, binding.ErrTooLarge)), "m.yaml is refused: " + model + ": " + quantity.ErrManyTries.Error()},
 		"rows over the bound on places": {admission.Refuse(admission.KindModel, fmt.Errorf("%s %w %w", canary,
-			quantity.ErrManyPlaces, quantity.ErrTooLarge)),
+			quantity.ErrManyPlaces, binding.ErrTooLarge)),
 			"m.yaml is refused: " + model + ": " + quantity.ErrManyPlaces.Error()},
 		"the step of the model where its cause is no sentinel": {admission.Refuse(admission.KindModel,
 			&blueprint.ModelError{Step: "the step", Err: errors.New(canary)}), "m.yaml is refused: " + model + ": the step"},

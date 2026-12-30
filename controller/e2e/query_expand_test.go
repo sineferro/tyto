@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/libhootl/redfish"
 	"github.com/sineferro/roost/platform/profile"
-	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/tyto/controller"
 )
 
@@ -216,7 +216,7 @@ func TestExpandBounds(t *testing.T) {
 			served bool
 		}{{bodies, true}, {bodies + 1, false}} {
 			held, want := fan(c.n)
-			r := qsimOver(t, qheld(held), reader{bodies: held}, deep, rfbody.Bounds{Bodies: bodies, Bytes: 1 << 20})
+			r := qsimOver(t, qheld(held), reader{bodies: held}, deep, redfish.ExpandLimits{Bodies: bodies, Bytes: 1 << 20})
 			got := r.get("/redfish/v1/Fan", qLevels1)
 			if c.served {
 				answered(t, got, want)
@@ -234,7 +234,7 @@ func TestExpandBounds(t *testing.T) {
 			most   int
 			served bool
 		}{{len(want), true}, {len(want) - 1, false}} {
-			r := qsimOver(t, qheld(held), reader{bodies: held}, deep, rfbody.Bounds{Bodies: 1 << 10, Bytes: c.most})
+			r := qsimOver(t, qheld(held), reader{bodies: held}, deep, redfish.ExpandLimits{Bodies: 1 << 10, Bytes: c.most})
 			got := r.get("/redfish/v1/Fan", qLevels1)
 			if c.served {
 				answered(t, got, want)
@@ -248,7 +248,7 @@ func TestExpandBounds(t *testing.T) {
 		held := capture()
 		held["/redfish/v1/Self"] = `{"@odata.id":"/redfish/v1/Self","Members":[` +
 			strings.TrimSuffix(strings.Repeat(ref("/redfish/v1/Self")+",", 20), ",") + `]}`
-		r := qsimOver(t, qheld(held), reader{bodies: held}, deep, rfbody.Bounds{Bodies: 1 << 20, Bytes: most})
+		r := qsimOver(t, qheld(held), reader{bodies: held}, deep, redfish.ExpandLimits{Bodies: 1 << 20, Bytes: most})
 		var before, after runtime.MemStats
 		runtime.GC()
 		runtime.ReadMemStats(&before)

@@ -13,7 +13,8 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/testing/await"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/machine"
 )
@@ -33,11 +34,7 @@ func TestSendBounds(t *testing.T) {
 			snd.send(g, AppendedEntry{ID: i + 1, Entry: "e", At: time.Unix(0, 0)})
 		}
 	}()
-	select {
-	case <-sent:
-	case <-time.After(10 * time.Second):
-		t.Fatal("a send waited on a destination or a stream that reads nothing")
-	}
+	await.Within(t, sent, "the sends, beside a destination and a stream that read nothing")
 	if len(sub.queue) != maxQueued {
 		t.Errorf("the destination holds %d events waiting, want the %d of the bound", len(sub.queue), maxQueued)
 	}

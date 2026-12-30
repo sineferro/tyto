@@ -11,6 +11,8 @@ import (
 	"github.com/sineferro/roost/start/admission"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/belief"
+	"github.com/sineferro/tyto/ingest/placement"
+	"github.com/sineferro/tyto/ingest/recorded"
 	"github.com/sineferro/tyto/node/blueprint"
 	"github.com/sineferro/tyto/operator"
 )
@@ -81,45 +83,78 @@ var errShutdown = errors.New("node: the node was shut down while it waited for t
 // Where stated, the active slots of the firmware the new bundle states hold the versions it states, as an operator's move
 // leaves them; a move the slots made finds them so already.
 func (n *Node) moveTo(res *admission.Resolved, stated bool) error {
-	own, tree, places, err := treesOf(res, n.cfg)
+	to, err := n.composed(res)
 	if err != nil {
 		return err
 	}
+	return n.enter(to, stated, nil)
+}
+
+// next is a level the node could move to: its next life there, over a machine that has yet to take a state. It is entered
+// or dropped.
+type next struct {
+	res    *admission.Resolved
+	tree   *recorded.Tree
+	places *placement.Placement
+	mo     *model
+	old, l *life
+	made   *blueprint.Composition
+	served operator.Captured
+}
+
+// drop ends a level that is not entered.
+func (to *next) drop() { to.mo.m.Stop() }
+
+// composed is the node's next life of the start res. Nothing of the node changes. It requires the turn held.
+func (n *Node) composed(res *admission.Resolved) (*next, error) {
+	own, tree, places, err := treesOf(res, n.cfg)
+	if err != nil {
+		return nil, err
+	}
 	bp, err := blueprint.Of(res, own, writeClasses())
 	if err != nil {
-		return err
+		return nil, err
 	}
 	tree = tagged(n.cfg, bp, tree)
 	mo, err := n.modelOf(bp, res, tree)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	old := n.lifeNow()
-	number := old.number + 1
-	l, made, err := n.compose(res, tree, mo, number)
+	to := &next{res: res, tree: tree, places: places, mo: mo, old: n.lifeNow()}
+	if to.l, to.made, err = n.compose(res, tree, mo, to.old.number+1); err == nil {
+		to.served, err = n.capturedOf(res)
+	}
 	if err != nil {
-		mo.m.Stop()
-		return err
+		to.drop()
+		return nil, err
 	}
-	c, err := n.capturedOf(res)
-	if err != nil {
-		mo.m.Stop()
-		return err
-	}
-	v, caps := made.Validity(l.ctl), capturesWith(n.Served(), c)
+	return to, nil
+}
+
+// enter makes the level to the node's, as moveTo does. It carries the state of the old level across, or, where saved is given,
+// makes that snapshot of the new level the node's state, as restoreIn does, before a request reaches it.
+func (n *Node) enter(to *next, stated bool, saved []byte) error {
+	old, l, mo, number := to.old, to.l, to.mo, to.old.number+1
+	v, caps := to.made.Validity(l.ctl), capturesWith(n.Served(), to.served)
 	open := old.door.close(func() { n.turn.draining(true) })
 	n.turn.draining(false)
 	defer open(false)
+	var back error
 	was, served, err := func() (*model, bool, error) {
 		n.opmu.Lock()
 		defer n.opmu.Unlock()
-		return n.swap(old, l, mo, number, stated, func() {
+		was, served, err := n.swap(old, l, mo, number, stated, saved, func() {
 			v.Exposure = n.validity.Exposure
-			n.res, n.tree, n.places, n.limits, n.validity, n.captures = res, tree, places, made.Limits, v, caps
+			n.res, n.tree, n.places, n.limits, n.validity, n.captures = to.res, to.tree, to.places, to.made.Limits, v, caps
 		})
+		if err == nil && saved != nil {
+			// The move carried the snapshot as it does any state, less than whole. Nothing can refuse it here but the node's end.
+			back = n.putBack(l, saved)
+		}
+		return was, served, err
 	}()
 	if err != nil {
-		mo.m.Stop()
+		to.drop()
 		return err
 	}
 	open(true)
@@ -132,15 +167,15 @@ func (n *Node) moveTo(res *admission.Resolved, stated bool) error {
 	// The socket suits the new level's surface before the move is answered, so that a client that connects then is not
 	// refused by the surface the node left.
 	n.suitNow()
-	return nil
+	return back
 }
 
 // swap makes l, over mo, the node's life number in place of old, with the operator's acts held off, and gives the model it
 // replaced and whether old was serving; set makes the rest of the new level the node's, under the node's lock. From the
 // taking of its state the machine replaced is at rest, so that what falls due meanwhile happens once: on mo's, or on it
 // where the move fails.
-func (n *Node) swap(old, l *life, mo *model, number int, stated bool, set func()) (*model, bool, error) {
-	if _, err := n.serves(old); err != nil {
+func (n *Node) swap(old, l *life, mo *model, number int, stated bool, saved []byte, set func()) (*model, bool, error) {
+	if err := n.serves(old); err != nil {
 		return nil, false, err
 	}
 	crashPoint(n.index, "swapping")
@@ -155,7 +190,7 @@ func (n *Node) swap(old, l *life, mo *model, number int, stated bool, set func()
 			from.Resume()
 		}
 	}()
-	dark, err := n.handOver(old, l, mo)
+	dark, err := n.handOver(old, l, mo, saved)
 	if err == nil && stated {
 		err = mo.stated()
 	}
@@ -183,16 +218,20 @@ func (n *Node) swap(old, l *life, mo *model, number int, stated bool, set func()
 
 // handOver makes the state of the life old, and of the controllers held aside, that of the life l and of the machine mo
 // holds, as far as they hold it, and gives the states held aside at l's level. A controller of both lives goes on with
-// its boot and request log, and a relayed one down stays down.
-func (n *Node) handOver(old, l *life, mo *model) (map[string]darkState, error) {
+// its boot and request log, and a relayed one down stays down. saved, where given, is handed over in the state's place.
+func (n *Node) handOver(old, l *life, mo *model, saved []byte) (map[string]darkState, error) {
 	snap, err := n.save(n.model.m.SaveAtRest)
 	if err != nil {
 		return nil, err
 	}
 	crashPoint(n.index, "saved")
-	n.mu.Lock()
-	limits := bounded(old, n.dark) // the state was saved within them; l's controllers check what they take
-	n.mu.Unlock()
+	limits := n.model.bounded(old) // the state was saved within them; l's controllers check what they take
+	if saved != nil {
+		if err := n.hostRuns(); err != nil {
+			return nil, err
+		}
+		snap, limits = saved, mo.bounded(l)
+	}
 	mo.raise(int(n.model.ids.Load())) // an entry armed at either level keeps an id of its own
 	dark, err := mo.install(n.index, l, snap, limits, true)
 	if err != nil {
@@ -203,9 +242,17 @@ func (n *Node) handOver(old, l *life, mo *model) (map[string]darkState, error) {
 	for id, sim := range old.controllers() {
 		if to, ok := next[id]; ok {
 			to.Continue(sim)
-			if was[id] != now[id] {
-				to.FirmwareChanged()
-			}
+		}
+	}
+	for id, sim := range next { // one that was dark too
+		if was[id] != now[id] {
+			sim.FirmwareChanged()
+		}
+	}
+	for id, s := range dark {
+		if was[id] != now[id] {
+			s.d = s.d.FirmwareChanged(mo.pl.Sets[id].Capabilities.EventLog)
+			dark[id] = s
 		}
 	}
 	for id, r := range old.relays {
@@ -217,21 +264,22 @@ func (n *Node) handOver(old, l *life, mo *model) (map[string]darkState, error) {
 }
 
 // darkState is the durable state of a controller the node's level does not serve, held for a level that serves it
-// again, the bounds it was read within, and what it held out of step with the machine, if anything.
+// again, and what it held out of step with the machine, if anything.
 type darkState struct {
 	d      controller.Durable
-	lim    bounds
 	desync *belief.State
 }
 
-// bounded are the bounds of the state of each controller l serves, and of each of dark.
-func bounded(l *life, dark map[string]darkState) map[string]bounds {
+// bounded are the bounds of the state of each controller l serves, and of each that another bundle of the platform has.
+func (mo *model) bounded(l *life) map[string]bounds {
 	out := map[string]bounds{}
+	for _, b := range mo.pl.Bundles {
+		for id := range b.Controllers {
+			out[id] = asideBounds
+		}
+	}
 	for id, sim := range l.controllers() {
 		out[id] = bounds{store: sim.Storable(), reports: len(sim.Save().Reports), logs: sim.LogBound()}
-	}
-	for id, s := range dark {
-		out[id] = s.lim
 	}
 	return out
 }

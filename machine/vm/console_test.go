@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/qemu/qmp"
 	"github.com/sineferro/tyto/internal/qemu"
-	"github.com/sineferro/tyto/internal/qemu/qmp"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/backend"
 )
@@ -360,6 +360,64 @@ func TestPauseOfGuest(t *testing.T) {
 	if got, want := f.Sync(), []string{"system_reset"}; !slices.Equal(got, want) {
 		t.Errorf("a reset of a guest that goes on asked %v, want %v", got, want)
 	}
+}
+
+// A guest that the program stopped by itself, as it does where KVM gives up, is logged and goes on at the next reset. The stop
+// that the machine asked for is neither, nor the one that follows the guest's turning itself off.
+func TestStopOfItsOwn(t *testing.T) {
+	r := newRig(t)
+	v := r.open()
+	f := r.start(v, 1)
+	resets := func(want ...string) {
+		t.Helper()
+		v.Do(order(backend.Reset, 1))
+		if got := f.Sync(); !slices.Equal(got, want) {
+			t.Errorf("the process was asked %v, want %v", got, want)
+		}
+	}
+	tells := func(event string) {
+		f.Event(event, "{}")
+		f.Heard()
+	}
+	const said = "stopped the guest by itself"
+	logged := func(want int) {
+		t.Helper()
+		if log := r.log.String(); strings.Count(log, said) != want {
+			t.Errorf("the log has not %d stops: %q", want, log)
+		}
+	}
+	stopsItself := func() {
+		t.Helper()
+		f.Event("STOP", "{}")
+		r.log.Next(t, said)
+	}
+	v.Do(order(backend.Pause, 1))
+	tells("STOP")
+	v.Do(order(backend.Resume, 1))
+	tells("RESUME")
+	resets("stop", "cont", "system_reset")
+	if log := r.log.String(); log != "" {
+		t.Errorf("the log says %q", log)
+	}
+	stopsItself()
+	resets("system_reset", "cont")
+	tells("RESUME")
+	resets("system_reset")
+
+	stopsItself()
+	v.Do(order(backend.Pause, 1)) // of which the program tells nothing, as the guest does not run
+	v.Do(order(backend.Resume, 1))
+	tells("RESUME")
+	resets("stop", "cont", "system_reset")
+	stopsItself()
+	resets("system_reset", "cont")
+	tells("RESUME")
+
+	f.GuestShutdown()
+	tells("STOP")
+	f.Die()
+	v.settled(1) // its events have all been taken
+	logged(3)
 }
 
 // What is attached to the computer is no business of the guest yet: its orders ask the process for nothing.

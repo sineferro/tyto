@@ -128,8 +128,8 @@ ignored when --out is given. A --metrics-out output is marked by the file beside
 added, which comes off with the output's marker. Inside a git work tree --out, --report, --trace-out and
 --metrics-out must be paths git ignores, or the run is refused.
 
-SIGINT (Ctrl-C) or SIGTERM stops a run before its output is whole, exit 2, and the run takes back all that it wrote; a second
-signal ends it at once, and what it wrote stays: remove it.
+SIGINT (Ctrl-C), SIGTERM or SIGHUP stops a run before its output is whole, exit 2, and the run takes back all that it wrote;
+a second signal ends it at once, and what it wrote stays: remove it.
 
 A flag can also be set under its name in the --config YAML file, and a flag beats the file; TYTO_KEY and TYTO_ROOST
 name the key file and the roost as --key and --roost do. These settings are keys of the file alone, with no flag: waivers, keep-logs, replace-oui, time-shift, drop-etags, max-input, max-body.
@@ -368,7 +368,7 @@ Flags:
 Record a Redfish client's traffic to a BMC, passed through unchanged.
 
 Listens on loopback with a certificate made for the run, whose fingerprint is logged on standard error at
-start, and relays to --upstream. SIGINT or SIGTERM stops accepting and gives what is in flight --drain to
+start, and relays to --upstream. SIGINT, SIGTERM or SIGHUP stops accepting and gives what is in flight --drain to
 finish; a second signal cuts it at once, and a third ends the run without waiting for the trace's writes.
 
 A flag can also be set under its name in the --config YAML file, and a flag beats the file. These settings are keys of the
@@ -449,8 +449,8 @@ metrics output is one file, marked by the file beside it named for it with .UNSA
 only when it finds nothing: a run with findings leaves both. Inside a git work tree each output, and a --report, must be a
 path git ignores, or the run is refused.
 
-SIGINT (Ctrl-C) or SIGTERM stops a run before its output is whole, exit 2, and the run takes back all that it wrote; a second
-signal ends it at once, and what it wrote stays: remove it.
+SIGINT (Ctrl-C), SIGTERM or SIGHUP stops a run before its output is whole, exit 2, and the run takes back all that it wrote;
+a second signal ends it at once, and what it wrote stays: remove it.
 
 A flag can also be set under its name in the --config YAML file, and a flag beats the file; TYTO_KEY and TYTO_ROOST name
 the key file and the roost as --key and --roost do. The roost is read for the rule files --rules names only. These
@@ -1038,13 +1038,14 @@ a capture that lacks it. What is written, as new files under platforms/<platform
                                   always for want of a boot to wait on, and the level of each dark controller
   states.yaml                     the states the capture records, when it records any
 
-With --machine, machines/<machine>.yaml too: one style for each controller that answered, drawn from the head of its first
-answer, and each answered resource as plain data under its style. Its set lists the capture first, which compare holds
-the tree to, and the machine beside it, which scenarios start. A collection that came in pages is written whole, with no
-link to a next page, since the family says how it is paged. One the capture does not hold all of, for a page it lacks, is
-written with the members it has, and is said on standard error, as is one whose count is higher than what its pages
-give. The file holds what the capture shows and no more: the answers to what is missing, and the failures, are for the
-characteriser. A capture too large for a machine file, or one the roost's machines have no room left for, is refused.
+With --machine, machines/<machine>.yaml too: one style for each controller that answered, drawn from the head of its
+first answer, and each answered resource as plain data under its style. Its set lists the capture first, which compare
+holds the tree to, and the machine beside it, which scenarios start. A collection that came in pages is written whole,
+with no link to a next page, since the family says how it is paged. One the capture does not hold all of, for a page it
+lacks, is written with the members it has, and is said on standard error, as is one whose count is higher than what its
+pages give. A resource whose path no machine may hold is left out, and is said there too. The file holds what the
+capture shows and no more: the answers to what is missing, and the failures, are for the characteriser. A capture too
+large for a machine file, or one the roost's machines have no room left for, is refused.
 
 Each relayed controller written is said on standard error, "relay <id> at <level>:", and whether its level is the one
 its answer gives, as the family's key reads it, or a stand-in level, as it answered nothing. A body of the capture
@@ -1055,7 +1056,7 @@ capture is refused where the family's key does not read its BMC's image, or the 
 answered, and where it relays a controller the profile of its image does not. A value the capture cannot give is left
 unstated, and a node served on the files lists it as a stand-in. A platform tree that is there already is never
 written into: if it, or any file to write, is there, nothing is written.
-A run that fails part way, or that SIGINT or SIGTERM ends, removes what it wrote, and says so where it could not.
+A run that fails part way, or that SIGINT, SIGTERM or SIGHUP ends, removes what it wrote, and says so where it could not.
 Where standard output cannot be written, what was written stays, and each file is named on standard error as
 "wrote <file>".
 tyto roost check exits 0 on what is written.
@@ -1187,27 +1188,32 @@ process that left its process group. It runs as you do, in no sandbox. The snaps
 answer 409 while the computer is on or changing its power. A program that is not found or may not be run ends the start
 with exit 2.
 
-The operator API's token is read from TYTO_ADMIN_TOKEN or from the file --admin-token-file names, never both, and holds
-at least 16 bytes, white space at its end not counted. Where neither gives it and --admin-addr is a loopback address
-(127.0.0.1 or ::1, not a name) or unix:<path>, one is drawn for the run and printed once on standard output, as
-"token <value>" after the addresses; on any other address it must be given. The file is read again at each request, so a
-new token takes the place of the old while the node runs; where the file is gone or no good by then, the last good token
-stays in use, and standard error says so once.
+The operator API's token is read from TYTO_ADMIN_TOKEN or from the file --admin-token-file names, never both, and has at
+least 16 characters, printable ASCII with no space among them. A file that is not there is made, mode 0600, with a new
+token. Where neither is given and --admin-addr is a loopback address (127.0.0.1 or ::1) or unix:<path>, a token is drawn
+for the run and printed once on standard output, as "token <value>" after the addresses; on any other address it must be
+given. The file is read again at each request, so a new token takes the place of the old while the node runs; where the
+file is gone or no good by then, the last good token stays in use, and standard error says so once for each reason.
 
 Other tokens may only read: one from TYTO_ADMIN_READ_TOKEN, or up to 64 from the file --admin-read-token-file names, one
-per line, where an empty line and one that begins with # are passed over. Each holds at least 16 bytes, and none is the
+per line, where an empty line and one that begins with # are passed over. Each is as the one above, and none is the
 admin's or there twice. That file is read again at each request too: a token whose line is gone has ended, and the
 others go on. Such a token is enough for the reads but for snapshot, snapshot/taken and schedule, and for graphql; any
 other call answers it with 403, read-only. It is told no seed, and no value of a setting, an image's address or a pin.
 
-Keep the operator listener off any network the tool under test can reach: loopback (the default) or unix:<path>; status
-reports exposure otherwise, TLS or not. A clock advance steps at most 24 hours.
+Keep the operator listener off any network the tool under test can reach: loopback (the default) or unix:<path>, the
+whole path of a socket that its owner alone can open. A name, as localhost:9443, is no address. status reports exposure
+otherwise, TLS or not. A clock advance steps at most 24 hours.
 
-The operator listener speaks plain HTTP, or, given --admin-cert and --admin-key, TLS with that one certificate on every node
-of the run. It asks for no client certificate. Both files are read again at each connection, as the token's is at each
-request, and a pair that is gone or no good by then leaves the last good one in use.
+A signal that ends the run gives the calls of the operator API that still run 2 seconds to answer. The run then waits until each
+of them has ended.
 
-A file of credentials that its group or others can read or write is refused with exit 2: that of --accounts, of
+The operator listener speaks plain HTTP, or, given --admin-cert and --admin-key, TLS with that one certificate on every
+node of the run. It asks for no client certificate, and a unix socket takes neither file. Both files are read again
+at each connection, as the token's is at each request, and a pair that is gone or no good by then leaves the last good
+one in use.
+
+A file of credentials that its group or others can read or write is refused with exit 4: that of --accounts, of
 --admin-token-file, of --admin-read-token-file and of --admin-key, and that of --vm where it holds hmc-password. The
 group of a file that root owns may read it, as Kubernetes mounts a secret. --insecure-files takes them all.
 
@@ -1246,7 +1252,7 @@ refused.
 Exit codes:
   0   stopped by a signal, or by the end of standard input
   2   usage error: a bad flag, setting or address
-  4   the input is refused
+  4   the input is refused, or a file of credentials is open to its group or others
   5   internal error
 
 Usage:
@@ -1255,11 +1261,11 @@ Usage:
 Flags:
       --accounts string                file of the accounts that may log in, one user:password:role per line; over the settings file; with none, one Administrator is generated, unless the bmc is emulated, whose firmware has its own
       --addr string                    the Redfish listener's host:port (default ":8443")
-      --admin-addr string              the operator listener's host:port, or unix:<path> (default "127.0.0.1:9443")
-      --admin-cert string              file of the certificate the operator listener shows, in PEM with its chain, which has it speak TLS; read again at each connection, so that it may be replaced while the node runs; needs --admin-key
+      --admin-addr string              the operator listener's address:port, which has no name, or unix: and the whole path of a socket (default "127.0.0.1:9443")
+      --admin-cert string              file of the certificate the operator listener shows, in PEM with its chain, which has it speak TLS; read again at each connection, so that it may be replaced while the node runs; needs --admin-key; not at a unix socket
       --admin-key string               file of the key of --admin-cert, in PEM, read again with it
       --admin-read-token-file string   file of up to 64 tokens of the operator API that may only read, one per line, in place of TYTO_ADMIN_READ_TOKEN, read again at each request, so that one may be added or ended while the node runs
-      --admin-token-file string        file of the operator API's token, in place of TYTO_ADMIN_TOKEN, read again at each request, so that it may be replaced while the node runs
+      --admin-token-file string        file of the operator API's token, in place of TYTO_ADMIN_TOKEN, made with a new token if it is not there, and read again at each request, so that it may be replaced while the node runs
       --bundle string                  the bundle of the --platform tree the node runs; the tree's only one, by default
       --config string                  YAML file of flag values
       --count count                    the number of nodes to serve, from 1 to 64 (default 1)

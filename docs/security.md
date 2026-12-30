@@ -33,19 +33,19 @@ what, and where the lines are drawn. Taking that data is roost's work, `tyto cap
   password a client sets, and where a bundle of its platform serves IPMI, whose logins need it, the password itself: in
   memory only, never in a log, the status or a snapshot. The digest is a plain SHA-256 with no salt, and a snapshot has it, so
   whoever reads a snapshot can guess a weak password: give a served account no password that is used anywhere else.
-- **Files of credentials.** `serve` refuses with exit 2 a file that its group or others can read or write: the accounts file,
+- **Files of credentials.** `serve` refuses with exit 4 a file that its group or others can read or write: the accounts file,
   the files of `--admin-token-file`, `--admin-read-token-file` and `--admin-key`, and the `--vm` file where it holds
   `hmc-password`. Keep them at mode 0600. One is taken that root owns and its group may only read (0440 or 0640), as
   Kubernetes mounts a secret for a user who is not root: give the volume `defaultMode: 0400` and the pod an `fsGroup`.
   `--insecure-files` takes a file whatever its mode, and then whoever can read it can log in or steer the node.
 - **Inventory file.** `serve --inventory` writes, for each node, its address, the first Administrator's user and
   password, and the serials, UUIDs and MACs it serves, to a file at mode 0600.
-- **Operator token.** The operator API's token is read from `TYTO_ADMIN_TOKEN` or from the file that
-  `--admin-token-file` names, never from the command line or the settings file, and must hold at least 16 bytes. Where
-  neither gives it and the operator listener is a loopback address or a unix socket, `serve` draws one and prints it once
-  on standard output, never to a log: keep that output, and any file it is redirected to, to those who may steer the node.
-  On any other address the token must be given. A token file is read again at each request, and a new token in it ends the
-  old one's use. Keep the file to those who may steer the node.
+- **Operator token.** The operator API's token is read from `TYTO_ADMIN_TOKEN` or from the file that `--admin-token-file` names,
+  never from the command line or the settings file, and has at least 16 characters. A file that is not there is made at mode
+  0600, with a new token. Where neither is given and the operator listener is a loopback address or a unix socket, `serve` draws
+  one and prints it once on standard output, never to a log: keep that output, and any file it is redirected to, to those who
+  may steer the node. On any other address the token must be given. A token file is read again at each request, and a new token
+  in it ends the old one's use. Keep the file to those who may steer the node.
 - **Tokens that may only read.** `TYTO_ADMIN_READ_TOKEN` gives one, or the file that `--admin-read-token-file` names up to 64,
   one per line. Whoever has one can change nothing over the operator API, and is not told what would let them in elsewhere: no
   snapshot, which has the digests of passwords; no schedule, whose acts have whatever was written into them; no seed, from
@@ -55,10 +55,11 @@ what, and where the lines are drawn. Taking that data is roost's work, `tyto cap
   without the others. No log or list says which token a call bore. A file that is gone, or that `serve` cannot take, when it is
   read again ends no token: the last good ones stay in force, which standard error says once. An empty file ends them all. After
   you took a token out, check that a call with it is answered with 401.
-- **Operator listener.** It binds loopback by default, or a unix socket (`unix:<path>`). Keep it off any network the
-  tool under test can reach; the run's status reports exposure when it is not, whether it speaks TLS or not. It speaks plain
-  HTTP, so that anyone on the network's path reads the token, unless `--admin-cert` and `--admin-key` give it a certificate.
-  TLS keeps the token from those who listen in, and does not keep the tool away: the token alone does that.
+- **Operator listener.** It binds loopback by default, or a unix socket (`unix:<path>`), which only its owner can open. Keep it
+  off any network the tool under test can reach; the run's status reports exposure when it is not, whether it speaks TLS or not.
+  It speaks plain HTTP, so that anyone on the network's path reads the token, unless `--admin-cert` and `--admin-key` give it a
+  certificate, which a unix socket does not take. TLS keeps the token from those who listen in, and does not keep the tool away:
+  the token alone does that.
 - **The state that a guest reads.** With `state-port` a host's virtual machine reads its machine's state over a port of its own.
   What is told is a list of kinds of keys (`node.guestReads`): no setting, no address of an image and no value of a Redfish body
   is among them. Beside them it is told why a value cannot be read, and the PCI addresses of parts from the platform tree.

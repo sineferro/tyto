@@ -17,7 +17,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
@@ -70,6 +70,7 @@ func boardNIC() []machines.Change {
 // The address of a port of the board is the machine's at once and the firmware's from the controller's next start, whoever
 // makes it start, and what waits is told until then.
 func TestEmulatedAddressGiven(t *testing.T) {
+	t.Parallel()
 	for name, starts := range map[string]func(*testing.T, *emuNode, *qemutest.Proc){
 		"the operator's reset": func(t *testing.T, e *emuNode, _ *qemutest.Proc) {
 			adminWant(t, e.n, 204, "POST", "/admin/v1/controller/reset", bmcBody)
@@ -143,6 +144,7 @@ func TestEmulatedAddressGiven(t *testing.T) {
 
 // The node reaches a firmware that was started again with another address, and answers for none of the one before it until then.
 func TestEmulatedReachedAfterNewAddress(t *testing.T) {
+	t.Parallel()
 	cfg, p := emuRig(t, true, emuManager()...)
 	e, _ := emuUp(t, cfg, p)
 	b := e.n.bmc.(*emulatedBMC)
@@ -186,6 +188,7 @@ func TestEmulatedReachedAfterNewAddress(t *testing.T) {
 // A number that a FRU inventory device in an EEPROM of the board has is taken, the EEPROM has it at once, and it waits for
 // nothing.
 func TestEmulatedNumberInEEPROM(t *testing.T) {
+	t.Parallel()
 	const partNumber = "SYN-PRT-0077"
 	e, c := partsRig(t, "4KiB")
 	eeprom := c.Parts()[1].Device
@@ -276,6 +279,7 @@ func TestEmulatedNumbersOfTheMachine(t *testing.T) {
 
 // An HMC that is emulated has the address of its interface, in the same way.
 func TestEmulatedAddressOfHMC(t *testing.T) {
+	t.Parallel()
 	cfg, p := hmcRig(t, true, boardNIC()...)
 	e, procs := hmcUp(t, cfg, p, 2)
 	if got := cardsOf(procs["hmc"]); got[0] != firstAt {
@@ -335,6 +339,7 @@ func TestEmulatedStated(t *testing.T) {
 
 // A port whose address was a placeholder, and was then given one, has another with another controller.
 func TestEmulatedPlaceholderReplaced(t *testing.T) {
+	t.Parallel()
 	for name, given := range map[string]bool{"given an address": true, "given none": false} {
 		t.Run(name, func(t *testing.T) {
 			cfg, p := emuRig(t, true, append(emuManager(), machines.Replace(levelsFile, firstAt, noMAC))...)

@@ -38,6 +38,7 @@ func (p Parts) oneByOne(stated map[statekey.Key]string, drawn bool, key []byte) 
 // Numbers are those of the parts taken one by one while at most one of them has an address stated, in machines whose addresses
 // are crowded enough to collide; and no two are alike of which neither was stated.
 func TestNumbersOfOnePart(t *testing.T) {
+	t.Parallel()
 	compared := 0
 	for seed := range int64(2000) {
 		rnd := rand.New(rand.NewSource(seed)) //nolint:gosec // machines to compare, by a seed that names them

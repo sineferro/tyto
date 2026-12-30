@@ -16,11 +16,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/internal/roostcheck"
-	"github.com/sineferro/tyto/testing/ipmiclient"
 )
 
 // A node whose platform serves IPMI prints its address and puts it in its record, and one of any other does neither.
@@ -35,11 +35,11 @@ func TestServeIPMI(t *testing.T) {
 			out, w := io.Pipe()
 			ctx, cancel := context.WithTimeout(context.Background(), failsafe)
 			done := make(chan error, 1)
+			args := []string{"--roost", machines.Named(t, c.platform).Roost, "--platform", c.platform, "--count", "2", "--addr",
+				testkit.Loopback(), "--admin-addr", testkit.Loopback(), "--ipmi-addr", testkit.Loopback(), "--accounts",
+				accountsFile(t, replayAccount), "--inventory", path}
 			go func() {
-				done <- invoked(ctx, Env{Stdout: w, Stderr: io.Discard, Clock: clock.NewDriven(epoch)}, "--roost",
-					machines.Named(t, c.platform).Roost, "--platform", c.platform, "--count", "2", "--addr", testkit.Loopback(),
-					"--admin-addr", testkit.Loopback(), "--ipmi-addr", testkit.Loopback(), "--accounts",
-					accountsFile(t, replayAccount), "--inventory", path)
+				done <- invoked(ctx, Env{Stdout: w, Stderr: io.Discard, Clock: clock.NewDriven(epoch)}, args...)
 				w.Close()
 			}()
 			var names, ipmi []string
@@ -64,7 +64,7 @@ func TestServeIPMI(t *testing.T) {
 			for _, addr := range ipmi {
 				conn, err := net.Dial("udp", addr)
 				testkit.Must(t, err)
-				cl := ipmiclient.New(conn, clock.NewDriven(time.Unix(0, 0)), []byte("serve"))
+				cl := rmcptest.New(conn, clock.NewDriven(time.Unix(0, 0)), []byte("serve"))
 				if _, err := cl.Ping(ctx); err != nil {
 					t.Errorf("a ping of %s: %v", addr, err)
 				}
@@ -105,11 +105,13 @@ func TestIPMIUsersDiffer(t *testing.T) {
 	dir := machines.Crafted(t, machines.Replace(set+"L1.yaml", "stated:", "ipmi: {}\nstated:"),
 		machines.Replace(set+"L2.yaml", "stated:", "ipmi: {}\nstated:"),
 		machines.Replace("families/levels.yaml", last, last+"      ipmi: {users: {value: split, from: manual}}\n"))
+	const checked = "roost: platforms/levels has bundles that serve IPMI and differ in the ipmi.users of their family: " +
+		"b1 joined, b2 split, b3 split"
+	if _, err := roostcheck.CheckRoost(t.Context(), dir); err == nil || err.Error() != checked {
+		t.Errorf("CheckRoost = %v, want %q", err, checked)
+	}
 	const want = "platforms/levels is refused: the tree's bundles that serve IPMI differ in the ipmi.users of their family: " +
 		"b1 joined, b2 split, b3 split"
-	if _, err := roostcheck.CheckRoost(t.Context(), dir); err == nil || err.Error() != want {
-		t.Errorf("CheckRoost = %v, want %q", err, want)
-	}
 	t.Setenv("TYTO_ADMIN_TOKEN", adminSecret)
 	t.Setenv("TYTO_TEST_FAMILY", "")
 	refusedWithCode(t, "", 4, want, "--roost", dir, "--platform", "levels", "--bundle", "b1", "--addr", testkit.Loopback(),

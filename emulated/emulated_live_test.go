@@ -15,14 +15,14 @@ import (
 	"testing"
 	"time"
 
-	"go.yaml.in/yaml/v3"
-
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/qemu/devices/i2c"
+	"github.com/sineferro/libhootl/testing/await"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/emulated/emutest"
 	"github.com/sineferro/tyto/emulated/forward"
-	"github.com/sineferro/tyto/emulated/i2c"
+	"go.yaml.in/yaml/v3"
 )
 
 // The live tests run a real firmware image in a real emulator; they are skipped where the environment names neither.
@@ -67,12 +67,12 @@ func TestLive(t *testing.T) {
 		}
 		return loggedIn
 	}
-	var fromFirmware lockedBuffer // what the firmware writes to the port that joins the host's console
+	var fromFirmware await.Output // what the firmware writes to the port that joins the host's console
 	t.Run("T-EMUC-010", func(t *testing.T) {
 		qemu, image := liveSettings(t)
 		rec := sdkRecipe(t)
 		words := make(chan Word, 16)
-		var log lockedBuffer
+		var log await.Output
 		dir := filepath.Join(t.TempDir(), "bmc")
 		console := func() string { b, _ := os.ReadFile(filepath.Join(dir, "console.log")); return string(b) }
 		c, err := Open(Config{QEMU: qemu, Directory: dir, Image: image, Recipe: rec,
@@ -176,7 +176,8 @@ func TestLive(t *testing.T) {
 		if !ok {
 			t.Fatalf("the SDK recipe's first part is %T, not a sensor", booted.Parts()[0].Device)
 		}
-		sensor.Set(21.5, true) // before the driver looks for the part, which a part that is not there does not answer
+		sensor.Set(21.5)
+		sensor.SetSilent(false) // before the driver looks for the part, which a part that is not there does not answer
 		sh := shellOf(t)
 		sh.run(t, "echo lm75 0x4a > /sys/bus/i2c/devices/i2c-4/new_device; sleep 1")
 		const reading = "cat /sys/bus/i2c/devices/4-004a/hwmon/hwmon*/temp1_input"
@@ -184,12 +185,12 @@ func TestLive(t *testing.T) {
 			celsius float64
 			want    string
 		}{{21.5, "21500"}, {30.5, "30500"}, {-12.5, "-12500"}} {
-			sensor.Set(c.celsius, true)
+			sensor.Set(c.celsius)
 			if got := sh.run(t, reading); got != c.want {
 				t.Errorf("the firmware read %q of %v C, want %q", got, c.celsius, c.want)
 			}
 		}
-		sensor.Set(0, false)
+		sensor.SetSilent(true)
 		if got := sh.run(t, reading+" 2>&1; echo rc $?"); strings.HasSuffix(got, "rc 0") {
 			t.Errorf("the firmware read %q of a part that does not answer", got)
 		}

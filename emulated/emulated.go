@@ -22,14 +22,13 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/files/dirlock"
+	"github.com/sineferro/libhootl/qemu/devices/espi"
 	"github.com/sineferro/roost/platform"
-	"github.com/sineferro/tyto/emulated/espi"
 	"github.com/sineferro/tyto/emulated/ubootenv"
-	"github.com/sineferro/tyto/internal/dirlock"
 )
 
 // The failures of Open, each a fixed word.
@@ -127,7 +126,7 @@ type Controller struct {
 	rom   *os.File   // the chipset's flash, nil for none
 	// reconfigured holds that a CPLD configured itself again, until the node looks.
 	reconfigured chan struct{}
-	lock         *os.File
+	lock         *dirlock.Held
 	addr         *net.UnixAddr         // the socket the serving port's HTTPS service is forwarded from
 	forwards     map[int]*net.UnixAddr // the sockets of Config.Forwards, by port
 	repick       bool                  // the UDP forward's port was left to Open, which may choose another
@@ -239,9 +238,9 @@ func Open(cfg Config) (*Controller, error) {
 	if err := os.MkdirAll(cfg.Directory, 0o700); err != nil {
 		return nil, ErrDirectory
 	}
-	lock, err := dirlock.Lock(cfg.Clock, cfg.Directory, true)
+	lock, err := dirlock.Lock(cfg.Directory)
 	switch {
-	case errors.Is(err, syscall.EWOULDBLOCK):
+	case errors.Is(err, dirlock.ErrHeld):
 		return nil, ErrInUse
 	case err != nil:
 		return nil, ErrDirectory

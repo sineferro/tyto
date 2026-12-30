@@ -11,6 +11,7 @@ import (
 	"errors"
 	"io"
 	"maps"
+	"math"
 	"net/http"
 	"slices"
 	"strconv"
@@ -19,11 +20,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/controllertest"
 	"github.com/sineferro/tyto/controller/update"
@@ -211,12 +212,12 @@ func TestFirmwarePush(t *testing.T) {
 				t.Errorf("%s: status counts %+v after a completed update, want none", f.name, c)
 			}
 		})
-		t.Run("an image that sets two kinds writes each pending slot, in order", func(t *testing.T) {
+		t.Run("an image that sets two kinds writes each pending slot, in order and in one command", func(t *testing.T) {
 			w := updateRig(t, families[0], updated())
 			taskOf(t, w.push(pushURI, imgTwo))
-			w.wantCommands("a push setting two kinds",
+			w.wantCommands("a push setting two kinds", machine.Together{Acts: []machine.Act{
 				machine.WriteSlot{Component: "board1", Firmware: "firmware", Slot: statekey.Pending, Version: "b7"},
-				machine.WriteSlot{Component: "gpu1", Firmware: "firmware", Slot: statekey.Pending, Version: "v3"})
+				machine.WriteSlot{Component: "gpu1", Firmware: "firmware", Slot: statekey.Pending, Version: "v3"}}})
 		})
 		t.Run("the run records the slots written, not every key the image names", func(t *testing.T) {
 			cfg := updated()
@@ -1016,6 +1017,14 @@ func TestUpdateWrites(t *testing.T) {
 			"no ledger":            func(u *update.Config) { u.Ledger = nil },
 			"an install with no rules": func(u *update.Config) {
 				u.Installs = update.Installs{Computer: "host", Part: "board1"}
+			},
+			"a verification that ends before it starts": func(u *update.Config) {
+				u.Phases = &update.Phases{Verify: update.PhaseTime{For: -time.Second}}
+				u.Rule = func(string, string) update.FlashRule { return update.FlashRule{} }
+			},
+			"an application longer than any": func(u *update.Config) {
+				u.Phases = &update.Phases{Apply: update.PhaseTime{For: math.MaxInt64}}
+				u.Rule = func(string, string) update.FlashRule { return update.FlashRule{} }
 			},
 			"a lock whose busy form is a task": func(u *update.Config) {
 				u.Phases = &update.Phases{Verify: update.PhaseTime{For: time.Second}, LockWrites: true}

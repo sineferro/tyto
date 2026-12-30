@@ -14,11 +14,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/files/jsondoc"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/platform/statekey"
-	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/machine"
@@ -138,11 +138,11 @@ func (tl *tally) refreshed(t *testing.T, when string) {
 	now := tl.counts(t, when)
 	body := tm.body(t)
 	for id, entry := range tl.entries {
-		at, err := rfbody.Locate(body, entry+"/Timestamp")
+		at, err := jsondoc.Locate(body, entry+"/Timestamp")
 		testkit.Must(t, err)
 		var stamp time.Time
 		testkit.Must(t, json.Unmarshal(body[at.Start:at.End], &stamp))
-		v, err := rfbody.Locate(body, entry+"/MetricValue")
+		v, err := jsondoc.Locate(body, entry+"/MetricValue")
 		testkit.Must(t, err)
 		if n := number(t, string(body[v.Start:v.End]), tl.report+"#"+entry); !stamp.Equal(due) || n != now[id] {
 			t.Errorf("%s: the report's entry of %s reads %d at %v, want %d at %v", when, id, n, stamp, now[id], due)
@@ -357,7 +357,7 @@ func TestInvalidSignals(t *testing.T) {
 				if body.Status != 200 {
 					t.Fatalf("%s: GET %s = %d", when, p.path, body.Status)
 				}
-				got, err := rfbody.Locate(body.Body, p.pointer)
+				got, err := jsondoc.Locate(body.Body, p.pointer)
 				lit := ""
 				if err == nil {
 					lit = string(body.Body[got.Start:got.End])
@@ -376,7 +376,7 @@ func TestInvalidSignals(t *testing.T) {
 				}
 				parent := p.pointer[:strings.LastIndexByte(p.pointer, '/')]
 				for member, word := range map[string]string{"/Status/State": form.State, "/Status/Health": form.Health} {
-					at, err := rfbody.Locate(body.Body, parent+member)
+					at, err := jsondoc.Locate(body.Body, parent+member)
 					if err != nil {
 						continue
 					}

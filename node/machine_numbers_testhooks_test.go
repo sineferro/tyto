@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/node/nodetest"
@@ -290,6 +290,7 @@ func TestMachineNumbersOfOthers(t *testing.T) {
 
 // A number that a firmware has of its own is not there, and one that it gets from its next start on says so until then.
 func TestMachineNumbersOfFirmware(t *testing.T) {
+	t.Parallel()
 	cfg, p := emuRig(t, true, emuManager()...)
 	cfg.GraphQL = true
 	e, _ := emuUp(t, cfg, p)

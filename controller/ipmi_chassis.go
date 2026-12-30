@@ -9,10 +9,10 @@ import (
 	"slices"
 	"time"
 
+	"github.com/sineferro/libhootl/redfish"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/platform/statekey"
-	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/machine"
 )
@@ -156,13 +156,13 @@ func (s *Sim) foundAt(path string, view View) []byte {
 // valuesAt are the values at places as of view, but for those that hold none or whose resource the family drops for now. Each
 // resource is read once, so that no write to it lands between two of its values.
 func (s *Sim) valuesAt(places []Place, view View) map[Place]json.RawMessage {
-	by, out := map[string][]rfbody.Address{}, map[Place]json.RawMessage{}
+	by, out := map[string][]redfish.Address{}, map[Place]json.RawMessage{}
 	for _, pl := range places {
-		by[pl.Path] = append(by[pl.Path], rfbody.Address{Pointer: pl.Pointer})
+		by[pl.Path] = append(by[pl.Path], redfish.Address{Pointer: pl.Pointer})
 	}
 	for path, at := range by {
 		body := s.foundAt(path, view)
-		spans, found, err := rfbody.LocateAll(body, at)
+		spans, found, err := redfish.LocateAddresses(body, at)
 		if err != nil {
 			continue
 		}

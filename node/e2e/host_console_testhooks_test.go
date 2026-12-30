@@ -12,13 +12,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
-	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/testing/ipmiclient"
 )
 
 const (
@@ -35,7 +35,7 @@ func sentAtOnce() machines.Change {
 type serial struct {
 	t     *testing.T
 	ctx   context.Context
-	p     *ipmiclient.SOL
+	p     *rmcptest.SOL
 	shown string
 }
 
@@ -45,14 +45,14 @@ func (h *hosted) openSerial() *serial {
 	at := h.n.IPMIAddr()
 	conn, err := net.Dial(at.Network(), at.String())
 	testkit.Must(h.t, err)
-	c := ipmiclient.New(conn, clock.NewDriven(time.Unix(0, 0)), []byte("console"))
+	c := rmcptest.New(conn, clock.NewDriven(time.Unix(0, 0)), []byte("console"))
 	h.t.Cleanup(func() { c.Close() })
 	ctx, cancel := context.WithTimeout(h.t.Context(), 4*failsafe)
 	h.t.Cleanup(cancel)
-	suite, _ := ipmi.LookupSuite(17)
-	s, err := c.Login(ctx, ipmiclient.Login{Suite: suite, Role: 0x15, User: h.account.UserName, Password: h.account.Password})
+	suite, _ := rmcp.LookupSuite(17)
+	s, err := c.Login(ctx, rmcptest.Login{Suite: suite, Role: 0x15, User: h.account.UserName, Password: h.account.Password})
 	testkit.Must(h.t, err)
-	_, err = s.SetPrivilege(ctx, ipmi.PrivilegeOperator)
+	_, err = s.SetPrivilege(ctx, rmcp.PrivilegeOperator)
 	testkit.Must(h.t, err)
 	p, err := s.Activate(ctx)
 	testkit.Must(h.t, err)

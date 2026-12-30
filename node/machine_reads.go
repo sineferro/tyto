@@ -46,25 +46,45 @@ func toldOf(in machine.Compared) []operator.MachineValue {
 func (n *Node) machineChanges(after uint64) operator.MachineChanges {
 	mo, life := n.living()
 	in := mo.m.View()
-	batches, _, whole := mo.m.Events(after)
-	out := operator.MachineChanges{Now: in.Now(), Life: life, Seq: after, Whole: whole && after <= in.Seq()}
+	batches, _, kept := mo.m.Events(after)
+	out := pageOf(batches, after)
+	out.Now, out.Life, out.Whole = in.Now(), life, out.Whole && kept && after <= in.Seq()
 	out.StructureDigest, out.PresentationDigest = n.digestsOf(mo)
+	return out
+}
+
+// pageOf is as many whole instants of batches as an answer has room for. An instant may have several batches: one act can be
+// made of others, and a clock may stand.
+func pageOf(batches []machine.Batch, after uint64) operator.MachineChanges {
+	out := operator.MachineChanges{Seq: after, Whole: true}
+	for len(batches) > 0 {
+		n := 1
+		for n < len(batches) && batches[n].At.Equal(batches[0].At) {
+			n++
+		}
+		told := toldAfter(batches[:n], after)
+		if len(out.Changes)+len(told) > operator.MaxChanges {
+			out.More, out.Whole = true, out.Seq > after
+			break
+		}
+		out.Changes, out.Seq = append(out.Changes, told...), batches[n-1].Last()
+		batches = batches[n:]
+	}
+	return out
+}
+
+// toldAfter is all that the operator is told of the events after the event after.
+func toldAfter(batches []machine.Batch, after uint64) []operator.MachineChange {
+	var changes []operator.MachineChange
 	for _, b := range batches {
 		for _, e := range b.Events {
-			if e.Seq <= after {
-				continue
-			}
-			if len(out.Changes) == operator.MaxChanges {
-				return out
-			}
-			out.Seq = e.Seq
-			if !machine.IsMark(e.Key) {
-				out.Changes = append(out.Changes,
+			if e.Seq > after && !machine.IsMark(e.Key) {
+				changes = append(changes,
 					operator.MachineChange{Seq: e.Seq, At: b.At, MachineValue: valueOf(e.Change), Gone: e.Gone})
 			}
 		}
 	}
-	return out
+	return changes
 }
 
 func valueOf(c machine.Change) operator.MachineValue {

@@ -9,7 +9,7 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/format/roostdir"
 	"github.com/sineferro/roost/format/scenariofile"
 	"github.com/sineferro/roost/platform"

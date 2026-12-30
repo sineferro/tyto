@@ -89,9 +89,17 @@ func TestAskOver(t *testing.T) {
 		if got := r.overSSIF(bmc, over); got.err != nil {
 			t.Fatalf("a request answered: %+v", got)
 		}
-		bmc.set(func() { bmc.refuse["R"] = 80 })
+		bmc.set(func() { bmc.refuse["R"] = 80 }) // longer than Ask waits
+		if got := r.overSSIF(bmc, over); got.err != nil {
+			t.Errorf("a request answered late, but within the patience: %+v", got)
+		}
+		before := len(bmc.requests())
+		bmc.set(func() { bmc.refuse["R"] = 1 << 20 })
 		if got := r.overSSIF(bmc, over); !errors.Is(got.err, ErrStalled) || errors.Is(got.err, ErrUntaken) {
 			t.Errorf("a request taken and never answered: %+v", got)
+		}
+		if n := len(bmc.requests()) - before; n != 1 {
+			t.Errorf("the firmware got the request %d times, want once", n)
 		}
 	})
 	t.Run("no SSIF in the recipe", func(t *testing.T) {

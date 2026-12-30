@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
@@ -194,7 +195,8 @@ type route struct {
 	forReaders bool
 	// alone is an act a schedule entry may not name, as one would fire inside what fires it.
 	alone bool
-	turn  *sync.Mutex // held for each request, where the node takes one at a time; else nil
+	turn  *sync.Mutex   // held for each request, where the node takes one at a time; else nil
+	guard time.Duration // how long its body may take to arrive
 	// handle is the node's handler, which the operation, one for every node of the process, finds in its request's context.
 	handle any
 }
@@ -301,9 +303,10 @@ func documented(oapi *huma.OpenAPI, op *huma.Operation) {
 	describeCall(op)
 }
 
-// The metadata that marks an operation as one a schedule entry may not name, as one a node takes one request of at a time,
-// as the one that takes a question, whose refusals have the form of GraphQL, and as one that a token which may only read is
-// enough for: it changes nothing, and its answer holds no secret or leaves it out for such a token.
+// The metadata that marks an operation as one a schedule entry may not name, as one of those that a
+// node takes in turn, by the lock that they share, as the one that takes a question, whose refusals have the form of GraphQL,
+// and as one that a token which may only read is enough for: it changes nothing, and its answer holds no secret or leaves it
+// out for such a token.
 const (
 	unschedulable = "unschedulable"
 	inTurn        = "in-turn"
@@ -328,11 +331,9 @@ func add[I, O any](bl *builder, op huma.Operation, max int64, h func(context.Con
 			panic("operator: a held part takes a body and Backend.ReadGuard is not positive")
 		}
 	}
-	r := route{method: op.Method, max: max, forReaders: op.Metadata[forReaders] == true,
+	r := route{method: op.Method, max: max, guard: bl.b.ReadGuard, forReaders: op.Metadata[forReaders] == true,
 		alone: op.Metadata[unschedulable] == true, handle: h}
-	if op.Metadata[inTurn] == true {
-		r.turn = new(sync.Mutex)
-	}
+	r.turn, _ = op.Metadata[inTurn].(*sync.Mutex)
 	asks := op.Metadata[question] == true
 	switch {
 	case asks:

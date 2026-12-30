@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/libhootl/files/jsondoc"
 	"github.com/sineferro/roost/platform"
-	"github.com/sineferro/roost/redfish"
 	"github.com/sineferro/roost/start/importer"
 	"github.com/sineferro/tyto/ingest/recorded"
 )
@@ -46,7 +46,7 @@ func (h held) Resource(path string) (importer.Resource, bool) {
 func (held) Failures() []importer.Resource                 { return nil }
 func (held) Failure(string) (importer.Resource, bool)      { return importer.Resource{}, false }
 func (held) Alias(string) (string, bool)                   { return "", false }
-func (held) Defects() map[string]redfish.Fault             { return nil }
+func (held) Defects() map[string]jsondoc.Fault             { return nil }
 func (h held) Query(_, _ string) (importer.Resource, bool) { return h.query(), true }
 func (h held) Queries() []importer.Resource                { return []importer.Resource{h.query()} }
 func (h held) Probes() []importer.Probe {

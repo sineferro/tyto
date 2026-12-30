@@ -76,6 +76,7 @@ func answeredWords(t *testing.T) []string {
 }
 
 func TestReasonWords(t *testing.T) {
+	t.Parallel()
 	t.Run("every reason is a word of the form, and the guide's table holds exactly the words of the code", func(t *testing.T) {
 		words := answeredWords(t)
 		form := regexp.MustCompile(`^[a-z][a-z-]{0,31}$`)

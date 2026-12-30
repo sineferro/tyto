@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
@@ -191,6 +191,7 @@ func TestStatedRefused(t *testing.T) {
 
 // On a node that shows its capture as it is but for what is stated, no address may be stated that another part has there still.
 func TestStatedKept(t *testing.T) {
+	t.Parallel()
 	rig := modelledCfg(t, machines.CraftedNamed(t, "integrity", machines.Replace("platforms/integrity/controllers/bmc/L1.yaml",
 		`"q:nic1.guid.2"`, `"q:accel1.guid.2"`)), "b1")
 	const accel = "02:00:5E:00:20:02"
@@ -244,6 +245,7 @@ func TestStatedShared(t *testing.T) {
 
 // A place that no row names has the number that it shares with a part, and the refusal gives the place that wants a row.
 func TestStatedSharedPlace(t *testing.T) {
+	t.Parallel()
 	rig := modelledCfg(t, machines.CraftedNamed(t, "integrity", machines.Replace("machines/integrity.yaml", "Name: Chassis\n",
 		"Name: Chassis\n      SerialNumber: SYN-ACC-0001\n")), "b1")
 	_, err := rig.Bind(t, Replicas{Count: 1, Stated: given{1: {"accel1": {"serial": "Real-7"}}}}, clock.NewDriven(epoch))

@@ -256,12 +256,12 @@ standard error and goes on without it.
 | `roost` | flag, `TYTO_ROOST`, file |  | the roost whose families load beside tyto's own |
 | `roost-revision` | flag, `TYTO_ROOST_REVISION`, file |  | an opaque label of the roost's revision, shown beside its digest; at most 128 bytes of printable ASCII, with no space; none when empty |
 | `addr` | flag, file | `:8443` | the Redfish listener's host:port |
-| `admin-addr` | flag, file | `127.0.0.1:9443` | the operator listener's host:port, or unix:\<path\> |
+| `admin-addr` | flag, file | `127.0.0.1:9443` | the operator listener's address:port, which has no name, or unix: and the whole path of a socket |
 | `ipmi-addr` | flag, file | `:8623` | the IPMI over LAN listener's host:port, over UDP; only where the platform serves it, or the BMC is emulated |
 | `admin-token` | `TYTO_ADMIN_TOKEN` |  | a credential |
-| `admin-cert` | flag, file |  | file of the certificate the operator listener shows, in PEM with its chain, which has it speak TLS; read again at each connection, so that it may be replaced while the node runs; needs --admin-key |
+| `admin-cert` | flag, file |  | file of the certificate the operator listener shows, in PEM with its chain, which has it speak TLS; read again at each connection, so that it may be replaced while the node runs; needs --admin-key; not at a unix socket |
 | `admin-key` | flag, file |  | file of the key of --admin-cert, in PEM, read again with it |
-| `admin-token-file` | flag, file |  | file of the operator API's token, in place of TYTO_ADMIN_TOKEN, read again at each request, so that it may be replaced while the node runs |
+| `admin-token-file` | flag, file |  | file of the operator API's token, in place of TYTO_ADMIN_TOKEN, made with a new token if it is not there, and read again at each request, so that it may be replaced while the node runs |
 | `admin-read-token` | `TYTO_ADMIN_READ_TOKEN` |  | a credential |
 | `admin-read-token-file` | flag, file |  | file of up to 64 tokens of the operator API that may only read, one per line, in place of TYTO_ADMIN_READ_TOKEN, read again at each request, so that one may be added or ended while the node runs |
 | `accounts` | flag, file |  | file of the accounts that may log in, one user:password:role per line; over the settings file; with none, one Administrator is generated, unless the bmc is emulated, whose firmware has its own |

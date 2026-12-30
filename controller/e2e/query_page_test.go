@@ -315,3 +315,21 @@ func TestQueryWithoutItsPath(t *testing.T) {
 		}
 	}
 }
+
+// The log marks a captured query's answer that a pin changed as it marks a resource's.
+func TestPinnedQueryWithoutItsPath(t *testing.T) {
+	const ports, others, query = "/redfish/v1/Systems/1/Ports", "/redfish/v1/Systems/2/Ports", "$expand=."
+	src := pathless{held: held{answers: map[string]controller.Resource{}, head: own},
+		by: map[string]string{ports + "?" + query: `{}`, others + "?" + query: `{}`}}
+	r := qsimOver(t, src, reader{}, qServed(2), qbound,
+		controller.WithSessions(sessionsFrom([]byte("seed-pins"), []controller.Account{admin}, rulesA, pinTree())),
+		controller.WithPins(&pinDouble{overPath: ports, overBody: `{"pinned":true}`}, false))
+	for path, want := range map[string]string{ports: `{"pinned":true}`, others: `{}`} {
+		got := r.get(path, query, basicFor(admin))
+		log := r.sim.Log()
+		if e := log[len(log)-1]; got.body != want || e.Path != path || e.Pinned != (path == ports) {
+			t.Errorf("GET of the captured query at %s = %s, logged %+v; want %s, marked only where pinned", path, got.body, e,
+				want)
+		}
+	}
+}

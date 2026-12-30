@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
-	"github.com/sineferro/tyto/testing/stepclock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/clock/clocktest"
 )
 
 // A flood of requests that a fault holds back takes no goroutine each, and no more room than the bound, which is free again
@@ -126,7 +126,7 @@ func TestIPMIDelaysNext(t *testing.T) {
 // What waits is due at its instant, whatever the clock is advanced by while the timer is armed: all of the wait, or some.
 func TestIPMIDelaysArmedAsTheClockMoves(t *testing.T) {
 	for _, during := range []time.Duration{3 * time.Second, time.Second} {
-		clk := stepclock.New(epoch)
+		clk := clocktest.NewStepping(epoch)
 		d := delays{clk: clk}
 		d.add(3*time.Second, 1, &datagram{}, nil)
 		clk.Next(during)

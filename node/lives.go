@@ -4,10 +4,7 @@ package node
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
-	"io"
-	"log"
 	"maps"
 	"net/http"
 	"slices"
@@ -15,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/operator"
@@ -91,21 +88,13 @@ func (n *Node) Serve(ctx context.Context) error {
 	n.opmu.Unlock()
 	n.suitNow() // the port of a level that serves no IPMI refuses from the start
 	crashPoint(n.index, "sockets-made")
-	admin, adminAt := adminServer(n.handler()), capped(n.admin, maxAdmin)
-	if n.cfg.AdminTLS != nil {
-		// Outside the cap, which counts a connection from before its handshake, and the server knows only a bare TLS one.
-		adminAt = tls.NewListener(adminAt, n.cfg.AdminTLS)
-		admin.ErrorLog = log.New(io.Discard, "", 0) // each probe that opens the port and leaves is a handshake that failed
-	}
 	var (
 		wg       sync.WaitGroup
 		adminErr error
 	)
 	wg.Go(func() {
 		defer cancel()
-		if err := admin.Serve(adminAt); !errors.Is(err, http.ErrServerClosed) {
-			adminErr = err
-		}
+		adminErr = n.serveAdmin(ctx)
 	})
 	if n.levels {
 		n.mu.Lock()
@@ -115,12 +104,11 @@ func (n *Node) Serve(ctx context.Context) error {
 	}
 	rfErr := n.lives(ctx, gates)
 	cancel()
-	closeErr := admin.Close()
 	for _, g := range gates {
 		g.close()
 	}
 	wg.Wait()
-	return errors.Join(rfErr, adminErr, closeErr)
+	return errors.Join(rfErr, adminErr)
 }
 
 // newGates are the gates of the node's own sockets, made before the operator can act so that an act that changes a surface
@@ -203,7 +191,7 @@ func restartPause(quick int) time.Duration {
 }
 
 func pause(ctx context.Context, clk clock.Clock, d time.Duration) bool {
-	return d <= 0 || surf.Wait(ctx, clk, d)
+	return d <= 0 || clock.Wait(ctx, clk, d) == nil
 }
 
 // serveLife serves the BMC of l on gates, the Redfish one first, until ctx ends or a socket is lost; a panic in its accept
@@ -319,7 +307,7 @@ func (n *Node) relive() (err error) {
 		// A panic may leave the state torn, and a restart that stopped on it would turn a crash into the node's end.
 		err := keptFault()
 		if err == nil {
-			err = sim.Restore(d)
+			err = n.salvage(id, sim, d)
 		}
 		if err != nil {
 			n.log("%s: its state could not be given back after the restart; it starts as composed", id)
@@ -338,6 +326,19 @@ func (n *Node) relive() (err error) {
 	n.restarted()
 	for _, g := range n.gates {
 		g.poke()
+	}
+	return nil
+}
+
+// salvage gives sim the state d that the controller id it replaces held, and names in the log each place whose value sim could
+// not hold, never the value.
+func (n *Node) salvage(id string, sim *controller.Sim, d controller.Durable) error {
+	left, err := sim.Salvage(d)
+	if err != nil {
+		return err
+	}
+	for _, at := range left {
+		n.log("%s: the value it held at %s#%s is not one it can hold, and is left out", id, at.Path, at.Pointer)
 	}
 	return nil
 }

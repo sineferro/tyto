@@ -45,29 +45,35 @@ func (a attests) Root() []byte {
 	return a.n.att.CA.Root()
 }
 
-// known refuses a symptom of no word, and a part that no set of the node's model attests.
+// known refuses a symptom of no word, and a part that no set of the node's model attests, or only that of an emulated HMC.
 func (a attests) known(part, symptom string) error {
-	switch {
-	case !slices.Contains(platform.Symptoms, symptom):
+	if !slices.Contains(platform.Symptoms, symptom) {
 		return operator.ErrBody
-	case !a.n.attests(func(p platform.AttestedPart) bool { return p.Part == part }):
+	}
+	by := a.n.attesting(func(p platform.AttestedPart) bool { return p.Part == part })
+	switch {
+	case len(by) == 0:
 		return operator.Invalid("no-attested-part")
+	case a.n.behind != nil && slices.Equal(by, []string{string(a.n.behind.id)}):
+		return errHMCEmulated
 	}
 	return nil
 }
 
-// attests says whether a set of the node's model attests a part that is so.
-func (n *Node) attests(is func(platform.AttestedPart) bool) bool {
+// attesting are the controllers whose sets in the node's model attest a part that is so.
+func (n *Node) attesting(is func(platform.AttestedPart) bool) (ids []string) {
 	if n.model == nil {
-		return false
+		return nil
 	}
-	for _, s := range n.model.pl.Sets {
+	for id, s := range n.model.pl.Sets {
 		if at := s.Capabilities.Attestation; at != nil && slices.ContainsFunc(at.Parts, is) {
-			return true
+			ids = append(ids, id)
 		}
 	}
-	return false
+	return ids
 }
 
 // attestsAny says whether a set of the node's model attests a part.
-func (n *Node) attestsAny() bool { return n.attests(func(platform.AttestedPart) bool { return true }) }
+func (n *Node) attestsAny() bool {
+	return len(n.attesting(func(platform.AttestedPart) bool { return true })) > 0
+}

@@ -36,6 +36,10 @@ off=$(awk '$1 == "=>" { print "replaced:", $2; next } { print $2 }' <<<"$linked"
 if [ -n "$off" ]; then
 	echo "modules off scripts/release-modules.txt in $bin:"; echo "$off"; exit 1
 fi
+unused=$(grep -v '^#' scripts/release-modules.txt | grep . | grep -vxF -f <(awk '{ print $2 }' <<<"$linked") || true)
+if [ -n "$unused" ]; then
+	echo "scripts/release-modules.txt has modules that $bin does not link:"; echo "$unused"; exit 1
+fi
 
 if [ -n "$stamp" ]; then
 	want=$stamp

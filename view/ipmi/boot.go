@@ -3,6 +3,7 @@
 package ipmi
 
 import (
+	"github.com/sineferro/libhootl/net/rmcp"
 	"github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/tyto/controller/ipmitable"
 )
@@ -27,8 +28,8 @@ const commitWrite = 2
 const parameterMarked = 1 << 7
 
 var bootCommands = map[Command]entry{
-	{ipmitable.NetFnChassis, 0x08}: {ipmi.PrivilegeOperator, (*call).setBootOptions},
-	{ipmitable.NetFnChassis, 0x09}: {ipmi.PrivilegeOperator, (*call).bootOptions},
+	{ipmitable.NetFnChassis, 0x08}: {rmcp.PrivilegeOperator, (*call).setBootOptions},
+	{ipmitable.NetFnChassis, 0x09}: {rmcp.PrivilegeOperator, (*call).bootOptions},
 }
 
 // bootOption is how the data of a parameter is read and written: its size, and what of the value it is. read says whether

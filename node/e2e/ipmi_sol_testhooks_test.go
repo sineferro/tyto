@@ -18,16 +18,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
-	proto "github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/ipmitable"
-	"github.com/sineferro/tyto/internal/rmcp"
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/testing/ipmiclient"
 	surf "github.com/sineferro/tyto/view/life"
 )
 
@@ -47,20 +46,20 @@ func noticed(keys string) []machines.Change {
 type terminal struct {
 	*lan
 	r *replay
-	s *ipmiclient.Session
-	p *ipmiclient.SOL
+	s *rmcptest.Session
+	p *rmcptest.SOL
 }
 
 func terminalOf(t *testing.T, r *replay) *terminal {
 	t.Helper()
 	l := lanOf(t, r)
-	s := l.As(replayAccount, proto.PrivilegeAdministrator)
+	s := l.As(replayAccount, rmcp.PrivilegeAdministrator)
 	return &terminal{l, r, s, l.Activates("as opened", s)}
 }
 
-func (l *lan) wantInactive(what string, s *ipmiclient.Session, code uint8) {
+func (l *lan) wantInactive(what string, s *rmcptest.Session, code uint8) {
 	l.T.Helper()
-	var got ipmiclient.CompletionError
+	var got rmcptest.CompletionError
 	if _, err := s.Activate(l.Ctx); !errors.As(err, &got) || uint8(got) != code {
 		l.T.Errorf("%s: Activate Payload: %v, want the completion code %02x", what, err, code)
 	}
@@ -95,7 +94,7 @@ func (c *terminal) shows(what, want string) {
 func (c *terminal) wantQuiet(what string) {
 	c.T.Helper()
 	c.Pings(what) // after which the node looks once at what is due
-	if m, err := c.p.Next(c.Ctx); !errors.Is(err, ipmiclient.ErrSilent) {
+	if m, err := c.p.Next(c.Ctx); !errors.Is(err, rmcptest.ErrSilent) {
 		c.T.Errorf("%s: a packet of the number %d, status %02x and %d characters, %v; want none", what, m.Sequence, m.Status,
 			len(m.Data), err)
 	}
@@ -183,10 +182,10 @@ func serialChannel(t *testing.T) {
 
 	// The kept setting stays, which the reset of the system puts in force again. A payload that is active goes on.
 	other := lanOf(t, r)
-	other.Runs("no messages for now", other.As(replayAccount, proto.PrivilegeAdministrator), 0, setChannelAccess, 1, 0x80, 0)
+	other.Runs("no messages for now", other.As(replayAccount, rmcp.PrivilegeAdministrator), 0, setChannelAccess, 1, 0x80, 0)
 	hostWrites(t, r.n, "goes on")
 	c.shows("while the channel takes no messages", "goes on")
-	if _, err := lanOf(t, r).Login(replayAccount); !errors.Is(err, ipmiclient.ErrSilent) {
+	if _, err := lanOf(t, r).Login(replayAccount); !errors.Is(err, rmcptest.ErrSilent) {
 		t.Errorf("while the channel takes no messages a login ends %v, want no answer", err)
 	}
 	testkit.Must(t, c.p.Deactivate(c.Ctx))
@@ -202,7 +201,7 @@ func serialChannel(t *testing.T) {
 	c.shows("with messages in force", "still")
 	resetAs(t, r, "PowerCycle")
 	advancedBy(t, r.n, "10s")
-	if _, err := lanOf(t, r).Login(replayAccount); !errors.Is(err, ipmiclient.ErrSilent) {
+	if _, err := lanOf(t, r).Login(replayAccount); !errors.Is(err, rmcptest.ErrSilent) {
 		t.Errorf("as the host's reset puts what is kept in force a login ends %v, want no answer", err)
 	}
 	hostWrites(t, r.n, "POST")
@@ -278,7 +277,7 @@ func serialFlows(t *testing.T) {
 func serialOnce(t *testing.T) {
 	r := modelServed(t, levelRig(t, "surface", serialOf("")...))
 	c, other := terminalOf(t, r), lanOf(t, r)
-	s := other.As(replayAccount, proto.PrivilegeAdministrator)
+	s := other.As(replayAccount, rmcp.PrivilegeAdministrator)
 	other.wantInactive("from another session", s, 0x80)
 	hostWrites(t, r.n, "goes on")
 	c.shows("refused to another", "goes on")
@@ -392,7 +391,7 @@ func TestIPMISerialEnds(t *testing.T) {
 	ipmiSet(t, r.n, "stuck", 204)
 	hostWrites(t, r.n, "late")
 	c.wantSilent("stuck", nil)
-	if err := c.Unanswered(func() {}, func() error { _, err := c.p.Next(c.Ctx); return err }); err != ipmiclient.ErrSilent {
+	if err := c.Unanswered(func() {}, func() error { _, err := c.p.Next(c.Ctx); return err }); err != rmcptest.ErrSilent {
 		t.Errorf("stuck: %v, want no packet", err)
 	}
 	ipmiSet(t, r.n, "up", 204)
@@ -409,7 +408,7 @@ func TestIPMISerialEnds(t *testing.T) {
 
 	r.Enrolled(t, made)
 	c = &terminal{lan: lanOf(t, r), r: r}
-	c.s = c.As(made, proto.PrivilegeAdministrator)
+	c.s = c.As(made, rmcp.PrivilegeAdministrator)
 	c.p = c.Activates("of an account made", c.s)
 	if got := r.Fetch(t, "DELETE", accountsPath+"/2", ""); got.Status/100 != 2 {
 		t.Fatalf("a delete = %d", got.Status)
@@ -438,8 +437,9 @@ func TestIPMISerialEnds(t *testing.T) {
 
 // Output goes to where the session last spoke from, whoever spoke to the node since.
 func TestIPMISerialPeer(t *testing.T) {
+	t.Parallel()
 	// speaks has the session speak from a socket of its own, and gives that.
-	speaks := func(t *testing.T, r *replay, beside *lan, s *ipmiclient.Session) net.Conn {
+	speaks := func(t *testing.T, r *replay, beside *lan, s *rmcptest.Session) net.Conn {
 		t.Helper()
 		conn := ipmiDialled(t, r.n)
 		t.Cleanup(func() { conn.Close() })
@@ -461,7 +461,7 @@ func TestIPMISerialPeer(t *testing.T) {
 			r := modelServed(t, levelRig(t, "surface", serialOf("")...))
 			beside, a, b := lanOf(t, r), patientOf(t, r), patientOf(t, r)
 			armed(t, r.n, `{"kind":"ipmi-latency","netFn":6,"delay":"3s","count":2}`)
-			done := make(chan *ipmiclient.SOL, 1)
+			done := make(chan *rmcptest.SOL, 1)
 			go func() {
 				p, err := a.S.Activate(a.Ctx)
 				if err != nil {
@@ -505,7 +505,7 @@ func TestIPMISerialRestarted(t *testing.T) {
 	conn := ipmiDialled(t, r.n)
 	from := conn.LocalAddr() // the console goes, and a socket bound to its address has no client to read what comes
 	first := lanOn(t, conn)
-	first.Activates("before the restart", first.As(replayAccount, proto.PrivilegeAdministrator))
+	first.Activates("before the restart", first.As(replayAccount, rmcp.PrivilegeAdministrator))
 	testkit.Must(t, first.C.Close())
 	old, err := net.DialUDP("udp", from.(*net.UDPAddr), r.n.IPMIAddr().(*net.UDPAddr))
 	testkit.Must(t, err)
@@ -515,7 +515,7 @@ func TestIPMISerialRestarted(t *testing.T) {
 
 	beside, a := lanOf(t, r), patientOf(t, r)
 	armed(t, r.n, `{"kind":"ipmi-latency","netFn":6,"delay":"3s","count":1}`)
-	done := make(chan *ipmiclient.SOL, 1)
+	done := make(chan *rmcptest.SOL, 1)
 	go func() {
 		p, err := a.S.Activate(a.Ctx)
 		if err != nil {
@@ -546,6 +546,7 @@ func TestIPMISerialRestarted(t *testing.T) {
 
 // A family that has its controllers tell of the host tells of it as it goes off and as it comes on, and takes nothing between.
 func TestIPMISerialNotices(t *testing.T) {
+	t.Parallel()
 	r := modelServed(t, levelRig(t, "surface", noticed("")...))
 	c := terminalOf(t, r)
 	resetAs(t, r, "ForceOff")
@@ -558,13 +559,14 @@ func TestIPMISerialNotices(t *testing.T) {
 	advancedBy(t, r.n, "10s")
 	c.told("as the host comes on", rmcp.SOLNACK)
 	other := lanOf(t, r)
-	other.Runs("a deactivation by another", other.As(replayAccount, proto.PrivilegeAdministrator), 0, deactivatePayload,
+	other.Runs("a deactivation by another", other.As(replayAccount, rmcp.PrivilegeAdministrator), 0, deactivatePayload,
 		1, 1, 0, 0, 0, 0)
 	c.told("as another ends it", rmcp.SOLNACK|rmcp.SOLDeactivating)
 }
 
 // A stale surface shows the console as it was, and catches up. What is typed is the host's at once.
 func TestIPMISerialStale(t *testing.T) {
+	t.Parallel()
 	r := modelServed(t, levelRig(t, "surface", noticed("")...))
 	c := terminalOf(t, r)
 	hostWrites(t, r.n, "before")
@@ -635,9 +637,9 @@ func TestIPMISerialLoad(t *testing.T) {
 func TestIPMISerialFaults(t *testing.T) {
 	r := modelServed(t, levelRig(t, "surface", serialOf("")...))
 	l := lanOf(t, r)
-	s := l.As(replayAccount, proto.PrivilegeAdministrator)
+	s := l.As(replayAccount, rmcp.PrivilegeAdministrator)
 	armed(t, r.n, `{"kind":"ipmi-latency","netFn":6,"command":72,"delay":"3s","count":1}`)
-	done := make(chan *ipmiclient.SOL, 1)
+	done := make(chan *rmcptest.SOL, 1)
 	l.C.Fence = false
 	beside := lanOf(t, r)
 	waiting := r.clk.Waiters()
@@ -700,13 +702,13 @@ func TestIPMISerialFrom(t *testing.T) {
 	conn, err := net.Dial("udp", net.JoinHostPort(hosts[len(hosts)-1], strconv.Itoa(n.IPMIAddr().(*net.UDPAddr).Port)))
 	testkit.Must(t, err)
 	l := lanOn(t, conn)
-	s := l.As(replayAccount, proto.PrivilegeAdministrator)
+	s := l.As(replayAccount, rmcp.PrivilegeAdministrator)
 	c := &terminal{l, r, s, l.Activates("at another address", s)}
 	other := lanOn(t, ipmiDialled(t, n))
 	other.Pings("from another console")
 	hostWrites(t, r.n, "seen")
 	c.shows("at another address", "seen")
-	other.Runs("from another console", other.As(replayAccount, proto.PrivilegeAdministrator), 0, deactivatePayload,
+	other.Runs("from another console", other.As(replayAccount, rmcp.PrivilegeAdministrator), 0, deactivatePayload,
 		1, 1, 0, 0, 0, 0)
 	c.wantQuiet("as the other ends it")
 
@@ -716,7 +718,7 @@ func TestIPMISerialFrom(t *testing.T) {
 	testkit.Must(t, err)
 	asks := &roamer{UDPConn: socket, to: at(hosts[0])}
 	l = lanOn(t, asks)
-	s = l.As(replayAccount, proto.PrivilegeAdministrator)
+	s = l.As(replayAccount, rmcp.PrivilegeAdministrator)
 	c = &terminal{l, r, s, l.Activates("at the first address", s)}
 	asks.to = at(hosts[len(hosts)-1])
 	c.types("at another since", "x", 1)
@@ -731,7 +733,7 @@ func TestIPMISerialFrom(t *testing.T) {
 func TestIPMISerialAlone(t *testing.T) {
 	r := modelServed(t, levelRig(t, "counted"))
 	l := lanOf(t, r)
-	s := l.As(replayAccount, proto.PrivilegeOperator)
+	s := l.As(replayAccount, rmcp.PrivilegeOperator)
 	c := &terminal{l, r, s, l.Activates("with no surface-life", s)}
 	text := strings.Repeat("seen", 24)
 	hostWrites(t, r.n, text)

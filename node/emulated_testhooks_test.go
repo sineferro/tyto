@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/start/admission"
 	"github.com/sineferro/roost/testing/fixtures"
@@ -78,6 +78,7 @@ func resetLater(t *testing.T, n *Node) <-chan int {
 }
 
 func TestEmulatedStart(t *testing.T) {
+	t.Parallel()
 	t.Run("T-EMUC-003", func(t *testing.T) {
 		t.Run("a platform with no emulation file for the BMC refuses the start", func(t *testing.T) {
 			cfg := levelRig(t, "levels")
@@ -176,6 +177,7 @@ func TestEmulatedStart(t *testing.T) {
 }
 
 func TestEmulatedSurface(t *testing.T) {
+	t.Parallel()
 	t.Run("the node listens on its own addresses; the forward is a socket, and the UDP one a loopback port", func(t *testing.T) {
 		cfg, p := emuRig(t, true)
 		e := emuServed(t, cfg, p)
@@ -233,6 +235,7 @@ func wantPower(t *testing.T, n *Node, wait func()) {
 }
 
 func TestEmulatedPower(t *testing.T) {
+	t.Parallel()
 	t.Run("the machine's power is read, though no snapshot is given", func(t *testing.T) {
 		cfg, p := emuRig(t, true)
 		e, _ := emuUp(t, cfg, p)
@@ -319,19 +322,21 @@ func TestEmulatedPower(t *testing.T) {
 }
 
 func TestEmulatedWords(t *testing.T) {
+	t.Parallel()
 	t.Run("T-EMUC-017", func(t *testing.T) {
 		t.Run("a monitor that hangs during the operator's reset holds no act, read or tick, and is lost after its bound",
 			func(t *testing.T) {
 				cfg, p := emuRig(t, true)
 				p.Configure(p.Path, qemutest.Conf{Hang: "system_reset"})
 				e, f := emuUp(t, cfg, p)
-				before := e.clk.Armed(emuBound)
+				const arm = emuBound - 200*time.Millisecond // the client looks once more in the rest
+				before := e.clk.Armed(arm)
 				code := resetLater(t, e.n)
 				if got := nodetest.Within(t, code); got != 204 {
 					t.Fatalf("the reset = %d, want 204 at once", got)
 				}
 				f.Await("system_reset")
-				e.clk.AwaitArms(t, emuBound, before+1)
+				e.clk.AwaitArms(t, arm, before+1)
 				adminWant(t, e.n, 204, "POST", "/admin/v1/machine/button-hold", hostBody)
 				e.clk.Advance(3 * time.Second)
 				if e.n.model.m.Powered("host") {
@@ -455,6 +460,7 @@ func TestEmulatedWords(t *testing.T) {
 }
 
 func TestEmulatedSilent(t *testing.T) {
+	t.Parallel()
 	t.Run("T-EMUC-187", func(t *testing.T) {
 		t.Run("a firmware that restarts and does not answer again is logged once, and is no failure", func(t *testing.T) {
 			cfg, p := emuRig(t, true)
@@ -573,6 +579,7 @@ func emuReplicas(t *testing.T, cfg rig, p *qemutest.Program) []*Node {
 }
 
 func TestEmulatedReplicas(t *testing.T) {
+	t.Parallel()
 	t.Run("T-EMUC-006", func(t *testing.T) {
 		t.Run("each replica has its own directory, storage and addresses, the addresses its capture shows", func(t *testing.T) {
 			cfg, p := emuRig(t, true, emuManager()...)
@@ -639,6 +646,7 @@ func TestEmulatedReplicas(t *testing.T) {
 
 // A runner that brings the computer to a state is told where the machine would not take it.
 func TestPowerRefused(t *testing.T) {
+	t.Parallel()
 	refused := func(t *testing.T, n *Node) {
 		t.Helper()
 		if err := n.Power(true); !errors.Is(err, ErrPower) {
@@ -663,6 +671,7 @@ func TestPowerRefused(t *testing.T) {
 
 // A runner that shares one emulated node between scenarios clears what each left with these two acts.
 func TestEmulatedClears(t *testing.T) {
+	t.Parallel()
 	cfg, p := emuRig(t, true)
 	e, _ := emuUp(t, cfg, p)
 	adminWant(t, e.n, 200, "POST", "/admin/v1/schedule/add", `{"after":"1h","act":"machine-button","body":{"computer":"host"}}`)

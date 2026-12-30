@@ -12,8 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
-	"github.com/sineferro/roost/wire"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/net/wire"
+	"github.com/sineferro/libhootl/testing/await"
 	"github.com/sineferro/tyto/controller"
 )
 
@@ -86,11 +87,7 @@ func TestServeStream(t *testing.T) {
 				t.Fatal("no write was bounded:", err)
 			}
 			clk.Advance(stall)
-			select {
-			case <-done:
-			case <-time.After(time.Minute):
-				t.Fatal("the stream was served on past its stalled write")
-			}
+			await.Within(t, done, "the end of the stream at its stalled write")
 			if _, err := near.Write([]byte("x")); err == nil {
 				t.Error("the stream is still open")
 			}

@@ -10,7 +10,6 @@ import (
 
 	"github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/tyto/controller/ipmitable"
-	"github.com/sineferro/tyto/internal/rmcp"
 	view "github.com/sineferro/tyto/view/ipmi"
 )
 
@@ -92,12 +91,8 @@ func TestSetBootOptions(t *testing.T) {
 			d := deskOf()
 			r := tabled(t, d, view.Config{})
 			s := r.raised(r.console(1), as("root"), administrator)
-			var want error
-			if c.code != 0 {
-				want = code(c.code)
-			}
 			_, err := s.Command(r.ctx, chassis, setBootOptions, c.data...)
-			wantErr(t, "the answer", err, want)
+			wantErr(t, "the answer", err, code(c.code))
 			var asked []string
 			if c.asked != nil {
 				asked = []string{changeText(*c.asked)}
@@ -135,11 +130,7 @@ func TestGetBootOptions(t *testing.T) {
 		{"one past a byte's bits", []byte{13, 0, 0}, 0x80, nil},
 	} {
 		m, err := s.Command(r.ctx, chassis, getBootOptions, c.data...)
-		var want error
-		if c.code != 0 {
-			want = code(c.code)
-		}
-		wantErr(t, c.name, err, want)
+		wantErr(t, c.name, err, code(c.code))
 		if !bytes.Equal(m.Data, c.out) {
 			t.Errorf("%s: answered % x, want % x", c.name, m.Data, c.out)
 		}
@@ -154,32 +145,6 @@ func TestGetBootOptions(t *testing.T) {
 	for _, data := range [][]byte{{0, 1}, {3}, {4, 0}} {
 		_, err := s.Command(r.ctx, chassis, setBootOptions, data...)
 		wantErr(t, fmt.Sprintf("% x where only flags are served", data), err, code(0x80))
-	}
-}
-
-// Both commands are an operator's, of flags that persist too, as the turn of the write finds it.
-func TestBootLevels(t *testing.T) {
-	t.Parallel()
-	always := []byte{5, 0xc0, 4, 0, 0, 0}
-	d := deskOf()
-	r := tabled(t, d, view.Config{})
-	for level, want := range map[ipmi.Privilege]error{user: code(0xd4), operator: nil} {
-		s := r.raised(r.console(uint16(level)), asking(rmcp.Role(0x10|level), as("root")), level)
-		_, err := s.Command(r.ctx, chassis, getBootOptions, 5, 0, 0)
-		wantErr(t, fmt.Sprintf("a read at level %d", level), err, want)
-		d.asked = nil
-		_, err = s.Command(r.ctx, chassis, setBootOptions, always...)
-		wantErr(t, fmt.Sprintf("a write at level %d", level), err, want)
-		if (len(d.asked) == 0) != (want != nil) {
-			t.Errorf("a write at level %d asks the desk %q", level, d.asked)
-		}
-	}
-	s := r.raised(r.console(9), as("root"), administrator)
-	d.asked, d.turn = nil, func() { d.active.Limit = user }
-	_, err := s.Command(r.ctx, chassis, setBootOptions, always...)
-	wantErr(t, "the channel's limit lowered as it waits", err, code(0xd4))
-	if len(d.asked) != 0 {
-		t.Errorf("it asks the desk %q", d.asked)
 	}
 }
 

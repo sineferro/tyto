@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"time"
 
+	"github.com/sineferro/libhootl/net/rmcp"
 	"github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/tyto/controller/ipmitable"
 )
@@ -25,16 +26,16 @@ type Chassis interface {
 const cmdWarmReset = 0x03
 
 var deviceCommands = map[Command]entry{
-	{netFnApp, 0x01}:         {ipmi.PrivilegeUser, (*call).deviceID},
-	{netFnApp, 0x02}:         {ipmi.PrivilegeAdministrator, (*call).reset},
-	{netFnApp, cmdWarmReset}: {ipmi.PrivilegeAdministrator, (*call).reset},
-	{netFnApp, 0x25}:         {ipmi.PrivilegeUser, (*call).watchdog},
+	{netFnApp, 0x01}:         {rmcp.PrivilegeUser, (*call).deviceID},
+	{netFnApp, 0x02}:         {rmcp.PrivilegeAdministrator, (*call).reset},
+	{netFnApp, cmdWarmReset}: {rmcp.PrivilegeAdministrator, (*call).reset},
+	{netFnApp, 0x25}:         {rmcp.PrivilegeUser, (*call).watchdog},
 }
 
 var chassisCommands = map[Command]entry{
-	{ipmitable.NetFnChassis, 0x01}: {ipmi.PrivilegeUser, (*call).chassisStatus},
-	{ipmitable.NetFnChassis, 0x02}: {ipmi.PrivilegeOperator, (*call).chassisControl},
-	{ipmitable.NetFnChassis, 0x04}: {ipmi.PrivilegeOperator, (*call).chassisIdentify},
+	{ipmitable.NetFnChassis, 0x01}: {rmcp.PrivilegeUser, (*call).chassisStatus},
+	{ipmitable.NetFnChassis, 0x02}: {rmcp.PrivilegeOperator, (*call).chassisControl},
+	{ipmitable.NetFnChassis, 0x04}: {rmcp.PrivilegeOperator, (*call).chassisIdentify},
 }
 
 // deviceID is Get Device ID.

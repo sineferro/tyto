@@ -8,8 +8,8 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/roost/testing/machines"
-	"github.com/sineferro/roost/wire"
 )
 
 // A Task's messages say what the platform's data and the capture's message registry say of them, and of one that neither

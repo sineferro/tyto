@@ -16,9 +16,10 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/sineferro/libhootl/files/jsondoc"
+	"github.com/sineferro/libhootl/redfish"
 	"github.com/sineferro/roost/platform"
-	"github.com/sineferro/roost/redfish"
-	"github.com/sineferro/roost/redfish/rfbody"
+
 	"github.com/sineferro/roost/start/importer"
 	"github.com/sineferro/tyto/ingest/recorded"
 )
@@ -127,7 +128,7 @@ func valueAt(r importer.Resource, pointer string) ([]byte, bool) {
 	if r.Defect != "" {
 		return nil, false
 	}
-	at, err := rfbody.Locate(r.Body, pointer)
+	at, err := jsondoc.Locate(r.Body, pointer)
 	if err != nil {
 		return nil, false
 	}
@@ -238,7 +239,7 @@ func (v *view) set(r importer.Resource) importer.Resource {
 	}
 	add("", r.Path)
 	if v.names(r.Body) {
-		_ = rfbody.VisitStrict(r.Body, maxScalars, func(pointer []byte, kind byte, s redfish.Span) error {
+		_ = jsondoc.VisitTrusted(r.Body, maxScalars, func(pointer []byte, kind byte, s jsondoc.Span) error {
 			var path string
 			if in, ok := bytes.CutSuffix(pointer, []byte("/@odata.id")); ok && kind == '"' &&
 				json.Unmarshal(r.Body[s.Start:s.End], &path) == nil {
@@ -251,11 +252,11 @@ func (v *view) set(r importer.Resource) importer.Resource {
 		return r
 	}
 	pointers := slices.Collect(maps.Keys(at))
-	as := make([]rfbody.Address, len(pointers))
+	as := make([]redfish.Address, len(pointers))
 	for i, p := range pointers {
 		as[i].Pointer = p
 	}
-	spans, found, err := rfbody.LocateAll(r.Body, as)
+	spans, found, err := redfish.LocateAddresses(r.Body, as)
 	if err != nil {
 		return r
 	}

@@ -4,16 +4,16 @@
 
 package node
 
-import "github.com/sineferro/tyto/testing/ipmiclient"
+import "github.com/sineferro/libhootl/net/rmcp/rmcptest"
 
 // wantSilent is nodetest's of a node whose hook tells that each datagram was dropped.
-func (l *lan) wantSilent(what string, s *ipmiclient.Session) {
+func (l *lan) wantSilent(what string, s *rmcptest.Session) {
 	l.T.Helper()
 	l.wantSilentAt(what, s, "ipmi-dropped")
 }
 
 // wantSilentAt is wantSilent where what comes is dropped at unit.
-func (l *lan) wantSilentAt(what string, s *ipmiclient.Session, at string) {
+func (l *lan) wantSilentAt(what string, s *rmcptest.Session, at string) {
 	l.T.Helper()
 	dropped := make(chan struct{}, 8)
 	faulting(l.T, func(_ int, unit string) {

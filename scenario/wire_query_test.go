@@ -4,7 +4,7 @@ package scenario_test
 
 import (
 	"net/http"
-	"strings"
+	"slices"
 	"testing"
 )
 
@@ -28,7 +28,7 @@ func TestScenarioQuery(t *testing.T) {
 			"expect: {at: {/Id: \"1\"}}}\n"
 		scPassed(t, scRun(t, "", ses(get(qPath, "expect: {at: {/Id: \"1\"}}"))+wait, b.target()))
 		want := []string{sysPath + "?$select=Id&$top=2", sysPath + "?$expand=.($levels=1)"}
-		if got := queried(b); !slicesEqual(got, want) {
+		if got := queried(b); !slices.Equal(got, want) {
 			t.Fatalf("sent %q, want %q", got, want)
 		}
 	})
@@ -36,7 +36,7 @@ func TestScenarioQuery(t *testing.T) {
 		b := newSCBMC(t)
 		s := get(sysPath+"?$top={n}", "")
 		scPassed(t, scRun(t, "with: {n: 2}\n", ses(s), b.target()))
-		if got := queried(b); !slicesEqual(got, []string{sysPath + "?$top=2"}) {
+		if got := queried(b); !slices.Equal(got, []string{sysPath + "?$top=2"}) {
 			t.Fatalf("sent %q", got)
 		}
 		for _, bad := range []string{"a b", "a#b", "a?b"} {
@@ -61,7 +61,7 @@ func TestScenarioQuery(t *testing.T) {
 		s := ses("{method: POST, path: /redfish/v1/Created, body: {}, save: [{name: made, header: Location}]}",
 			get("\"{$made}\"", "expect: {at: {/Id: \"1\"}}"))
 		scPassed(t, scRun(t, "", s, b.target()))
-		if got := queried(b); !slicesEqual(got, []string{qPath}) {
+		if got := queried(b); !slices.Equal(got, []string{qPath}) {
 			t.Fatalf("sent %q", got)
 		}
 	})
@@ -92,5 +92,3 @@ func TestScenarioQuery(t *testing.T) {
 		scFailed(t, scRun(t, "", other, tg), 0, 0, 0, "captured")
 	})
 }
-
-func slicesEqual(a, b []string) bool { return strings.Join(a, "\n") == strings.Join(b, "\n") }

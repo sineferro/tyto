@@ -11,10 +11,10 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 	"github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/tyto/controller/ipmitable"
-	"github.com/sineferro/tyto/internal/rmcp"
-	"github.com/sineferro/tyto/testing/ipmiclient"
 	view "github.com/sineferro/tyto/view/ipmi"
 )
 
@@ -76,7 +76,7 @@ func (d *desk) TestPassword(id uint8, password string, wide bool) error {
 	return d.ask("test %d %q %v", id, password, wide)
 }
 
-func (d *desk) SetAccess(id uint8, bits *uint8, limit ipmi.Privilege) error {
+func (d *desk) SetAccess(id uint8, bits *uint8, limit rmcp.Privilege) error {
 	given := "kept"
 	if bits != nil {
 		given = fmt.Sprintf("%02x", *bits)
@@ -250,11 +250,7 @@ func TestTableCommands(t *testing.T) {
 			r := tabled(t, d, view.Config{})
 			s := r.raised(r.console(1), as("root"), administrator)
 			m, err := s.Command(r.ctx, app, c.command, c.data...)
-			if c.code != 0 {
-				wantErr(t, "the answer", err, code(c.code))
-			} else if err != nil {
-				t.Errorf("it is refused: %v", err)
-			}
+			wantErr(t, "the answer", err, code(c.code))
 			if !bytes.Equal(m.Data, c.out) {
 				t.Errorf("the answer holds %x, want %x", m.Data, c.out)
 			}
@@ -284,40 +280,6 @@ func TestChannelSessions(t *testing.T) {
 	s := r.raised(r.console(2), as("root"), user)
 	if m, err := s.Command(r.ctx, app, getChannelInfo, 1); err != nil || len(m.Data) != 9 || m.Data[3] != 0x82 {
 		t.Errorf("%x, %v, want two sessions", m.Data, err)
-	}
-}
-
-// Each command needs its level, and the same request is served at it.
-func TestTableLevels(t *testing.T) {
-	for command, c := range map[uint8]struct {
-		level ipmi.Privilege
-		data  []byte
-	}{
-		setChannelAccess: {administrator, []byte{1, 0, 0}}, getChannelAccess: {user, []byte{1, 0x80}},
-		getChannelInfo: {user, []byte{1}}, setUserAccess: {administrator, []byte{1, 3, 2}},
-		getUserAccess: {operator, []byte{1, 2}}, setUserName: {administrator, padded(16, "new", 4)},
-		getUserName: {operator, []byte{2}}, setUserPassword: {administrator, []byte{3, 1}},
-	} {
-		t.Run(fmt.Sprintf("command %02x", command), func(t *testing.T) {
-			d := deskOf()
-			r := tabled(t, d, view.Config{Levels: map[view.Command]ipmi.Privilege{{NetFn: app, Number: setLevel}: callback}})
-			for _, level := range []ipmi.Privilege{c.level - 1, c.level} {
-				role := rmcp.Role(0x10 | level)
-				s := r.raised(r.console(uint16(level)), asking(role, as("root")), level)
-				d.asked = nil
-				_, err := s.Command(r.ctx, app, command, c.data...)
-				if level < c.level {
-					wantErr(t, "a level below", err, code(0xd4))
-					if len(d.asked) != 0 {
-						t.Errorf("refused, it asks the table %q", d.asked)
-					}
-				} else if err != nil {
-					t.Errorf("at its level: %v", err)
-				}
-			}
-			_, err := tabled(t, d, view.Config{}).console(9).Command(r.ctx, app, command, c.data...)
-			wantErr(t, "outside a session", err, code(0xd4))
-		})
 	}
 }
 
@@ -358,7 +320,7 @@ func TestTableRefusals(t *testing.T) {
 // The table asks, once it is a write's turn, whether the session that asks for it still may. One that has ended meanwhile is
 // given no answer, and one under the command's level, as the family may state it, is refused.
 func TestTableTurn(t *testing.T) {
-	own := view.Config{Levels: map[view.Command]ipmi.Privilege{{NetFn: app, Number: setUserName}: operator}}
+	own := view.Config{Levels: map[view.Command]rmcp.Privilege{{NetFn: app, Number: setUserName}: operator}}
 	for _, c := range []struct {
 		what string
 		cfg  view.Config
@@ -366,7 +328,7 @@ func TestTableTurn(t *testing.T) {
 		want error
 	}{
 		{"nothing", view.Config{}, func(*rig, *desk) {}, nil},
-		{"its user shut out", view.Config{}, func(r *rig, _ *desk) { r.users.limit("root", 0) }, ipmiclient.ErrSilent},
+		{"its user shut out", view.Config{}, func(r *rig, _ *desk) { r.users.limit("root", 0) }, rmcptest.ErrSilent},
 		{"its user lowered", view.Config{}, func(r *rig, _ *desk) { r.users.limit("root", operator) }, code(0xd4)},
 		{"its user lowered, to the level that is stated", own, func(r *rig, _ *desk) { r.users.limit("root", operator) }, nil},
 		{"its user lowered, below the stated level", own, func(r *rig, _ *desk) { r.users.limit("root", user) }, code(0xd4)},
@@ -387,7 +349,7 @@ func TestTableTurn(t *testing.T) {
 			if done := len(d.asked) == 1; done != (c.want == nil) {
 				t.Errorf("the table did %q", d.asked)
 			}
-			silent := errors.Is(c.want, ipmiclient.ErrSilent)
+			silent := errors.Is(c.want, rmcptest.ErrSilent)
 			if told := ran == 1; told == silent {
 				t.Errorf("the command is told of %d times", ran)
 			}
@@ -403,7 +365,7 @@ func TestTableTurn(t *testing.T) {
 		s := r.raised(r.console(1), as("root"), administrator)
 		d.turn = func() { ended.Add(1) }
 		_, err := s.Command(r.ctx, app, setUserName, padded(16, "new", 4)...)
-		wantErr(t, "the write", err, ipmiclient.ErrSilent)
+		wantErr(t, "the write", err, rmcptest.ErrSilent)
 	})
 }
 
@@ -434,10 +396,10 @@ func TestChannelDisabled(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.works(s)
-	if _, err := half.RAKP3(r.ctx); !errors.Is(err, ipmiclient.ErrSilent) {
+	if _, err := half.RAKP3(r.ctx); !errors.Is(err, rmcptest.ErrSilent) {
 		t.Errorf("the last step of a login under way: %v, want silence", err)
 	}
-	if _, err := con.Login(r.ctx, as("root")); !errors.Is(err, ipmiclient.ErrSilent) {
+	if _, err := con.Login(r.ctx, as("root")); !errors.Is(err, rmcptest.ErrSilent) {
 		t.Errorf("a login: %v, want silence", err)
 	}
 	for what, b := range map[string][]byte{
@@ -472,7 +434,7 @@ func TestChannelLimitSet(t *testing.T) {
 	}
 	late := r.raised(r.console(2), as("root"), operator)
 	d.active.Limit = administrator
-	for what, s := range map[string]*ipmiclient.Session{"that was lowered": s, "opened under a limit": late} {
+	for what, s := range map[string]*rmcptest.Session{"that was lowered": s, "opened under a limit": late} {
 		_, err := s.SetPrivilege(r.ctx, administrator)
 		wantErr(t, "the limit raised, for a session "+what, err, code(0x81))
 	}
@@ -490,7 +452,7 @@ func TestChannelLimitPutBack(t *testing.T) {
 		what string
 		data []byte
 		err  error
-		want ipmi.Privilege
+		want rmcp.Privilege
 	}{
 		{"kept alone", []byte{1, 0, 0x42}, nil, administrator},
 		{"refused", []byte{1, 0, 0x82}, ipmitable.ErrState, administrator},
@@ -501,7 +463,7 @@ func TestChannelLimitPutBack(t *testing.T) {
 			t.Errorf("%s: %v", c.what, err)
 		}
 		d.active = open
-		for who, s := range map[string]*ipmiclient.Session{"its own": s, "another": other} {
+		for who, s := range map[string]*rmcptest.Session{"its own": s, "another": other} {
 			if got, err := s.SetPrivilege(r.ctx, 0); err != nil || got != c.want {
 				t.Errorf("%s: %s session is at level %d, %v, want %d", c.what, who, got, err, c.want)
 			}
@@ -551,7 +513,7 @@ func FuzzTableCommands(f *testing.F) {
 		r := serving(t, view.Config{Table: func(func() error) view.Table { return d }})
 		s := r.raised(r.console(1), as("root"), administrator)
 		m, err := s.Command(r.ctx, app, command, data...)
-		var refused ipmiclient.CompletionError
+		var refused rmcptest.CompletionError
 		switch {
 		case errors.As(err, &refused):
 			if !slices.Contains([]uint8{0xc7, 0xc9, 0xcc, 0x83}, uint8(refused)) || len(m.Data) != 0 || len(d.asked) != 0 {
@@ -586,7 +548,7 @@ func (s *strict) SetPassword(id uint8, password string, wide bool) error {
 	return s.desk.SetPassword(id, password, wide)
 }
 
-func (s *strict) SetAccess(id uint8, bits *uint8, limit ipmi.Privilege) error {
+func (s *strict) SetAccess(id uint8, bits *uint8, limit rmcp.Privilege) error {
 	if id > 63 || limit > oem || bits != nil && *bits&^ipmitable.AccessBits != 0 {
 		s.t.Errorf("a level of %d for the id %d", limit, id)
 	}

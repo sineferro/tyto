@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/sineferro/libhootl/redfish/dmtf"
 	"github.com/sineferro/roost/platform"
-	dmtf "github.com/sineferro/roost/platform/registry"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/update"
 )
@@ -96,7 +96,7 @@ func (r registered) text(id string) string {
 		return t
 	}
 	if parts[0] == "Base" && parts[1] == "1" {
-		m, _ := dmtf.Lookup(message)
+		m, _ := dmtf.BaseMessage(message)
 		return m.Text
 	}
 	return ""

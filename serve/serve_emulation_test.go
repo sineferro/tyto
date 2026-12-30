@@ -121,8 +121,8 @@ func TestEmulationFileOpenToOthers(t *testing.T) {
 			}
 			want := "--vm " + path + ": the file holds hmc-password and " +
 				"is open to its group or others: chmod 600, or give --insecure-files"
-			if exit.Code(err) != 2 || err.Error() != want {
-				t.Errorf("exit %d, %v; want 2 and %q", exit.Code(err), err, want)
+			if exit.Code(err) != 4 || err.Error() != want {
+				t.Errorf("exit %d, %v; want 4 and %q", exit.Code(err), err, want)
 			}
 			eff["insecure-files"] = config.Value{Val: "true", From: "flag"}
 			testkit.Must(t, guestSettings(Env{Stderr: io.Discard}, &node.Config{}, eff, node.Replicas{Count: 1, First: 1}))

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/testing/await"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/emulated/emutest"
 	"github.com/sineferro/tyto/emulated/gdbport"
@@ -148,11 +149,7 @@ func (d *dated) noSet() {
 func (d *dated) taken(n int) {
 	d.t.Helper()
 	for range n {
-		select {
-		case <-d.resets:
-		case <-time.After(failsafe):
-			d.t.Fatal("a reset was not taken off the monitor")
-		}
+		await.Within(d.t, d.resets, "the end of a reset taken off the monitor")
 	}
 }
 
@@ -175,11 +172,7 @@ func TestDateWritten(t *testing.T) {
 			held, release := d.port.Hold()
 			d.c.Start()
 			f := d.prog.Next()
-			select {
-			case <-held:
-			case <-time.After(failsafe):
-				t.Fatal("the port was not written to")
-			}
+			await.Within(t, held, "a write to the port")
 			if saw := f.Sync(); slices.Contains(saw, "cont") {
 				t.Errorf("the firmware was run before its date was written: %q", saw)
 			}
@@ -332,11 +325,7 @@ func TestDateWritten(t *testing.T) {
 				d.c.Stop()
 				d.c.Close()
 			}()
-			select {
-			case <-closed:
-			case <-time.After(failsafe):
-				t.Fatal("the controller waits on the port")
-			}
+			await.Within(t, closed, "the end of Close, with the port held")
 			if log := d.log.String(); strings.Contains(log, dateLine) {
 				t.Errorf("the log %q tells of a date not set", log)
 			}
@@ -380,11 +369,7 @@ func TestDateWritten(t *testing.T) {
 			f.Sync()
 			d.overwrite(16*kib, erased)
 			f.FirmwareReset()
-			select {
-			case <-f.Gone:
-			case <-time.After(failsafe):
-				t.Fatal("the process was not ended")
-			}
+			await.Within(t, f.Gone, "the end of the process")
 			d.prog.Next().Await("cont")
 			if len(d.port.Writes) > 0 {
 				t.Error("a date was written")

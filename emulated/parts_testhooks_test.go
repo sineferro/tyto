@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/qemu/devices/i2c"
 	"github.com/sineferro/roost/platform"
-	"github.com/sineferro/tyto/emulated/i2c"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
 )
 
@@ -23,7 +23,8 @@ func (r *rig) withSensor() (*Controller, *i2c.Sensor) {
 	rec.I2C = []platform.RecipeI2C{{Bus: "aspeed.i2c.bus.4", Address: 0x4a, Kind: platform.PartSensor, Signal: "inlet"}}
 	c := r.open(rec)
 	s := c.Parts()[0].Device.(*i2c.Sensor)
-	s.Set(21.5, true)
+	s.Set(21.5)
+	s.SetSilent(false)
 	return c, s
 }
 
@@ -142,9 +143,11 @@ func TestParts(t *testing.T) {
 				Mux: &platform.RecipeMux{Address: 0x70, Channel: new(0)}}}
 		c := r.open(rec)
 		sensor := c.Parts()[0].Device.(*i2c.Sensor)
-		sensor.Set(21.5, true)
+		sensor.Set(21.5)
+		sensor.SetSilent(false)
 		power := c.Parts()[1].Device.(*i2c.PMBus)
-		power.Set(i2c.PMBusState{Present: true, On: true, Value: [i2c.Readings]float64{i2c.VIN: 12},
+		power.SetSilent(false)
+		power.Set(i2c.PMBusState{On: true, Value: [i2c.Readings]float64{i2c.VIN: 12},
 			Valid: [i2c.Readings]bool{i2c.VIN: true}})
 		ln, second := r.listen(0), r.listen(1)
 		r.prog.Configure(r.prog.Path, qemutest.Conf{Hang: "system_reset"})
@@ -168,7 +171,7 @@ func TestParts(t *testing.T) {
 		if got := readsTemperature(t, conn); got != [2]byte{0x15, 0x80} {
 			t.Errorf("read %x while the monitor was held up", got)
 		}
-		sensor.Set(-25.5, true)
+		sensor.Set(-25.5)
 		if got := readsTemperature(t, conn); got != [2]byte{0xe6, 0x80} {
 			t.Errorf("read %x of a value pushed while the monitor was held up", got)
 		}

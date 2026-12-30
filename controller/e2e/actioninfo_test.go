@@ -146,6 +146,8 @@ func TestActionInfo(t *testing.T) {
 			w := informedRig(t, f, informed(), nil)
 			w.wantRefusal("a restart the ActionInfo does not list", w.write("POST", managerResetAt,
 				`{"ResetType":"ForceRestart"}`), f.forms.NotInList, "ForceRestart", "ResetType")
+			w.wantRefusal("a link that it does not take", w.write("POST", managerResetAt,
+				`{"ResetType":"GracefulRestart","Target":{"@odata.id":"`+sys1+`"}}`), f.forms.Malformed)
 			w = informedRig(t, f, informed(), nil)
 			if got := w.write("POST", managerResetAt, `{"ResetType":"GracefulRestart"}`); got.Status != f.forms.Done.V.Status {
 				t.Errorf("a restart the ActionInfo lists = %d, want the done form", got.Status)

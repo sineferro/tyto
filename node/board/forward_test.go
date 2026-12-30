@@ -6,8 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
-	"github.com/sineferro/tyto/internal/nodeclock"
+	"github.com/sineferro/libhootl/clock"
 )
 
 // A datagram held back no time at all is sent at once, on either clock a node runs on, and holds no room.
@@ -15,7 +14,7 @@ func TestDelayedPacketsNoDelay(t *testing.T) {
 	t.Parallel()
 	for name, clk := range map[string]clock.Clock{
 		"driven": clock.NewDriven(time.Unix(0, 0)),
-		"scaled": nodeclock.NewScaled(clock.NewDriven(time.Unix(0, 0))),
+		"scaled": clock.NewScaled(clock.NewDriven(time.Unix(0, 0))),
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

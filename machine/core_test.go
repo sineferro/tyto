@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
@@ -184,11 +184,11 @@ func TestAlone(t *testing.T) {
 					t.Errorf("the machine's tests pull in %s", d)
 				}
 			}
-			if d == roost+"platform/answerer" || d == roost+"platform/registry" {
+			if d == roost+"platform/answerer" {
 				t.Errorf("the machine's tests pull in %s", d)
 			}
 		}
-		if !strings.Contains(string(out), roost+"clock\n") {
+		if !strings.Contains(string(out), "github.com/sineferro/libhootl/clock\n") {
 			t.Fatalf("the dependency list %q lacks the clock, so it proves nothing", deps)
 		}
 		m := build(t, rigOpts{})

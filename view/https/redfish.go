@@ -21,13 +21,14 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
-	"github.com/sineferro/roost/clock"
-	"github.com/sineferro/roost/wire"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/files/bounded"
+	"github.com/sineferro/libhootl/net/listen"
+	"github.com/sineferro/libhootl/net/tlscert"
+	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/tlscert"
 	"github.com/sineferro/tyto/view/fault"
 	"github.com/sineferro/tyto/view/life"
 )
@@ -123,18 +124,13 @@ func (l Limits) resolved() Limits {
 
 // Serve answers HTTPS on ln until ctx ends, then closes ln and every connection. It applies the faults that faults holds and
 // serves as surface says, either nil for none and both free to change while it serves. Nothing of the surface's state reaches
-// the controller: a request held or reset is never asked of it. Running out of descriptors is waited out on
-// wall time, as the socket guard runs: a node clock that stands still must not stop the listener. A panic while a
+// the controller: a request held or reset is never asked of it. Running out of descriptors or memory is
+// waited out on wall time, as the socket guard runs: a node clock that stands still must not stop the listener. A panic while a
 // connection is answered is recovered there: that connection closes unanswered and crashed is called, for whoever
 // supervises the listener to decide what else ends.
 func Serve(ctx context.Context, ln net.Listener, cert tls.Certificate, c Controller, faults *fault.Table, surface Surface,
-	lim Limits, crashed func()) error {
-	return serve(ctx, ln, cert, c, faults, surface, clock.Real(), lim.resolved(), crashed)
-}
-
-// serve is Serve with the clock its backoff waits on.
-func serve(ctx context.Context, ln net.Listener, cert tls.Certificate, c Controller, faults *fault.Table, surface Surface,
-	clk clock.Clock, lim Limits, crashed func()) (err error) {
+	lim Limits, crashed func()) (err error) {
+	lim = lim.resolved()
 	var fl *faulting
 	if faults != nil {
 		fl = &faulting{fs: faults, c: c}
@@ -175,19 +171,11 @@ func serve(ctx context.Context, ln net.Listener, cert tls.Certificate, c Control
 		defer unwatch()
 		wg.Go(func() { sweep(watching, surface, &mu, open) })
 	}
-	wait := time.Duration(0)
 	for {
 		var raw net.Conn
-		if raw, err = ln.Accept(); transient(err) {
-			wait = min(max(2*wait, minBackoff), maxBackoff)
-			if !life.Wait(ctx, clk, wait) {
-				break
-			}
-			continue
-		} else if err != nil {
+		if raw, err = listen.Accept(ctx, ln.Accept, nil); err != nil {
 			break
 		}
-		wait = 0
 		mu.Lock()
 		if closed || ctx.Err() != nil {
 			mu.Unlock()
@@ -264,16 +252,6 @@ func unserved(ln net.Listener, raw net.Conn) {
 	raw.Close()
 }
 
-const (
-	minBackoff = 5 * time.Millisecond
-	maxBackoff = time.Second
-)
-
-// transient is an Accept error that passes once descriptors are freed.
-func transient(err error) bool {
-	return errors.Is(err, syscall.EMFILE) || errors.Is(err, syscall.ENFILE)
-}
-
 // connection is one connection the listener serves.
 type connection struct {
 	raw  net.Conn // the socket under conn
@@ -318,8 +296,8 @@ func (cn *connection) answer(ctx context.Context, crashed func()) {
 		if req != nil {
 			limit, streamed = streams(cn.c, req)
 		}
-		if streamed && unframed(req, err) {
-			cn.cutOff(lengthRequired(cn.conn, cn.guard))
+		if streamed && (errors.Is(err, wire.ErrTransferEncoding) || err == nil && req.Length < 0) {
+			cn.end(lengthRequired(cn.conn, cn.guard), true)
 			return
 		}
 		if err != nil {
@@ -329,7 +307,7 @@ func (cn *connection) answer(ctx context.Context, crashed func()) {
 			if cn.conn.SetReadDeadline(time.Time{}) == nil {
 				r := request(req, nil, false)
 				r.Unread = true
-				cn.cutOff(cn.respond(ctx, r))
+				cn.end(cn.respond(ctx, r), true)
 			}
 			return
 		}
@@ -344,8 +322,7 @@ func (cn *connection) answer(ctx context.Context, crashed func()) {
 				return
 			}
 		} else {
-			if body, err = io.ReadAll(io.LimitReader(req.Body, maxBody+1)); err != nil || len(body) > maxBody ||
-				cn.conn.SetReadDeadline(time.Time{}) != nil {
+			if body, err = bounded.Read(req.Body, maxBody); err != nil || cn.conn.SetReadDeadline(time.Time{}) != nil {
 				return
 			}
 		}
@@ -354,9 +331,10 @@ func (cn *connection) answer(ctx context.Context, crashed func()) {
 			r.Stream, r.Length, r.Abort = st, req.Length, st.abort
 		}
 		err = cn.respond(ctx, r)
-		// A body left unread is never drained: it may be as long as the limit allows, and the connection is framed by it.
-		if err != nil || req.Proto != "HTTP/1.1" || wire.Closes(req.Proto, req.Headers) || st != nil && st.left > 0 {
-			cn.cutOff(err)
+		// No further request is read after a body left unread: it may be as long as the limit allows, and frames the connection.
+		unread := leaves(r)
+		if err != nil || req.Proto != "HTTP/1.1" || wire.Closes(req.Proto, req.Headers) || unread {
+			cn.end(err, unread)
 			return
 		}
 	}
@@ -531,13 +509,34 @@ func (lv lived) died(ctx context.Context, gone func()) (stop func()) {
 	}
 }
 
-// cutOff ends a connection whose answer failed, err being what respond returned. It closes under the TLS first: a
-// close_notify to a peer that is not reading waits out crypto/tls's own write deadline, holding the connection's slot.
-// A truncated answer is the one failure that ends with a close_notify, so a client sees the answer cut short.
-func (cn *connection) cutOff(err error) {
+// leaves says whether r was answered with some of its body unread, so that its connection ends.
+func leaves(r *controller.Request) bool {
+	st, streamed := r.Stream.(*stream)
+	return r.Unread || streamed && st.left > 0
+}
+
+// maxLinger is how long a connection that ends with a body unread goes on taking it.
+const maxLinger = time.Second
+
+// end ends a connection after its last answer, err being what respond returned and unread whether some of the request's body
+// was left. Where the answer failed it closes under the TLS first: a close_notify to a peer that is not reading waits out
+// crypto/tls's own write deadline, holding the connection's slot. A truncated answer is the one failure that ends with a
+// close_notify, so a client sees the answer cut short.
+//
+// To close a socket with bytes unread resets it, and a reset can destroy the answer before the client has read it. So the
+// connection only ends its own side then, and drops what comes until the client closes or the time is up, however the client
+// sends.
+func (cn *connection) end(err error, unread bool) {
 	if err != nil && !errors.Is(err, errTruncated) {
 		cn.raw.Close()
+		return
 	}
+	half, ok := cn.raw.(interface{ CloseWrite() error })
+	if !unread || !ok || cn.conn.CloseWrite() != nil || half.CloseWrite() != nil ||
+		cn.raw.SetReadDeadline(time.Now().Add(min(maxLinger, cn.guard))) != nil {
+		return
+	}
+	_, _ = io.Copy(io.Discard, cn.raw)
 }
 
 // respond has r answered and writes the answer, head and then each part of its body, copying a body whole only to code
@@ -566,7 +565,7 @@ func (cn *connection) respond(ctx context.Context, r *controller.Request) error 
 		}
 	}
 	if d, on := cn.c.Delay(r); d > 0 {
-		waits = append(waits, func(ctx context.Context) bool { return life.Wait(ctx, on, d) })
+		waits = append(waits, func(ctx context.Context) bool { return clock.Wait(ctx, on, d) == nil })
 	}
 	if err := cn.slowed(ctx, waits, streamed); err != nil {
 		return err
@@ -616,12 +615,16 @@ func (cn *connection) respond(ctx context.Context, r *controller.Request) error 
 		cn.bw = bufio.NewWriterSize(cn.conn, 16<<10)
 	}
 	w := cn.bw
+	head := framed(a)
+	if leaves(r) {
+		closing(head)
+	}
 	parts := append([][]byte{a.Body}, a.Parts...)
 	if r.Method == http.MethodHead {
 		parts = nil
 	}
 	if f.Kind == Truncate || f.Kind == Hang {
-		if err := cut(w, framed(a), parts, f.Bytes); err != nil {
+		if err := cut(w, head, parts, f.Bytes); err != nil {
 			return err
 		}
 		if f.Kind == Hang {
@@ -637,7 +640,7 @@ func (cn *connection) respond(ctx context.Context, r *controller.Request) error 
 		}
 		return fed(ctx, cn.conn, cn.br, w, a, cn.guard)
 	}
-	if err := wire.WriteHead(w, framed(a)); err != nil {
+	if err := wire.WriteHead(w, head); err != nil {
 		return err
 	}
 	for _, p := range parts {
@@ -810,6 +813,12 @@ func framed(a controller.Answer) *wire.Response {
 		headers = append(headers, length)
 	}
 	return &wire.Response{Status: a.Status, Reason: http.StatusText(a.Status), Headers: headers}
+}
+
+// closing has head say that the connection closes after it, whatever it said of that.
+func closing(head *wire.Response) {
+	head.Headers = slices.DeleteFunc(head.Headers, func(h wire.Header) bool { return strings.EqualFold(h.Name, "Connection") })
+	head.Headers = append(head.Headers, wire.Header{Name: "Connection", Value: "close"})
 }
 
 // presenting is the TLS configuration that presents cert, or the certificate c presents in its place. Each change of

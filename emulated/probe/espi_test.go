@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/libhootl/qemu/devices/espi/espitest"
 	"github.com/sineferro/roost/platform"
-	"github.com/sineferro/tyto/emulated/espi/espitest"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
 )
 

@@ -11,7 +11,7 @@ import (
 
 func TestScenarioExitCodes(t *testing.T) {
 	c, tg := oneClient(t)
-	for _, exit := range []int{0, 1, 2, 17, 254, 255} {
+	for _, exit := range []int{-1, 0, 1, 2, 17, 254, 255} { // -1 is a program that a signal ended
 		c.out = scenario.Ran{Exit: exit}
 		for _, want := range []int{0, 1, 2, 17, 254, 255} {
 			rep := scRun(t, "", cStep(fmt.Sprintf("auth: basic, args: [x], expect: {exit: %d}", want)), tg)

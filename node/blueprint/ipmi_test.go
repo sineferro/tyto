@@ -11,7 +11,8 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/net/rmcp"
 	proto "github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/profile"
@@ -55,8 +56,8 @@ func settled(t *testing.T, cfg ipmi.Config) string {
 func TestIPMIConfig(t *testing.T) {
 	t.Parallel()
 	whole := ipmi.Config{
-		Channel: 8, Limit: proto.PrivilegeOperator,
-		Suites:       []ipmi.Suite{{ID: 17}, {ID: 3, Limit: proto.PrivilegeOperator}, {ID: 8, Limit: proto.PrivilegeUser}},
+		Channel: 8, Limit: rmcp.PrivilegeOperator,
+		Suites:       []ipmi.Suite{{ID: 17}, {ID: 3, Limit: rmcp.PrivilegeOperator}, {ID: 8, Limit: rmcp.PrivilegeUser}},
 		SuiteLimits:  true,
 		Sessions:     20,
 		Timeout:      3 * time.Minute,
@@ -67,20 +68,20 @@ func TestIPMIConfig(t *testing.T) {
 		Codes: ipmi.Codes{Unserved: 0xd5, Privilege: 0xd6, Length: 0xc8, Field: 0xc9, Busy: 0xcf, State: 0xcd, Range: 0xcc,
 			Absent: 0xca, SamePassword: 0xce, NoDevice: 0xd3, Full: 0xd0},
 		MostRead: 24,
-		Levels: map[ipmi.Command]proto.Privilege{{NetFn: 0x06, Number: 0x3d}: proto.PrivilegeOperator,
-			{NetFn: 0x00, Number: 0x01}: proto.PrivilegeCallback},
+		Levels: map[ipmi.Command]rmcp.Privilege{{NetFn: 0x06, Number: 0x3d}: rmcp.PrivilegeOperator,
+			{NetFn: 0x00, Number: 0x01}: rmcp.PrivilegeCallback},
 		Device: ipmitable.Device{ID: 0x21, Revision: 3, Support: 0x8f, Manufacturer: 0x0a0b0c, Product: 0x0d0e,
 			Auxiliary: &[4]byte{1, 2, 3, 4}},
 		InvalidSensor: &ipmi.InvalidSensor{Raw: 0x7f, Unavailable: true}, WarmReset: true, SEL: true,
 		OEM: []ipmi.OEMCommand{
-			{OEMMatch: proto.OEMMatch{NetFn: 0x32, Command: 0x10, Data: []byte{}}, Level: proto.PrivilegeUser},
+			{OEMMatch: proto.OEMMatch{NetFn: 0x32, Command: 0x10, Data: []byte{}}, Level: rmcp.PrivilegeUser},
 			{OEMMatch: proto.OEMMatch{NetFn: 0x2e, Command: 1, Group: []byte{0x0c, 0x0b, 0x0a}, Length: -1, Data: []byte{}},
-				Level: proto.PrivilegeUser},
+				Level: rmcp.PrivilegeUser},
 			{OEMMatch: proto.OEMMatch{NetFn: 0x2e, Command: 2, Group: []byte{0x0c, 0x0b, 0x0a}, Length: -1, Data: []byte{1}},
-				Level: proto.PrivilegeOperator, Runs: true, Guard: 0x80},
-			{OEMMatch: proto.OEMMatch{NetFn: 0x32, Command: 0x11, Length: 1, Data: []byte{0}}, Level: proto.PrivilegeUser},
+				Level: rmcp.PrivilegeOperator, Runs: true, Guard: 0x80},
+			{OEMMatch: proto.OEMMatch{NetFn: 0x32, Command: 0x11, Length: 1, Data: []byte{0}}, Level: rmcp.PrivilegeUser},
 			{OEMMatch: proto.OEMMatch{NetFn: 0x32, Command: 0x11, Length: 17, Data: []byte{1}},
-				Level: proto.PrivilegeOperator, Runs: true}},
+				Level: rmcp.PrivilegeOperator, Runs: true}},
 		LogAddsDropped: true, LogReadsWhole: true, SOLNotices: true,
 	}
 	of := func(name string, changes ...machines.Change) ipmi.Config {

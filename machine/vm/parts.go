@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/sineferro/tyto/internal/qemu/qmp"
+	"github.com/sineferro/libhootl/qemu/qmp"
 )
 
 // fitting is the device of a slot that has a part, in one process. All but its slot is the VM's lock's.
@@ -196,7 +196,7 @@ func (v *VM) pull(p *proc, reset bool) {
 		if !ask {
 			continue
 		}
-		err := p.client.Run("device_del", map[string]any{"id": k.id()})
+		err := p.client.Run(v.base, "device_del", map[string]any{"id": k.id()})
 		no, refused := errors.AsType[*qmp.Refusal](err)
 		if refused && no.Class == noDevice { // the guest has let go, and the word of that is on its way
 			continue
@@ -341,7 +341,7 @@ func (v *VM) place(p *proc, of []*fitting) time.Time {
 		}
 		k.there, k.tried, k.gone, k.word = true, true, gone, ""
 		v.mu.Unlock()
-		err := p.client.Run("device_add", k.physical("slot"+strconv.Itoa(k.slot), k.id()))
+		err := p.client.Run(v.base, "device_add", k.physical("slot"+strconv.Itoa(k.slot), k.id()))
 		no, refused := errors.AsType[*qmp.Refusal](err)
 		if refused {
 			v.logRefusal(k, "device_add", no)

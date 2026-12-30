@@ -14,7 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/api/endpoint"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/start/importer"
 	"github.com/sineferro/roost/testing/fixtures"
@@ -34,8 +35,9 @@ type rig struct {
 
 // config is the node's own settings.
 func (c rig) config() node.Config {
-	cfg := node.Config{RedfishAddr: c.RedfishAddr, AdminAddr: c.AdminAddr, IPMIAddr: testkit.Loopback(),
-		AdminToken: c.AdminToken, Seed: c.Seed, Accounts: c.Accounts, Generated: c.Generated,
+	cfg := node.Config{RedfishAddr: c.RedfishAddr,
+		Admin: endpoint.Config{Address: c.AdminAddr, Token: c.AdminToken}, IPMIAddr: testkit.Loopback(),
+		Seed: c.Seed, Accounts: c.Accounts, Generated: c.Generated,
 		Index: c.Index, Level: c.Level, Host: c.Host, Emulate: c.Emulate, PinWrites: c.PinWrites}
 	if c.Log != nil {
 		cfg.Log = c.Log

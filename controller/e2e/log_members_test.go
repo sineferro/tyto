@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/libhootl/redfish"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/profile"
-	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/tyto/controller"
 )
 
@@ -147,7 +147,7 @@ func TestLogMembersBounded(t *testing.T) {
 				q = qPaged(q, "LogEntryCollection", c.page)
 			}
 			r := membersRigIn(t, "whole", controller.Reads{Queries: q,
-				Bounds: rfbody.Bounds{Bodies: 64, Bytes: c.bytes}, Bounded: func() { refused++ }}, links...)
+				Bounds: redfish.ExpandLimits{Bodies: 64, Bytes: c.bytes}, Bounded: func() { refused++ }}, links...)
 			whole := getQuery(r.sim, heldLogged, "", basicFor(viewer))
 			got := flat(whole)
 			if c.refused > 0 {

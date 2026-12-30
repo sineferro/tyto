@@ -12,7 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/testing/await"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
@@ -230,8 +231,6 @@ func since(t testing.TB, m machine.Machine, after uint64) []machine.Batch {
 	return b
 }
 
-func lastSeq(b machine.Batch) uint64 { return b.Events[len(b.Events)-1].Seq }
-
 func changes(b machine.Batch) []machine.Change {
 	out := make([]machine.Change, len(b.Events))
 	for i, e := range b.Events {
@@ -304,11 +303,7 @@ func waitMore(t testing.TB, ch <-chan struct{}) {
 	if ch == nil {
 		t.Fatal("Events gave no channel to wait on")
 	}
-	select {
-	case <-ch:
-	case <-time.After(30 * time.Second):
-		t.Fatal("no batch was published")
-	}
+	await.Within(t, ch, "a batch")
 }
 
 func saved(t testing.TB, m *machine.Core) []byte {

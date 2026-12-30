@@ -16,13 +16,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/start/importer"
 	"github.com/sineferro/roost/testing/fixtures"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/node/nodetest"
@@ -328,7 +328,7 @@ func afterDelayWith(t *testing.T, r *replay, target string, delay time.Duration,
 	waiting := r.clk.Waiters()
 	done := make(chan result, 1)
 	go func() {
-		req := &wire.Request{Method: "GET", Target: target, Proto: "HTTP/1.1", Headers: append(r.Credentials(), hs...)}
+		req := &wire.Request{Method: "GET", Target: target, Headers: append(r.Credentials(), hs...)}
 		var body []byte
 		resp, _, err := r.Client.Do(context.Background(), req, func(_ *wire.Response, b io.Reader) error {
 			var err error

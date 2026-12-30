@@ -13,11 +13,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sineferro/libhootl/files/jsondoc"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/binding"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/platform/statekey"
-	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/roost/start/quantity"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
@@ -117,7 +118,7 @@ func Generate(rs []quantity.Resource, stated []platform.StatedRow, aliases profi
 				Source: quantity.SourceOf(statekey.Quantity(q.ID())), Surface: p.Surface, Form: quantity.BySurface,
 				At: p.At, Held: p.Held, Kind: q.Kind, Apart: p.Apart}
 			if p.Surface == 0 {
-				r.Form = quantity.AsCaptured
+				r.Form = binding.AsCaptured
 			}
 			s, ok := over[r.Place()]
 			if !ok {
@@ -137,7 +138,7 @@ func Generate(rs []quantity.Resource, stated []platform.StatedRow, aliases profi
 	}
 	for _, place := range slices.Sorted(maps.Keys(over)) {
 		s := over[place]
-		s.Form = cmp.Or(s.Form, quantity.AsCaptured)
+		s.Form = cmp.Or(s.Form, binding.AsCaptured)
 		s.Kind = cmp.Or(kinds[s.Source],
 			map[byte]quantity.Kind{'"': quantity.Enum, 't': quantity.Bool, 'f': quantity.Bool}[s.Captured.Kind], quantity.Gauge)
 		// Whether a computer is halted the machine finds as it starts, whatever its capture shows.
@@ -379,12 +380,12 @@ func intervals(rs []quantity.Resource) map[string]time.Duration {
 		if !mayHold(r.Body, "#MetricReport.") {
 			continue
 		}
-		f, err := rfbody.Fields(r.Body, "/@odata.type", "/MetricReportDefinition/@odata.id")
+		f, err := jsondoc.Fields(r.Body, "/@odata.type", "/MetricReportDefinition/@odata.id")
 		typ, def := f["/@odata.type"], f["/MetricReportDefinition/@odata.id"]
 		if err != nil || !typ.IsText || !strings.HasPrefix(typ.Text, "#MetricReport.") || !def.IsText {
 			continue
 		}
-		g, err := rfbody.Fields(bodies[quantity.Linked(bodies, def.Text)], "/Schedule/RecurrenceInterval")
+		g, err := jsondoc.Fields(bodies[quantity.Linked(bodies, def.Text)], "/Schedule/RecurrenceInterval")
 		if every, ok := seconds(g["/Schedule/RecurrenceInterval"].Text); err == nil && ok {
 			out[r.Path] = every
 		}
@@ -435,9 +436,9 @@ func (b Binding) Bounds(p profile.Profile) map[string][]controller.BoundProperty
 	out := map[string][]controller.BoundProperty{}
 	for _, r := range b.Rows {
 		bodies := Bodies(p, r.Controller)
-		n := map[quantity.Form]profile.Number{quantity.AsCaptured: profile.AsCaptured, quantity.Shortest: profile.Shortest,
-			quantity.IntString: profile.IntString, quantity.BySurface: bodies.Numbers[r.Surface].V}[r.Form]
-		x := controller.BoundProperty{Pointer: r.Pointer, Number: n, Floor: r.Transform == quantity.Floor,
+		n := map[binding.Form]profile.Number{binding.AsCaptured: profile.AsCaptured, binding.Shortest: profile.Shortest,
+			binding.IntString: profile.IntString, quantity.BySurface: bodies.Numbers[r.Surface].V}[r.Form]
+		x := controller.BoundProperty{Pointer: r.Pointer, Number: n, Floor: r.Transform == binding.Floor,
 			Words: b.stated[r.Place()].Words, While: b.stated[r.Place()].Guard, Else: b.stated[r.Place()].Else}
 		if part, ok := r.Source.Part(); ok {
 			x.Part = part

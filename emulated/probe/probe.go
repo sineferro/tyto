@@ -18,12 +18,12 @@ import (
 	"syscall"
 	"time"
 
-	"go.yaml.in/yaml/v3"
-
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/files/dirlock"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/yamlfile"
 	"github.com/sineferro/tyto/emulated"
+	"go.yaml.in/yaml/v3"
 )
 
 const (
@@ -364,10 +364,9 @@ func prune(parent string) {
 
 // locked is whether another holds a lock on dir.
 func locked(dir string) bool {
-	f, err := os.Open(dir)
-	if err != nil {
-		return false
+	lock, err := dirlock.Lock(dir)
+	if err == nil {
+		lock.Close()
 	}
-	defer f.Close()
-	return errors.Is(syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB), syscall.EWOULDBLOCK)
+	return errors.Is(err, dirlock.ErrHeld)
 }

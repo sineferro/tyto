@@ -16,12 +16,14 @@ Build tyto first, from the repository root, with `go build`. The commands below 
   tyto generates one Administrator and writes its password only to the file `--inventory` names. That file is whole before
   `serve` prints an address; where it cannot be written, `serve` exits 2. A node whose BMC is
   [emulated](#run-the-bmc-from-its-firmware-image) generates none: its firmware has its own.
-- **An operator token.** `TYTO_ADMIN_TOKEN` gives it, or the file that `--admin-token-file` names, but not both. It holds at
-  least 16 bytes, white space at its end not counted, and is read from neither the command line nor the settings file.
-  Without it, where `--admin-addr` is a loopback address written as one (`127.0.0.1`, the default,
-  or `::1`; not a name) or `unix:<path>`, `serve` draws a token from the system's random source and prints it once on
-  standard output, as `token <value>` after the addresses; it is in no log, status or file that `serve` writes, but
-  whoever reads that output, or a file it is redirected to, has it. On any other address `serve` exits 2 without it.
+- **An operator token.** `TYTO_ADMIN_TOKEN` gives it, or the file that `--admin-token-file` names, but not both. It has at
+  least 16 characters, printable ASCII and no space among them; white space around it does not count. It is read from neither
+  the command line nor the settings file. If the file is not there, `serve` makes it at mode 0600, with a new token. So look
+  for a mistyped path if your token is refused.
+  With neither, where `--admin-addr` is a loopback address (`127.0.0.1`, the default, or `::1`) or a unix socket, `serve` draws a
+  token from the system's random source and prints it once on standard output, as `token <value>` after the addresses; it is in no
+  log, status or file that `serve` writes, but whoever reads that output, or a file it is redirected to, has it. On any other
+  address `serve` exits 2.
 - **Tokens that may only read**, if you want any. `TYTO_ADMIN_READ_TOKEN` gives one, or the file that `--admin-read-token-file`
   names gives up to 64, but not both: see [operator.md](operator.md#a-token-that-may-only-read).
 - **Something to serve.** `--replay` names a sanitized capture directory, or `--platform` names a platform tree of the
@@ -1364,7 +1366,7 @@ The answer is one object, `runValidity`. Its members:
 | `unmodelledWrite` | a modelled node's writes no model stands behind, which it refused, each counted |
 | `dark` | the controllers a bundle the node was at served and its bundle now does not, their state held aside |
 | `divergences` | ways the run answers otherwise than the platform would |
-| `failures` | a panic recovered at a node's boundary, which restarts its controllers as their reset does (each keeps its store, lockdown, accounts and metric report entries, unless the crash left them unreadable, when it starts as composed and that panic is listed under its id, and loses its sessions; unlike a reset, their request logs start empty, the old entries counted as dropped; a replay restarts as after an AC restore), a Redfish or IPMI port that could not be listened on again, or a host run by `--vm` that vanished or a `--host-program` that crashed, each with its marker; absent until one occurs |
+| `failures` | a panic recovered at a node's boundary, which restarts its controllers as their reset does (each keeps its store, lockdown, accounts and metric report entries, unless the crash left them unreadable, when it starts as composed and that panic is listed under its id; a stored value that it cannot hold is left out alone, and the log names its place; and it loses its sessions; unlike a reset, their request logs start empty, the old entries counted as dropped; a replay restarts as after an AC restore), a Redfish or IPMI port that could not be listened on again, or a host run by `--vm` that vanished or a `--host-program` that crashed, each with its marker; absent until one occurs |
 | `requestsDropped` | how many entries the log of the requests over Redfish gave way to newer ones |
 | `ipmiRequestsDropped` | how many the log of those over IPMI did |
 | `solCharactersLost` | how many characters a host wrote for an active console of serial over LAN that were dropped before they were sent or given up after their retries. What a console flushed, and what was under way as it ended, [is not counted](ipmi.md#serial-over-lan) |
@@ -1407,7 +1409,8 @@ marks one a pin or a fault changed.
 
 ## The operator listener and stopping
 
-`--admin-addr` takes a `host:port`, `127.0.0.1:9443` by default, or `unix:<path>` for a socket:
+`--admin-addr` takes the number of an address and a port, `127.0.0.1:9443` by default, or `unix:` and the whole path of a socket.
+A name, as `localhost:9443`, is refused, and so is a path that does not begin with `/`:
 
 ```
 tyto serve --roost testing/roost --platform boot --accounts accounts --admin-addr unix:/tmp/tyto-admin.sock
@@ -1430,8 +1433,10 @@ holds the other end open: the system closes it however that program ends, and th
 its input such a node ends at once.
 
 Stop the node with SIGINT (Ctrl-C), SIGTERM or SIGHUP, which a closed terminal sends and a run under `nohup` ignores. It
-exits 0. One sent while the node starts waits for the start: the node
-then ends, with 0, or with the exit of a start that failed. From a script, stop the process you started, by its PID:
+exits 0. Calls of the operator API that still run have 2 seconds to answer. Then their connections are closed, and `serve` waits
+until each call has ended: a long advance of the clock goes on to its end. A signal sent while the node starts waits for the
+start: the node then ends, with 0, or with the exit of a start that failed. From a script, stop the process you started, by its
+PID:
 
 ```
 tyto serve ... &
@@ -1440,13 +1445,13 @@ pid=$!
 kill -INT "$pid"; wait "$pid"
 ```
 
-Exit codes: 0 stopped by a signal, 2 a usage error (a bad flag or address, a missing token), 4 the input is refused, 5
-internal. [exit-codes.md](../reference/exit-codes.md) lists them all.
+Exit codes: 0 stopped by a signal, 2 a usage error (a bad flag or address, no token where one is needed), 4 the input is
+refused, or a file of credentials is open to others, 5 internal. [exit-codes.md](../reference/exit-codes.md) lists them all.
 
 ### Serve the operator API over TLS
 
 The operator listener speaks plain HTTP. Give it a certificate and its key, both in PEM, and it speaks TLS instead, 1.2 or
-later, on a `unix:<path>` too:
+later. A unix socket takes no certificate:
 
 ```
 tyto serve --roost testing/roost --platform boot --accounts accounts --admin-addr 0.0.0.0:9443 \
@@ -1455,20 +1460,24 @@ curl -s --cacert ca.crt -H "Authorization: Bearer $(cat token)" https://sim.exam
 ```
 
 Every node of a `--count` shows the same certificate. The listener asks for no client certificate: the token is what lets a
-client in. A key file or a token file that is open to its group or others is refused, but for
-[one that root owns](../security.md#boundaries), as Kubernetes mounts it. A handshake that fails is told to the client alone.
+client in. A certificate that has expired is refused at the start. A key file or a token file that is open to its group or
+others is refused, but for [one that root owns](../security.md#boundaries), as Kubernetes mounts it. A handshake that fails is
+told to the client alone.
 
 ### Files that change while the node runs
 
 The certificate and its key are read again at each connection, and each token file at each request, so that they may be replaced
 in place, as Kubernetes replaces a mounted secret, without a restart, which would cut the power of the simulated machine. Once
-a new token is good the old one is refused. In the file of `--admin-read-token-file` each token ends as its own line
+a new token is good the old one is refused. To make a reader's token the operator's, take it out of the readers' file first: while
+both files have it, the operator's old one stays. In the file of `--admin-read-token-file` each token ends as its own line
 goes, and an empty file ends them all. Put a new file in its place in one step (`mv`): of one that is being written, a request
 may find only the first lines. A connection that is open keeps the certificate it was made with.
 
 A file that is gone, cannot be read, is over 64 KiB or is open to others by then, a certificate and key that do not match and
 a token that is too short, or one among those that may only read that is the admin's or there twice, change nothing: the last
-good one stays in use, and standard error says so once each time it goes bad. At the start the same is a usage error.
+good one stays in use, and standard error says so, once for each new reason. At the start the same is a usage error, exit code
+2, but for two cases: a file that is open to others ends with exit code 4, and a file of `--admin-token-file` that is not there is
+made.
 
 [roost: capabilities.md]: https://github.com/sineferro/roost/blob/main/docs/reference/capabilities.md
 [roost: PCI layout]: https://github.com/sineferro/roost/blob/main/docs/guides/characterize.md#the-pci-layout

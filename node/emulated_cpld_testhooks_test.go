@@ -14,12 +14,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/qemu/devices/i2c"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/emulated"
+	"github.com/sineferro/tyto/emulated/cpld"
 	"github.com/sineferro/tyto/emulated/emutest"
-	"github.com/sineferro/tyto/emulated/i2c"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node/nodetest"
@@ -64,7 +65,7 @@ func command(d i2c.Device, n int, b ...byte) string {
 			out = append(out, d.Read())
 		}
 	}
-	d.(*i2c.CPLDConfig).Stop()
+	d.(*cpld.Port).Stop()
 	return hex.EncodeToString(out)
 }
 
@@ -135,7 +136,7 @@ func cycles(t *testing.T, e *emuNode) []struct {
 func (e *emulatedBMC) pushedAgain(t *testing.T) {
 	t.Helper()
 	view, chip := e.n.Machine().View(), e.n.model.pl.Emulation["bmc"].Recipes[0].I2C[1].Chip
-	part, _ := i2c.NewCPLDConfig(chip, func() {})
+	part, _ := cpld.New(chip, func() {})
 	push := e.Designs(1, part, view)
 	push()
 	programmed(part, 0x41, true)
@@ -144,7 +145,7 @@ func (e *emulatedBMC) pushedAgain(t *testing.T) {
 	if got := userCode(part); got != "00000041" {
 		t.Errorf("a batch met before the part's word of its refresh: the part holds %s", got)
 	}
-	part, _ = i2c.NewCPLDConfig(chip, func() {})
+	part, _ = cpld.New(chip, func() {})
 	e.Designs(1, part, view)()
 	programmed(part, 0x42, true)
 	e.Designs(1, part, view)()

@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/node/nodetest"
 	surf "github.com/sineferro/tyto/view/life"
 )
@@ -136,6 +136,7 @@ func TestSurfaceStuckGate(t *testing.T) {
 
 // The sessions are gone by the time the crash returns, with no request to meet it.
 func TestSurfaceLossAtOnce(t *testing.T) {
+	t.Parallel()
 	cfg := rig{Rig: nodetest.SurfaceRig(t, plainLife)}
 	cfg.Accounts = append(cfg.Accounts, nodeAdmin)
 	r := modelServed(t, cfg)

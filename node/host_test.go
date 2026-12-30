@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine/vm"
 	"github.com/sineferro/tyto/node/nodetest"
@@ -32,21 +32,25 @@ func hostServed(t *testing.T, cfg rig, p *qemutest.Program) (n *Node, host *qemu
 	return n, p.Next(), cancel, done
 }
 
+// hostEndsWithNode runs a node's host and ends the node, which takes the host's process with it.
+func hostEndsWithNode(t *testing.T) {
+	cfg, p := hostRunnable(t)
+	_, host, cancel, done := hostServed(t, cfg, p)
+	if !host.Alive() {
+		t.Fatal("the host's process is not running")
+	}
+	cancel()
+	if err := nodetest.Within(t, done); err != nil {
+		t.Fatal(err)
+	}
+	if host.Alive() {
+		t.Error("the host's process outlived the node")
+	}
+}
+
 func TestHostProcess(t *testing.T) {
-	t.Run("Serve returning ends the host's process", func(t *testing.T) {
-		cfg, p := hostRunnable(t)
-		_, host, cancel, done := hostServed(t, cfg, p)
-		if !host.Alive() {
-			t.Fatal("the host's process is not running")
-		}
-		cancel()
-		if err := nodetest.Within(t, done); err != nil {
-			t.Fatal(err)
-		}
-		if host.Alive() {
-			t.Error("the host's process outlived the node")
-		}
-	})
+	t.Parallel()
+	t.Run("Serve returning ends the host's process", hostEndsWithNode)
 	t.Run("Close of a node that never served ends it", func(t *testing.T) {
 		cfg, p := hostRunnable(t)
 		n, err := cfg.New(t, clock.NewDriven(epoch))

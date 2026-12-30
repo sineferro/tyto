@@ -5,6 +5,7 @@ package operator_test
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
@@ -12,6 +13,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/sineferro/tyto/operator"
 )
@@ -34,6 +37,56 @@ func TestSnapshotAPI(t *testing.T) {
 		a := &acting{}
 		if w := send(handler(secret, a.backend()), "POST", "/admin/v1/restore", `"refuse"`); w.Code != 400 {
 			t.Errorf("a refused restore = %d, want 400", w.Code)
+		}
+	})
+	t.Run("a check hands the body to the node to be judged alone, and is refused as a restore is", func(t *testing.T) {
+		a := &acting{}
+		b, judged := a.backend(), ""
+		b.RestoreCheck = func(b []byte) error {
+			if judged = string(b); judged == "2" {
+				return operator.Conflict("host-on")
+			}
+			return nil
+		}
+		h := handler(secret, b)
+		if w := send(h, "POST", "/admin/v1/restore/check", "1"); w.Code != 204 || judged != "1" {
+			t.Errorf("a check = %d and the node judged %q, want 204 and the body", w.Code, judged)
+		}
+		if got := reasonOf(t, "a check", send(h, "POST", "/admin/v1/restore/check", "2"), 409); got != "host-on" {
+			t.Errorf("a check is refused with %q, want the node's host-on", got)
+		}
+		if len(a.restored) != 0 {
+			t.Errorf("a check restored %q", a.restored)
+		}
+	})
+	t.Run("a snapshot whose client stops sending is refused after 10 s, one that goes on has its minute", func(t *testing.T) {
+		for _, tt := range []struct{ every, want time.Duration }{{0, 10 * time.Second}, {7 * time.Second, time.Minute}} {
+			synctest.Test(t, func(t *testing.T) {
+				b := (&acting{}).backend()
+				b.ReadGuard, b.RestoreBytes = time.Minute, 1<<20
+				srv := httptest.NewTestServer(t, operator.Handler(bearing(secret), b))
+				body, client := io.Pipe()
+				var sending sync.WaitGroup
+				defer sending.Wait()
+				defer client.Close()
+				sending.Go(func() {
+					for _, err := client.Write([]byte(" ")); err == nil && tt.every > 0; _, err = client.Write([]byte(" ")) {
+						time.Sleep(tt.every)
+					}
+				})
+				req := newReq("POST", "http://node.example/admin/v1/restore", "")
+				req.RequestURI, req.Body, req.ContentLength = "", body, 100
+				begun := time.Now()
+				resp, err := srv.Client().Do(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer resp.Body.Close()
+				if took := time.Since(begun); resp.StatusCode != 400 || took != tt.want {
+					t.Errorf("sent on every %s it is answered %d after %s, want 400 after %s", tt.every, resp.StatusCode, took,
+						tt.want)
+				}
+			})
 		}
 	})
 	t.Run("a snapshot the node could not answer is 500, and a failure it did not name is a refusal", func(t *testing.T) {

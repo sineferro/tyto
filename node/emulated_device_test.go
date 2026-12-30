@@ -27,6 +27,7 @@ func deviceRig(t *testing.T, rule string) (*replay, endpoint.Part) {
 func stillWanted() bool { return true }
 
 func TestEmulatedFirmwareDevice(t *testing.T) {
+	t.Parallel()
 	t.Run("a node's firmware device", func(t *testing.T) {
 		t.Run("a flash takes the rule's time, then waits for its reset", func(t *testing.T) {
 			r, d := deviceRig(t, "{realisedBy: host-reset, applyFor: 30s}")

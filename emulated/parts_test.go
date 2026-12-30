@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/libhootl/qemu/devices/i2c"
 	"github.com/sineferro/roost/platform"
-	"github.com/sineferro/tyto/emulated/i2c"
 )
 
 func fru(id uint8) *uint8 { return &id }
@@ -81,13 +81,18 @@ func TestNewParts(t *testing.T) {
 		if err != nil || len(parts) != 5 {
 			t.Fatalf("newParts = %v, %v", parts, err)
 		}
+		for i, answers := range []bool{false, false, true, true, false} {
+			if parts[i].Device.Start(false) != answers {
+				t.Errorf("part %d answers before the board has said what it holds: %t, want %t", i, !answers, answers)
+			}
+		}
 		if _, ok := parts[0].Device.(*i2c.Sensor); !ok {
 			t.Errorf("part 0 is %T", parts[0].Device)
 		}
 		if _, ok := parts[1].Device.(*i2c.EEPROM); !ok {
 			t.Errorf("part 1 is %T", parts[1].Device)
 		}
-		if _, ok := parts[2].Device.(*i2c.CPLD); !ok {
+		if _, ok := parts[2].Device.(*i2c.Registers); !ok {
 			t.Errorf("part 2 is %T", parts[2].Device)
 		}
 		if _, ok := parts[3].Device.(*i2c.Clock); !ok {
@@ -98,7 +103,7 @@ func TestNewParts(t *testing.T) {
 			t.Fatalf("part 4 is %T", parts[4].Device)
 		}
 		// The packet error code of a read covers the address, so it tells which the part was made with.
-		p.Set(i2c.PMBusState{Present: true})
+		p.SetSilent(false)
 		if !p.Start(false) || !p.Write(0x19) || !p.Start(true) {
 			t.Fatal("CAPABILITY was refused")
 		}

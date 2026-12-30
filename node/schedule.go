@@ -9,8 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/sineferro/roost/clock"
-	"github.com/sineferro/tyto/internal/nodeclock"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/tyto/operator"
 )
 
@@ -123,7 +122,7 @@ func (s *schedule) hold(now time.Time, after time.Duration, act string, body []b
 	switch {
 	case s.stopped:
 		return nil, operator.ErrUnavailable
-	case due.After(nodeclock.Last):
+	case due.After(clock.Last):
 		return nil, errTooLate
 	case s.pending >= maxPending:
 		return nil, operator.Conflict("schedule-full")
@@ -292,7 +291,7 @@ func (s *schedule) advance(d time.Duration, step func(time.Duration) error, step
 		by := d
 		now := s.clk.Now()
 		// One past the last instant is refused whole, by a single step, before it moves the clock or fires an entry.
-		if !now.Add(d).After(nodeclock.Last) {
+		if !now.Add(d).After(clock.Last) {
 			for _, next := range []func(time.Time) (time.Time, bool){s.after, s.instant} {
 				if due, ok := next(now); ok {
 					by = min(by, due.Sub(now))

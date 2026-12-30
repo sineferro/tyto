@@ -5,7 +5,7 @@
 package e2e_test
 
 import (
-	"encoding/binary"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -20,10 +20,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/pcie/configspace"
+	"github.com/sineferro/libhootl/pcie/vfiouser"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/tyto/internal/vfiouser"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/vm"
 	"github.com/sineferro/tyto/operator"
@@ -33,16 +34,33 @@ import (
 const slotVendor, slotMemory = 0xfff1, 4096
 
 // function is a function of a device in a slot: a virtual one, or one that has virtual functions.
-func function(device uint16, virtual bool) *vfiouser.Device {
-	d := vfiouser.Endpoint(slotVendor, device, 0xff0000)
-	d.Memory = slotMemory
+func function(device uint16, virtual bool) configspace.Description {
+	f := configspace.Description{Vendor: slotVendor, Device: device, Class: 0xff0000, Speed: 1, Width: 1,
+		BARs: []configspace.BAR{{Size: slotMemory}}}
 	if !virtual {
-		// A capability for the program to put the one of the virtual functions behind, whose contents are the program's.
-		const serial, functions = 0x100, 0x140
-		binary.LittleEndian.PutUint32(d.Config[serial:], functions<<20|1<<16|0x0003)
-		binary.LittleEndian.PutUint32(d.Config[functions:], 1<<16|0x0010)
+		// The program puts one of its own in the place of the capability.
+		f.VFs = &configspace.VFs{Count: 1, Device: device, BAR: slotMemory}
 	}
-	return d
+	return f
+}
+
+// countedDevice is a device that tells its server of each program that has it.
+type countedDevice struct {
+	vfiouser.Nothing
+	s *slotServer
+}
+
+func (c countedDevice) OnAttach(*vfiouser.Host) {
+	c.s.joined()
+	c.s.connected.Add(1)
+}
+
+func (c countedDevice) OnDetach() {
+	c.s.gone()
+	select {
+	case c.s.left <- struct{}{}:
+	default:
+	}
 }
 
 // slotServer is a function that is served: how many programs have connected, and a word for one that has left.
@@ -101,31 +119,13 @@ func (s *slotServer) gone() {
 }
 
 // serveFunction has the device answer each program that connects to the socket at path, until the test ends.
-func serveFunction(t *testing.T, path string, d *vfiouser.Device) *slotServer {
+func serveFunction(t *testing.T, path string, f configspace.Description) *slotServer {
 	t.Helper()
-	l, err := net.Listen("unix", path)
+	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	testkit.Must(t, err)
 	t.Cleanup(func() { l.Close() })
 	s := &slotServer{left: make(chan struct{}, 1)}
-	go func() {
-		for {
-			c, err := l.Accept()
-			if err != nil {
-				return
-			}
-			s.joined()
-			s.connected.Add(1)
-			go func() {
-				defer c.Close()
-				_ = d.Serve(c)
-				s.gone()
-				select {
-				case s.left <- struct{}{}:
-				default:
-				}
-			}()
-		}
-	}()
+	go func() { _ = vfiouser.Serve(context.Background(), l, vfiouser.NewFunction(f, countedDevice{s: s}), nil) }()
 	return s
 }
 

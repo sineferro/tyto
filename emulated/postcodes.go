@@ -10,8 +10,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sineferro/tyto/internal/nodeclock"
-	"github.com/sineferro/tyto/internal/qemu/qmp"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/qemu/qmp"
 )
 
 const (
@@ -21,6 +21,8 @@ const (
 	maxPosts = 256
 	// postPoll is how often the port is looked at while the firmware has not taken a byte; the first look is at once.
 	postPoll = 10 * time.Millisecond
+	// lpcPath is the device of the emulated SoC that has the port.
+	lpcPath = "/machine/soc/lpc"
 )
 
 // snoops are the properties of the LPC device's snoop channels: a write is a byte that the host writes to the port, and a read
@@ -176,8 +178,8 @@ func (c *Controller) writePost(r *run, p post) (bool, error) {
 	if free, err := c.awaitPort(r, p.by); err != nil || !free {
 		return false, err
 	}
-	if _, _, err := r.client.Query("qom-set", map[string]any{"path": lpcPath, "property": snoops[0], "value": p.code},
-		""); err != nil {
+	args := map[string]any{"path": lpcPath, "property": snoops[0], "value": p.code}
+	if err := r.client.Run(r.ctx, "qom-set", args); err != nil {
 		return false, err
 	}
 	return c.awaitPort(r, p.by)
@@ -190,7 +192,7 @@ func (c *Controller) awaitPort(r *run, by time.Time) (bool, error) {
 		if taken || err != nil || !c.cfg.Clock.Now().Before(by) {
 			return taken, err
 		}
-		if err := nodeclock.Wait(r.ctx, c.cfg.Clock, postPoll); err != nil {
+		if err := clock.Wait(r.ctx, c.cfg.Clock, postPoll); err != nil {
 			return false, err
 		}
 	}
@@ -199,7 +201,7 @@ func (c *Controller) awaitPort(r *run, by time.Time) (bool, error) {
 // portTaken says whether the firmware has taken every byte written to the port.
 func (c *Controller) portTaken(r *run) (bool, error) {
 	for _, name := range snoops {
-		v, _, err := r.client.Query("qom-get", map[string]any{"path": lpcPath, "property": name}, "")
+		v, err := r.client.Query(r.ctx, "qom-get", map[string]any{"path": lpcPath, "property": name})
 		if err != nil {
 			return false, err
 		}

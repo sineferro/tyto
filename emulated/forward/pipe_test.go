@@ -10,7 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/testing/await"
 	"github.com/sineferro/roost/testing/testkit"
 )
 
@@ -33,11 +34,7 @@ func piped(t *testing.T, clk clock.Clock, dial Dial, forth, back time.Duration) 
 
 func over(t *testing.T, done <-chan struct{}) {
 	t.Helper()
-	select {
-	case <-done:
-	case <-time.After(time.Minute):
-		t.Fatal("the pipe did not end")
-	}
+	await.Within(t, done, "the end of the pipe")
 }
 
 func TestPipe(t *testing.T) {

@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
-
+	"github.com/sineferro/libhootl/api/gqlguard"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/belief"
 	"github.com/sineferro/tyto/controller/pins"
@@ -149,8 +149,8 @@ var names = map[reflect.Type]string{
 	reflect.TypeFor[answeredBody]():               "Answered",
 	reflect.TypeFor[Moment]():                     "Moment",
 	reflect.TypeFor[unansweredBody]():             "Unanswered",
-	reflect.TypeFor[Mistake]():                    "Mistake",
-	reflect.TypeFor[Location]():                   "MistakeLocation",
+	reflect.TypeFor[gqlguard.Mistake]():           "Mistake",
+	reflect.TypeFor[gqlguard.Location]():          "MistakeLocation",
 }
 
 func namer(t reflect.Type, _ string) string {

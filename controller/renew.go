@@ -4,9 +4,11 @@ package controller
 
 import (
 	"cmp"
+	"slices"
 	"strconv"
 	"time"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 )
@@ -87,6 +89,21 @@ func (d Durable) Renewed() Durable {
 		out.Logs = append(out.Logs, blankLog(l.Name))
 	}
 	return out
+}
+
+// FirmwareChanged is d, of a controller that no level serves now, as a restart on other firmware leaves it, whose logs are those
+// of l, nil for none.
+func (d Durable) FirmwareChanged(l *platform.EventLog) Durable {
+	if l == nil {
+		return d
+	}
+	d.Logs = slices.Clone(d.Logs)
+	for i, k := range d.Logs {
+		if l.Logs[k.Name].FirmwareClears {
+			d.Logs[i] = blankLog(k.Name)
+		}
+	}
+	return d
 }
 
 func blankLog(name string) SavedLog { return SavedLog{Name: name, Next: 1, History: &LogHistory{}} }

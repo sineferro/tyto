@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/pci"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
@@ -345,6 +345,7 @@ func TestHostTell(t *testing.T) {
 // A host whose process is lost turns its computer off and is listed in the run's validity, and the next power-on boots it
 // in a new process.
 func TestHostLost(t *testing.T) {
+	t.Parallel()
 	t.Run("T-HOST-016", func(t *testing.T) {
 		cfg, p := hostRunnable(t)
 		r := modelServed(t, cfg)
@@ -482,20 +483,23 @@ func TestHostRefusals(t *testing.T) {
 			adminWant(t, bare.n, 204, "POST", "/admin/v1/machine/button-hold", `{"computer":"host"}`)
 			hostSettled(t, bare)
 			off := adminOf(t, bare.n, "GET", "/admin/v1/snapshot")
-			r := modelServed(t, hostCfg(t))
-			adminWant(t, r.n, 204, "POST", "/admin/v1/machine/button-hold", `{"computer":"host"}`)
-			hostSettled(t, r)
-			s := stopping(t, "redfish", "drain")
-			under := r.readLater(t, levelsHost)
-			nodetest.Within(t, s.At["redfish"])
-			restored := restoreLater(r.n, off)
-			nodetest.Within(t, s.At["drain"])
-			adminWant(t, r.n, 204, "POST", "/admin/v1/machine/button", `{"computer":"host"}`)
-			s.LetAll()
-			if code := nodetest.Within(t, restored); code != 409 {
-				t.Errorf("the restore = %d, want 409", code)
+			for name, bundle := range map[string]string{"at the snapshot's bundle": "b1", "at another": "b2"} {
+				r := modelServed(t, hostCfg(t))
+				adminWant(t, r.n, 204, "POST", "/admin/v1/machine/button-hold", `{"computer":"host"}`)
+				hostSettled(t, r)
+				adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"`+bundle+`"}`)
+				s := stopping(t, "redfish", "drain")
+				under := r.readLater(t, levelsHost)
+				nodetest.Within(t, s.At["redfish"])
+				restored := restoreLater(r.n, off)
+				nodetest.Within(t, s.At["drain"])
+				adminWant(t, r.n, 204, "POST", "/admin/v1/machine/button", `{"computer":"host"}`)
+				s.LetAll()
+				if code := nodetest.Within(t, restored); code != 409 || r.n.Bundle() != bundle {
+					t.Errorf("%s: the restore = %d and leaves the node at %s, want 409 and %s", name, code, r.n.Bundle(), bundle)
+				}
+				nodetest.Within(t, under)
 			}
-			nodetest.Within(t, under)
 		})
 		t.Run("a node with no VM takes and restores a snapshot of a computer that is on", func(t *testing.T) {
 			r := modelServed(t, levelsRig(t))

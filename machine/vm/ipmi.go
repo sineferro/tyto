@@ -11,13 +11,15 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/net/unixsocket"
 	"github.com/sineferro/tyto/internal/bmcext"
 	"github.com/sineferro/tyto/internal/qemu"
 )
 
 const (
 	ipmiSocket = "ipmi.sock"
-	maxSocket  = qemu.MaxSocket
+	maxSocket  = unixsocket.MaxPath
 	// guestWait is how long a request of the guest is left to be answered. The program answers the guest with a timeout after
 	// 4 s, and a request that is still asked then only holds up the next, whoever asks it.
 	guestWait = 3500 * time.Millisecond
@@ -103,9 +105,8 @@ func (v *VM) bridge(p *proc) {
 
 // answer is the message that answers the guest's request m, asked of the controller for guestWait at most.
 func (v *VM) answer(ctx context.Context, i *IPMI, m bmcext.Message) bmcext.Message {
-	ctx, cancel := context.WithCancel(ctx)
+	ctx, cancel := clock.WithTimeout(ctx, v.cfg.Clock, guestWait)
 	defer cancel()
-	defer v.cfg.Clock.AfterFunc(guestWait, cancel).Stop()
 	netFn, lun := m.Body[0]>>2, m.Body[0]&3
 	code, data := i.Ask(ctx, netFn, lun, m.Body[1], m.Body[2:])
 	return bmcext.Message{ID: m.ID, Body: append([]byte{(netFn+1)<<2 | lun, m.Body[1], code}, data...)}

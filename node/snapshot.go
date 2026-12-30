@@ -15,6 +15,7 @@ import (
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/belief"
 	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/machine/fw"
 	"github.com/sineferro/tyto/operator"
 )
 
@@ -103,7 +104,18 @@ func (n *Node) restore(b []byte) error {
 	n.turn.take()
 	defer n.turn.end()
 	l := n.lifeNow()
-	if err := n.restorable(l, b); err != nil {
+	to, err := n.restorable(l, b)
+	switch {
+	case err != nil:
+		return err
+	case to != nil:
+		err := n.enter(to, false, b)
+		switch {
+		case err == nil:
+			n.placed()
+		case !errors.Is(err, operator.ErrConflict):
+			err = errors.Join(operator.ErrUnavailable, err)
+		}
 		return err
 	}
 	open := l.door.close(func() { n.turn.draining(true) })
@@ -113,19 +125,9 @@ func (n *Node) restore(b []byte) error {
 		n.opmu.Lock()
 		defer n.opmu.Unlock()
 		before := n.activesNow()
-		if err := n.restoreIn(l, b); err != nil {
+		if err := n.putBack(l, b); err != nil {
 			return false, err
 		}
-		// Ended before the door opens, as a request let in reads the surface's copy, which until then is the state
-		// before; and with the operator's acts held off, so that a set of the surface made since the state was taken
-		// stands.
-		for _, s := range l.loaded() {
-			s.Reset()
-		}
-		if l.ipmi != nil {
-			l.ipmi.engine.End()
-		}
-		crashPoint(n.index, "restored")
 		return !maps.Equal(before, n.activesNow()), nil
 	}()
 	if err != nil {
@@ -142,55 +144,117 @@ func (n *Node) restore(b []byte) error {
 	return nil
 }
 
-// restorable checks the snapshot b as restoreIn would take it, with the operator's acts held off, changing nothing. What
-// it passes is checked again as it is taken: the node may change between the two.
-func (n *Node) restorable(l *life, b []byte) error {
-	n.opmu.Lock()
-	defer n.opmu.Unlock()
-	dark, err := n.serves(l)
-	if err != nil {
+// putBack is restoreIn, with what the surfaces hold of the state before ended: before the door opens, as a request let in reads
+// the surface's copy, and with the operator's acts held off, so that a set of the surface made since the state was taken stands.
+func (n *Node) putBack(l *life, b []byte) error {
+	if err := n.restoreIn(l, b); err != nil {
 		return err
 	}
-	if err = n.hostRuns(); err != nil {
-		return err
+	for _, s := range l.loaded() {
+		s.Reset()
 	}
-	st, err := n.model.stage(l, b, bounded(l, dark), false)
-	if err != nil {
-		return err
+	if l.ipmi != nil {
+		l.ipmi.engine.End()
 	}
-	if n.holdsHost(st.img) {
-		return operator.Conflict("snapshot-host-on", errHostRuns)
-	}
+	crashPoint(n.index, "restored")
 	return nil
 }
 
-// serves is the state held aside at the node's level, unless l is no longer the life the node serves or the node has
-// ended.
-func (n *Node) serves(l *life) (map[string]darkState, error) {
+// restoreCheck says whether restore would take the snapshot b, with the refusal of restore where not, and changes nothing.
+func (n *Node) restoreCheck(b []byte) error {
+	n.turn.take()
+	defer n.turn.end()
+	to, err := n.restorable(n.lifeNow(), b)
+	if to != nil {
+		to.drop()
+	}
+	return err
+}
+
+// restorable checks the snapshot b as restoreIn would take it, with the operator's acts held off, changing nothing, and gives
+// the level to take it at, nil for the node's own. What it passes is checked again as it is taken: the node may change between
+// the two. It requires the turn held.
+func (n *Node) restorable(l *life, b []byte) (to *next, err error) {
+	at, mo := l, n.model
+	if to = n.levelOf(b); to != nil {
+		l, mo = to.l, to.mo
+	}
+	defer func() {
+		if err != nil && to != nil {
+			to.drop()
+			to = nil
+		}
+	}()
+	n.opmu.Lock()
+	defer n.opmu.Unlock()
+	if err := n.serves(at); err != nil {
+		return to, err
+	}
+	if err := n.hostRuns(); err != nil {
+		return to, err
+	}
+	st, err := mo.stage(l, b, mo.bounded(l), false)
+	if err != nil {
+		return to, err
+	}
+	if n.holdsHost(st.img) {
+		return to, operator.Conflict("snapshot-host-on", errHostRuns)
+	}
+	return to, nil
+}
+
+// levelOf is the level that the snapshot b is of, where it is another than the node's: that of the one bundle which states the
+// firmware that the snapshot has active, as the node would move there once it held it. The rules of the node's own level may
+// refuse what that one saved, or keep less of it. It is nil where that level cannot be had, and the node then does with the
+// snapshot what it can at its own.
+func (n *Node) levelOf(b []byte) *next {
+	if !n.levels {
+		return nil
+	}
+	img, err := n.model.m.Prepare(bytes.NewReader(machinePart(b)))
+	if err != nil {
+		return nil
+	}
+	match := fw.Matching(&n.model.pl.Hardware, n.model.pl.Bundles, n.model.activesIn(img.Value))
+	if len(match) != 1 || match[0] == n.model.bundle {
+		return nil
+	}
+	res, err := n.cfg.Level(match[0])
+	if err != nil {
+		return nil
+	}
+	to, err := n.composed(res)
+	if err != nil {
+		return nil
+	}
+	return to
+}
+
+// serves is an error where l is no longer the life the node serves or the node has ended.
+func (n *Node) serves(l *life) error {
 	n.mu.Lock()
-	gone, ended, dark := n.life != l || l.crashed, n.served != nil && n.served.Err() != nil, n.dark
+	gone, ended := n.life != l || l.crashed, n.served != nil && n.served.Err() != nil
 	n.mu.Unlock()
 	switch {
 	case ended:
-		return nil, errors.Join(operator.ErrUnavailable, errShutdown)
+		return errors.Join(operator.ErrUnavailable, errShutdown)
 	case gone:
-		return nil, errors.Join(operator.ErrUnavailable, errCrashed)
+		return errors.Join(operator.ErrUnavailable, errCrashed)
 	}
-	return dark, nil
+	return nil
 }
 
 // restoreIn makes the snapshot b the state of the node's machine and of the controllers of l, unless l is no longer
 // the life the node serves or the node has ended. It requires opmu held.
 func (n *Node) restoreIn(l *life, b []byte) error {
-	dark, err := n.serves(l)
-	if err != nil {
+	if err := n.serves(l); err != nil {
 		return err
 	}
-	if err = n.hostRuns(); err != nil {
+	if err := n.hostRuns(); err != nil {
 		return err
 	}
 	crashPoint(n.index, "restoring")
-	dark, err = n.model.install(n.index, l, b, bounded(l, dark), false)
+	dark, err := n.model.install(n.index, l, b, n.model.bounded(l), false)
 	if err != nil {
 		return err
 	}
@@ -304,6 +368,8 @@ func (mo *model) stage(l *life, b []byte, limits map[string]bounds, moving bool)
 				return staged{}, errSnapshot // still to land on a controller the level serves without desync
 			}
 			delete(aside, id)
+		} else if _, held := read.controllers[id]; !held {
+			return staged{}, errSnapshot
 		}
 	}
 	img, err := mo.m.Prepare(bytes.NewReader(read.machine))
@@ -323,7 +389,7 @@ func (mo *model) stage(l *life, b []byte, limits map[string]bounds, moving bool)
 		d.Saved = img.Saved()
 		sim, ok := cs[id]
 		if !ok {
-			st.dark[id] = darkState{d: d, lim: limits[id], desync: aside[id]}
+			st.dark[id] = darkState{d: d, desync: aside[id]}
 			continue
 		}
 		if moving {

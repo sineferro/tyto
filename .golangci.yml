@@ -228,11 +228,9 @@ linters:
               desc: the machine knows nothing that observes or acts on it
             - pkg: github.com/sineferro/tyto/machine/software
               desc: what runs a program as a host's software is known to what composes a node, and to main for its reaper
-            - pkg: github.com/sineferro/roost/wire
+            - pkg: github.com/sineferro/libhootl/net/wire
               desc: the machine knows no protocol
-            - pkg: github.com/sineferro/roost/redfish
-              desc: the machine knows no protocol
-            - pkg: github.com/sineferro/roost/platform/registry
+            - pkg: github.com/sineferro/libhootl/redfish
               desc: the machine knows no protocol
         machine-vm:
           list-mode: lax
@@ -240,13 +238,6 @@ linters:
           deny:
             - pkg: github.com/sineferro/tyto/machine/vm
               desc: what runs a host in a virtual machine is known to its own package and to what composes a node
-        jsonwalk:
-          list-mode: lax
-          files: ["${base-path}/internal/jsonwalk/**"]
-          allow: [github.com/sineferro/tyto/internal/jsonwalk]
-          deny:
-            - pkg: github.com/sineferro/
-              desc: the JSON reader is a leaf that knows nothing else of the module
     forbidigo:
       analyze-types: true
       forbid:
@@ -273,10 +264,6 @@ linters:
       # A CLI opening the paths it is given is the point; G304 is for paths that arrive off the network.
       - linters: [gosec]
         text: G304
-      # RAKP and its session keys are defined over HMAC-MD5 and HMAC-SHA1, and a session must speak them to be answered.
-      - path: internal/rmcp/handshake\.go
-        linters: [gosec]
-        text: G401|G501|G505
       # The shard tool runs go on the arguments it is given: that is its job.
       - path: internal/dev/shard/
         linters: [gosec]

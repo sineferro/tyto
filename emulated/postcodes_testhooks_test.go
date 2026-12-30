@@ -132,7 +132,7 @@ func TestPostCodes(t *testing.T) {
 			c.Post(Posted{Begins: true, Codes: []byte{1, 2, 3}, Rests: true})
 			r.wrote(f, 1)
 			r.expires(0)
-			r.log.await(t, untaken+"3\n")
+			r.log.Await(t, untaken+"3\n")
 			f.TakeCodes(true)
 			c.Post(Posted{Codes: []byte{4}, Rests: true})
 			r.wrote(f, 4)
@@ -142,7 +142,7 @@ func TestPostCodes(t *testing.T) {
 			r.wrote(f, 5)
 			r.expires(looked)
 			c.Post(Posted{Begins: true})
-			r.log.await(t, untaken+"1\n")
+			r.log.Await(t, untaken+"1\n")
 			if n := strings.Count(r.log.String(), untaken); n != 2 {
 				t.Errorf("%d lines, want one for each boot:\n%s", n, r.log.String())
 			}
@@ -163,7 +163,7 @@ func TestPostCodes(t *testing.T) {
 			r.wrote(f, 9)
 			r.wrote(f, many[2:]...)
 			c.Post(Posted{Rests: true})
-			r.log.await(t, untaken+"2\n")
+			r.log.Await(t, untaken+"2\n")
 		})
 		t.Run("what waits as the firmware resets is lost", func(t *testing.T) {
 			r := newRig(t)
@@ -206,7 +206,7 @@ func TestPostCodes(t *testing.T) {
 			c := r.open(watching())
 			for range 2 {
 				f := r.running(c)
-				r.log.await(t, portless)
+				r.log.Await(t, portless)
 				c.Post(Posted{Begins: true, Codes: []byte{1}, Rests: true})
 				r.wroteNoMore(f)
 				c.Stop()
@@ -225,7 +225,7 @@ func TestPostCodes(t *testing.T) {
 			r.wrote(f, 1)
 			f.RefuseCodes()
 			c.Post(Posted{Codes: []byte{2, 3}, Rests: true})
-			r.log.await(t, "the emulator refused a POST code of the host: the firmware is given no more "+
+			r.log.Await(t, "the emulator refused a POST code of the host: the firmware is given no more "+
 				"until the emulator starts again\n")
 			c.Close()
 			r.wroteNoMore(f)

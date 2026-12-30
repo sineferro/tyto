@@ -7,6 +7,7 @@ import (
 	"errors"
 	"slices"
 
+	"github.com/sineferro/libhootl/redfish/dmtf"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/machine"
@@ -37,6 +38,8 @@ type WriteRule struct {
 	ReadOnly bool
 	// Strings has a stored property take a list of texts alone.
 	Strings bool
+	// Whole is of a stored property that the family does not name: it keeps the whole resource.
+	Whole bool
 }
 
 // kept is what the store keeps of v, a value that the rule's property takes.
@@ -59,16 +62,9 @@ type Behaviour interface {
 	Check(path string, p Property, snap machine.Instant) Verdict
 	// Action carries out the action advertised at path with the parameters props; Unjudged for one it does not.
 	Action(path string, props []Property, snap machine.Instant) ActionOutcome
-}
-
-// FormActor is a Behaviour that states forms that are neither a POST of an action nor a PATCH of a resource.
-type FormActor interface {
-	// Form carries out the form of method at path with the parameters props; Unjudged for one it does not state.
+	// Form carries out a form that is neither a POST of an action nor a PATCH of a resource, that of method at path with the
+	// parameters props; Unjudged for one it does not state.
 	Form(method, path string, props []Property, snap machine.Instant) ActionOutcome
-}
-
-// SoleActor is a Behaviour with acts that a write asks for by one property alone.
-type SoleActor interface {
 	// Sole is the pointer of the first of props, the bound properties of one write to path, whose act is done by itself, and of
 	// one beside it, with which it conflicts; "" for both where there is none.
 	Sole(path string, props []Property) (sole, other string)
@@ -171,6 +167,6 @@ const unfilled = "ServiceTemporarilyUnavailable"
 
 // answerable says whether a controller can give r: a status, and a Base message or an empty body.
 func answerable(r profile.Refusal) bool {
-	_, known := messages[r.Message]
+	_, known := dmtf.BaseMessage(r.Message)
 	return r.Status >= 100 && r.Status <= 599 && (r.Form == profile.Empty || r.Form == profile.Redfish && known)
 }

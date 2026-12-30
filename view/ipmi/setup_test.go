@@ -10,9 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/ipmi"
-	"github.com/sineferro/tyto/internal/rmcp"
-	"github.com/sineferro/tyto/testing/ipmiclient"
+	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 	view "github.com/sineferro/tyto/view/ipmi"
 )
 
@@ -89,7 +88,7 @@ var defaults = view.Statuses{NoSuite: rmcp.StatusNoSuiteMatch, NoResources: rmcp
 	Integrity: rmcp.StatusInvalidCheckValue, Level: rmcp.StatusInvalidRole, Disabled: rmcp.StatusUnauthorizedName}
 
 // named has a console send RAKP Message 1 with another name field, which starts with the byte of its length.
-func named(c *ipmiclient.Client, field string) {
+func named(c *rmcptest.Client, field string) {
 	c.Outgoing = func(b []byte) [][]byte {
 		d, err := rmcp.Decode(b, len(b))
 		if p, ok := d.(rmcp.Packet); err == nil && ok && p.Type == rmcp.PayloadRAKP1 {
@@ -105,7 +104,7 @@ func TestRefusedLogins(t *testing.T) {
 	const rakp2, rakp4 = rmcp.PayloadRAKP2, rmcp.PayloadRAKP4
 	for _, c := range []struct {
 		name   string
-		login  ipmiclient.Login
+		login  rmcptest.Login
 		field  string // of the name, where not the login's
 		answer uint8
 		status func(view.Statuses) rmcp.Status
@@ -116,7 +115,7 @@ func TestRefusedLogins(t *testing.T) {
 		{"a user that is disabled", as("barred"), "", rakp2, func(s view.Statuses) rmcp.Status { return s.Disabled }, nil},
 		{"a user of an access that there is not", as("odd"), "", rakp2,
 			func(s view.Statuses) rmcp.Status { return s.UnknownUser }, nil},
-		{"a user that has no key, with the null password", ipmiclient.Login{Suite: suite(17), Role: 0x14, User: "keyless"}, "",
+		{"a user that has no key, with the null password", rmcptest.Login{Suite: suite(17), Role: 0x14, User: "keyless"}, "",
 			rakp2, func(s view.Statuses) rmcp.Status { return s.UnknownUser }, nil},
 		{"a name looked up with a level not its user's", asking(0x04, as("oper")), "", rakp2,
 			func(s view.Statuses) rmcp.Status { return s.UnknownUser }, nil},
@@ -130,7 +129,7 @@ func TestRefusedLogins(t *testing.T) {
 		{"a level over any there is", asking(0x16, as("root")), "", rakp2,
 			func(s view.Statuses) rmcp.Status { return s.Privilege }, nil},
 		{"no level", asking(0x10, as("root")), "", rakp2, func(s view.Statuses) rmcp.Status { return s.Privilege }, nil},
-		{"a wrong password", ipmiclient.Login{Suite: suite(3), Role: 0x14, User: "root", Password: "guess"}, "", rakp4,
+		{"a wrong password", rmcptest.Login{Suite: suite(3), Role: 0x14, User: "root", Password: "guess"}, "", rakp4,
 			func(s view.Statuses) rmcp.Status { return s.Integrity }, []string{"root false"}},
 	} {
 		for name, s := range map[string]view.Statuses{"default": {}, "stated": stated} {
@@ -183,16 +182,16 @@ func TestSuiteLimitsNotHeld(t *testing.T) {
 
 // What an Open Session Request is answered with. Each login is held to the limit of its suite.
 func TestOpenSession(t *testing.T) {
-	type authentications = []ipmi.Authentication
-	type integrities = []ipmi.Integrity
-	type confidentialities = []ipmi.Confidentiality
+	type authentications = []rmcp.Authentication
+	type integrities = []rmcp.Integrity
+	type confidentialities = []rmcp.Confidentiality
 	for _, c := range []struct {
 		name   string
 		suites []view.Suite
-		limit  ipmi.Privilege          // of the channel
+		limit  rmcp.Privilege          // of the channel
 		alter  func(*rmcp.OpenRequest) // of a request that proposes suite 17 and no level
 		suite  uint8                   // of the answer, where its status is zero
-		level  ipmi.Privilege
+		level  rmcp.Privilege
 		status rmcp.Status
 	}{
 		{"the highest level, of a suite that has no limit", nil, 0, func(*rmcp.OpenRequest) {}, 17, administrator, 0},
@@ -206,8 +205,8 @@ func TestOpenSession(t *testing.T) {
 			operator, func(m *rmcp.OpenRequest) { *m = rmcp.OpenRequest{Tag: 9, ConsoleID: 1} }, 8, operator, 0},
 		{"the highest level, of the suites proposed", []view.Suite{{ID: 8}, {ID: 17, Limit: user}}, 0, func(*rmcp.OpenRequest) {},
 			17, user, 0},
-		{"the top level, of a suite that has no limit", nil, ipmi.PrivilegeOEM,
-			func(m *rmcp.OpenRequest) { m.Privilege = ipmi.PrivilegeOEM }, 17, ipmi.PrivilegeOEM, 0},
+		{"the top level, of a suite that has no limit", nil, rmcp.PrivilegeOEM,
+			func(m *rmcp.OpenRequest) { m.Privilege = rmcp.PrivilegeOEM }, 17, rmcp.PrivilegeOEM, 0},
 		{"a level", nil, 0, func(m *rmcp.OpenRequest) { m.Privilege = user }, 17, user, 0},
 		{"a level over the channel's", nil, operator, func(m *rmcp.OpenRequest) { m.Privilege = administrator }, 17, operator, 0},
 		{"a level the suite is limited to", []view.Suite{{ID: 17, Limit: operator}}, 0,
@@ -231,13 +230,13 @@ func TestOpenSession(t *testing.T) {
 			func(m *rmcp.OpenRequest) { *m = proposing(0); m.Confidentiality = nil }, 0, 0, stated.NoSuite},
 		{"one algorithm left to the system", nil, 0, func(m *rmcp.OpenRequest) { m.Integrity = nil }, 17, administrator, 0},
 		{"several, the first offered last", []view.Suite{{ID: 3}, {ID: 17}}, 0, func(m *rmcp.OpenRequest) {
-			m.Authentication = authentications{ipmi.AuthenticationHMACSHA256, ipmi.AuthenticationHMACSHA1}
-			m.Integrity = integrities{ipmi.IntegrityHMACSHA256, ipmi.IntegrityHMACSHA1}
+			m.Authentication = authentications{rmcp.AuthenticationHMACSHA256, rmcp.AuthenticationHMACSHA1}
+			m.Integrity = integrities{rmcp.IntegrityHMACSHA256, rmcp.IntegrityHMACSHA1}
 		}, 3, administrator, 0},
-		{"algorithms of two suites", nil, 0, func(m *rmcp.OpenRequest) { m.Integrity = integrities{ipmi.IntegrityHMACSHA1} },
+		{"algorithms of two suites", nil, 0, func(m *rmcp.OpenRequest) { m.Integrity = integrities{rmcp.IntegrityHMACSHA1} },
 			0, 0, stated.NoSuite},
 		{"no encryption where it is offered", nil, 0,
-			func(m *rmcp.OpenRequest) { m.Confidentiality = confidentialities{ipmi.ConfidentialityNone} }, 0, 0, stated.NoSuite},
+			func(m *rmcp.OpenRequest) { m.Confidentiality = confidentialities{rmcp.ConfidentialityNone} }, 0, 0, stated.NoSuite},
 		{"an algorithm no suite has", nil, 0, func(m *rmcp.OpenRequest) { m.Authentication = authentications{0x3f} }, 0, 0,
 			stated.NoSuite},
 		{"a level over any there is", nil, 0, func(m *rmcp.OpenRequest) { m.Privilege = 6 }, 0, 0, stated.Level},
@@ -266,7 +265,7 @@ func TestOpenSession(t *testing.T) {
 
 // A surface that hides its users answers every login that cannot succeed as one with a wrong password.
 func TestHiddenUsers(t *testing.T) {
-	for _, l := range []ipmiclient.Login{as(""), {Role: 0x14, User: "nobody"}, as("none"), as("barred"),
+	for _, l := range []rmcptest.Login{as(""), {Role: 0x14, User: "nobody"}, as("none"), as("barred"),
 		{Role: 0x14, User: "keyless"},
 		asking(0x04, as("oper")), {Role: 0x14, User: "root", Password: "guess"}} {
 		for _, id := range []uint8{17, 8, 0} {
@@ -279,8 +278,9 @@ func TestHiddenUsers(t *testing.T) {
 				a, err := u.RAKP1(r.ctx)
 				if id != 0 {
 					wantErr(t, "RAKP Message 2", err, rmcp.ErrIntegrity)
-					wantErr(t, "RAKP Message 2 under no password", u.Hand.VerifyRAKP2(a.Code, rmcp.Key{}), rmcp.ErrIntegrity)
-					want, _ := u.Hand.RAKP2Code(rmcp.Key{})
+					noPassword, _ := rmcp.NewKey(nil)
+					wantErr(t, "RAKP Message 2 under no password", u.Hand.VerifyRAKP2(a.Code, noPassword), rmcp.ErrIntegrity)
+					want, _ := u.Hand.RAKP2Code(noPassword)
 					if len(a.Code) != len(want) {
 						t.Errorf("a code of %d bytes, want %d", len(a.Code), len(want))
 					}
@@ -347,7 +347,7 @@ func TestHiddenUsers(t *testing.T) {
 func TestNoAuthentication(t *testing.T) {
 	for _, password := range []string{passwordOf("root"), "guess"} {
 		r := serving(t, view.Config{Suites: []view.Suite{{ID: 0}}})
-		r.works(r.login(r.console(1), ipmiclient.Login{Suite: suite(0), Role: 0x14, User: "root", Password: password}))
+		r.works(r.login(r.console(1), rmcptest.Login{Suite: suite(0), Role: 0x14, User: "root", Password: password}))
 		r.told()
 	}
 }
@@ -437,7 +437,7 @@ func TestAccountChangesDuringLogin(t *testing.T) {
 // empty, the order is all there is to prove.
 func TestStepsOutOfOrder(t *testing.T) {
 	cfg := view.Config{Suites: []view.Suite{{ID: 17}, {ID: 0}}, Statuses: stated}
-	refused := func(r *rig, what string, u *ipmiclient.Setup) {
+	refused := func(r *rig, what string, u *rmcptest.Setup) {
 		r.t.Helper()
 		code, err := u.Hand.RAKP3Code(mustKey(r.t, passwordOf("root")))
 		if err != nil {
@@ -462,10 +462,10 @@ func TestStepsOutOfOrder(t *testing.T) {
 			r.works(r.finished(u))
 		})
 	}
-	for name, spoil := range map[string]func(*ipmiclient.Client, *ipmiclient.Setup){
-		"of an unknown user": func(_ *ipmiclient.Client, u *ipmiclient.Setup) { u.Hand.User = "nobody" },
-		"of no level":        func(_ *ipmiclient.Client, u *ipmiclient.Setup) { u.Hand.Role = 0x10 },
-		"of a padded name":   func(c *ipmiclient.Client, _ *ipmiclient.Setup) { named(c, "\x04root\x00") },
+	for name, spoil := range map[string]func(*rmcptest.Client, *rmcptest.Setup){
+		"of an unknown user": func(_ *rmcptest.Client, u *rmcptest.Setup) { u.Hand.User = "nobody" },
+		"of no level":        func(_ *rmcptest.Client, u *rmcptest.Setup) { u.Hand.Role = 0x10 },
+		"of a padded name":   func(c *rmcptest.Client, _ *rmcptest.Setup) { named(c, "\x04root\x00") },
 	} {
 		t.Run("a RAKP Message 1 "+name+" after a good one", func(t *testing.T) {
 			r := serving(t, cfg)
@@ -473,7 +473,7 @@ func TestStepsOutOfOrder(t *testing.T) {
 			u := r.begun(con, under(0, as("root")), 2)
 			good := u.Hand
 			spoil(con, u)
-			if _, err := u.RAKP1(r.ctx); !errors.As(err, new(ipmiclient.StatusError)) {
+			if _, err := u.RAKP1(r.ctx); !errors.As(err, new(rmcptest.StatusError)) {
 				t.Errorf("RAKP Message 1 is not refused: %v", err)
 			}
 			u.Hand = good
@@ -488,7 +488,7 @@ func TestConsoleRefusesSystem(t *testing.T) {
 	for _, c := range []struct {
 		name  string
 		suite uint8
-		login ipmiclient.Login
+		login rmcptest.Login
 		steps int
 		code  bool
 		told  []string
@@ -659,14 +659,14 @@ func TestLoginBegunAgain(t *testing.T) {
 // Consoles of one program give themselves the same ids, so a setup belongs to the address it came from.
 func TestConsolesAlike(t *testing.T) {
 	r := serving(t, view.Config{})
-	var setups []*ipmiclient.Setup
+	var setups []*rmcptest.Setup
 	for port := range uint16(2) {
 		setups = append(setups, r.begun(r.console(port+1), as("root"), 1))
 	}
 	if a, b := setups[0].Hand, setups[1].Hand; a.ConsoleID != b.ConsoleID || a.SystemID == b.SystemID {
 		t.Errorf("ids %#x and %#x of consoles %#x and %#x", a.SystemID, b.SystemID, a.ConsoleID, b.ConsoleID)
 	}
-	var sessions []*ipmiclient.Session
+	var sessions []*rmcptest.Session
 	for _, u := range setups {
 		if _, err := u.RAKP1(r.ctx); err != nil {
 			t.Fatal(err)
@@ -750,10 +750,10 @@ func TestReplays(t *testing.T) {
 		r.holds(1, 0)
 		r.told("root true", "root false")
 	})
-	for name, over := range map[string]func(*rig, *ipmiclient.Session) error{
-		"Close Session": func(r *rig, s *ipmiclient.Session) error { return s.Close(r.ctx) },
-		"the timeout":   func(r *rig, _ *ipmiclient.Session) error { r.clk.Advance(time.Minute); return nil },
-		"End":           func(r *rig, _ *ipmiclient.Session) error { r.engine.End(); return nil },
+	for name, over := range map[string]func(*rig, *rmcptest.Session) error{
+		"Close Session": func(r *rig, s *rmcptest.Session) error { return s.Close(r.ctx) },
+		"the timeout":   func(r *rig, _ *rmcptest.Session) error { r.clk.Advance(time.Minute); return nil },
+		"End":           func(r *rig, _ *rmcptest.Session) error { r.engine.End(); return nil },
 	} {
 		t.Run("a session after "+name, func(t *testing.T) {
 			r := serving(t, view.Config{})
@@ -807,7 +807,7 @@ func TestUnfinishedLogins(t *testing.T) {
 		r := serving(t, view.Config{Timeout: 10 * time.Second})
 		kept, lost := r.begun(r.console(1), as("root"), 1), r.begun(r.console(2), as("root"), 1)
 		r.clk.Advance(10*time.Second - 1)
-		for _, u := range []*ipmiclient.Setup{kept, lost} {
+		for _, u := range []*rmcptest.Setup{kept, lost} {
 			if _, err := u.RAKP1(r.ctx); err != nil {
 				t.Errorf("a setup just before the timeout: %v", err)
 			}
@@ -840,14 +840,14 @@ func TestOpened(t *testing.T) {
 	}
 	answered = false
 	_, err := c.Login(r.ctx, as("oper"))
-	wantErr(t, "a login not to be answered", err, ipmiclient.ErrSilent)
+	wantErr(t, "a login not to be answered", err, rmcptest.ErrSilent)
 	if !slices.Equal(told, []int{1, 2}) {
 		t.Errorf("told of %v sessions, want 1 and then 2", told)
 	}
 	r.holds(2, 0)
 }
 
-func wrong(l ipmiclient.Login) ipmiclient.Login {
+func wrong(l rmcptest.Login) rmcptest.Login {
 	l.Password = "not it"
 	return l
 }

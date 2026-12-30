@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/tyto/internal/qemu"
+	"github.com/sineferro/libhootl/net/unixsocket"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine/backend"
 )
@@ -221,7 +221,7 @@ func TestNetworkCheck(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "file")
 	must(t, os.WriteFile(file, nil, 0o600))
-	longest := "/" + strings.Repeat("a", qemu.MaxSocket-1)
+	longest := "/" + strings.Repeat("a", unixsocket.MaxPath-1)
 	for _, c := range []struct {
 		name string
 		n    Network

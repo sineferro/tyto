@@ -12,6 +12,7 @@ import (
 
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/capability"
@@ -292,4 +293,29 @@ func TestFirmwareUpdate(t *testing.T) {
 			}
 		})
 	})
+}
+
+// An image for several parts, of which the machine refuses one, is written to none, whichever comes first.
+func TestUpdateIsTakenWhole(t *testing.T) {
+	b := bmcOf(t, machines.Named(t, "update"))
+	r := update.New(update.Controller{ID: "bmc", Machine: b.m, Clock: b.clk, Tell: func(at time.Time) time.Time { return at }},
+		b.set.Writes(controller.Writes{}).Update)
+	image := slot("bmc", "image", statekey.Pending, "new-9")
+	push := func(writes ...machine.WriteSlot) machine.Result {
+		_, res := r.Take(r.Begin("push", b.clk.Now()), update.Judgement{Writes: writes}, b.clk.Now())
+		return res
+	}
+	b.m.Do(machine.Command{From: operator, Act: machine.Fault{Target: "bios", Name: statekey.FaultAbsent}})
+	if res := push(image, slot("bios", "fw", statekey.Pending, "new-9")); res.Outcome != machine.Refused {
+		t.Fatalf("an image for a part that is out and another = %+v, want it refused", res)
+	}
+	if got := b.mailbox(statekey.Slot("bmc", "image", statekey.Pending)); got != "" {
+		t.Errorf("the refused image waits as %q in the part that is in, want nothing written", got)
+	}
+	if res := push(image); res.Outcome != machine.Applied {
+		t.Fatalf("an image for the part that is in = %+v, want it taken", res)
+	}
+	if got := b.mailbox(statekey.Slot("bmc", "image", statekey.Pending)); got != "new-9" {
+		t.Errorf("the image taken waits as %q, want new-9", got)
+	}
 }

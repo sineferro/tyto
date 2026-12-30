@@ -111,6 +111,7 @@ func requestAt(e *emuNode) (target, enabled, progress string) {
 }
 
 func TestBIOSAsk(t *testing.T) {
+	t.Parallel()
 	once := []byte{0x80, 1 << 2, 0, 0, 0}   // valid, for one boot, PXE
 	always := []byte{0xc0, 2 << 2, 0, 0, 0} // valid, persistent, hard disk
 	t.Run("a request for one boot is taken, and cleared in the firmware to no device in its mode", func(t *testing.T) {
@@ -346,6 +347,7 @@ func TestBIOSAsk(t *testing.T) {
 }
 
 func TestGuestAsk(t *testing.T) {
+	t.Parallel()
 	_, b := biosRig(t, &bmcFirmware{})
 	b.AskWith(func(_ context.Context, r emulated.Request) (emulated.Reply, error) {
 		if r.NetFn != 6 || r.LUN != 2 || r.Cmd != 1 || len(r.Data) != 1 || r.Data[0] != 9 {
@@ -384,6 +386,7 @@ func selfMove(t *testing.T, n *Node, bundle string) {
 }
 
 func TestBIOSAcrossLevelMove(t *testing.T) {
+	t.Parallel()
 	late := make(chan struct{})
 	fw := &bmcFirmware{flags: []byte{0x80, 1 << 2, 0, 0, 0}, fail: func(r emulated.Request) (emulated.Reply, error, bool) {
 		if r.Cmd == board.CmdGetBootOptions && r.Data[0] == 5 {

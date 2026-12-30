@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	proto "github.com/sineferro/roost/ipmi"
-	"github.com/sineferro/roost/wire"
+	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/node/nodetest"
 )
@@ -20,7 +20,7 @@ import (
 func TestIPMIOEMCrash(t *testing.T) {
 	r := modelServed(t, levelRig(t, "counted"))
 	l := lanOf(t, r)
-	s := l.As(replayAccount, proto.PrivilegeOperator)
+	s := l.As(replayAccount, rmcp.PrivilegeOperator)
 	l.Answers("set", s, 0, countedOEM, rackCommand, racked("row 9")...)
 	signalHeld(t, r, "card1.temp0", "70000")
 	operated(t, r.n, "remove", `{"component":"card1"}`)
@@ -35,7 +35,7 @@ func TestIPMIOEMWrites(t *testing.T) {
 	t.Parallel()
 	r := modelServed(t, levelRig(t, "counted"))
 	l := lanOf(t, r)
-	s := l.As(replayAccount, proto.PrivilegeOperator)
+	s := l.As(replayAccount, rmcp.PrivilegeOperator)
 	shows := func(what, want string) {
 		t.Helper()
 		l.WantRack(what, s, want)

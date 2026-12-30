@@ -7,9 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
-	"github.com/sineferro/roost/ipmi"
-	"github.com/sineferro/tyto/internal/rmcp"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/net/rmcp"
 	view "github.com/sineferro/tyto/view/ipmi"
 )
 
@@ -41,10 +40,12 @@ func TestConfig(t *testing.T) {
 		{"a cipher suite twice", view.Config{Suites: []view.Suite{{ID: 3}, {ID: 3, Limit: user}}}, false},
 		{"a cipher suite at a level there is not", view.Config{Suites: []view.Suite{{ID: 3, Limit: 6}}}, false},
 		{"a command at a level there is not",
-			view.Config{Levels: map[view.Command]ipmi.Privilege{{NetFn: app, Number: 1}: 6}}, false},
-		{"a command at no level", view.Config{Levels: map[view.Command]ipmi.Privilege{{NetFn: app, Number: 1}: 0}}, false},
+			view.Config{Levels: map[view.Command]rmcp.Privilege{{NetFn: app, Number: 1}: 6}}, false},
+		{"a command at the highest level",
+			view.Config{Levels: map[view.Command]rmcp.Privilege{{NetFn: app, Number: 1}: oem}}, true},
+		{"a command at no level", view.Config{Levels: map[view.Command]rmcp.Privilege{{NetFn: app, Number: 1}: 0}}, false},
 		{"a level for a command every login starts with",
-			view.Config{Levels: map[view.Command]ipmi.Privilege{{NetFn: app, Number: getCapabilities}: user}}, false},
+			view.Config{Levels: map[view.Command]rmcp.Privilege{{NetFn: app, Number: getCapabilities}: user}}, false},
 		{"a handler of a response", handling(0x05, 1, view.Handler{Run: run}), false},
 		{"a handler of a function there is not", handling(0x40, 1, view.Handler{Run: run}), false},
 		{"a handler that does nothing", handling(0x04, 1, view.Handler{}), false},
@@ -76,7 +77,7 @@ func TestNothingToServeWith(t *testing.T) {
 // What New is given is the caller's again once it returns.
 func TestConfigIsCopied(t *testing.T) {
 	cfg := view.Config{Seed: []byte("seed"), Suites: []view.Suite{{ID: 17}}, Capabilities: &view.Capabilities{Login: 1},
-		Levels: map[view.Command]ipmi.Privilege{{NetFn: probes, Number: 4}: user}}
+		Levels: map[view.Command]rmcp.Privilege{{NetFn: probes, Number: 4}: user}}
 	kept, used := serving(t, cfg), serving(t, cfg)
 	cfg.Seed[0], cfg.Suites[0].ID, cfg.Capabilities.Login = 'S', 3, 2
 	cfg.Levels[view.Command{NetFn: probes, Number: 4}] = oem

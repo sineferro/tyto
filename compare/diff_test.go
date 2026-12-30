@@ -224,6 +224,8 @@ func TestDiff(t *testing.T) {
 		{name: "a metric report's ETag not given",
 			reads: at(reportAt, []string{"Content-Type: application/json", "Content-Length: 1"}, reportBody),
 			want:  []Difference{{reportAt, "ETag", Header}}},
+		{name: "a metric report's ETag given twice", reads: at(reportAt, append(slices.Clone(tagged), `ETag: "8"`), reportBody),
+			want: []Difference{{reportAt, "ETag", Header}}},
 		{name: "the account list, its count and its body's tag dropped", reads: at(accountAt, held, `{"Name": "A"}`),
 			want: []Difference{{accountAt, "/@odata.etag", Presence}, {accountAt, "/Members", Presence},
 				{accountAt, "/Members@odata.count", Presence}}},
@@ -910,5 +912,18 @@ func TestDiffClockSlashed(t *testing.T) {
 	}
 	if want := []Difference{{at, "/DateTime", Value}}; !slices.Equal(got, want) {
 		t.Errorf("Diff = %v, want %v", got, want)
+	}
+}
+
+func TestFailedRead(t *testing.T) {
+	for words, want := range map[string]bool{
+		"timeout": true, "connection failed": true,
+		"wire: malformed response: a rule":       true,
+		"wire: invalid message: request: a rule": true,
+		"event stream":                           false, "": false,
+	} {
+		if got := failedRead(words); got != want {
+			t.Errorf("failedRead(%q) = %v, want %v", words, got, want)
+		}
 	}
 }

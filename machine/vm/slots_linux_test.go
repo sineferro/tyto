@@ -409,6 +409,31 @@ func TestSlotGone(t *testing.T) {
 		<-done
 		r.wantTold(v, lostFor(1, fmt.Sprintf("slot 5: no program listens at %q", l.Addr())))
 	})
+	t.Run("a program of the host's that does not greet or answer has the slots named that may be why", func(t *testing.T) {
+		r := newRig(t)
+		c := r.config()
+		c.Slots = Slots{5: {Socket: r.listens("one").Addr().String()}, 3: {Socket: r.listens("two").Addr().String()}}
+		v := r.openWith(c)
+		const slots = ": the program at a slot may hang (slot 3, slot 5)"
+		late := func(n uint64, o backend.Order, cause string) {
+			t.Helper()
+			done := make(chan struct{})
+			go func() { v.Do(o); close(done) }()
+			if o.Op == backend.Start {
+				r.next()
+			}
+			must(t, r.clk.BlockUntil(1, failsafe))
+			r.clk.Advance(time.Hour)
+			<-done
+			r.wantTold(v, lostFor(n, cause))
+		}
+		r.configure(fakeConf{Hang: "greeting"})
+		late(1, order(backend.Start, 1), ungreeted+slots)
+		late(2, backend.Order{Op: backend.Start, Start: 2, Boot: backend.Boot{Nothing: true}}, ungreeted) // it is given no slots
+		r.configure(fakeConf{Hang: "system_powerdown"})
+		r.start(v, 3)
+		late(3, order(backend.Press, 3), unanswering+slots)
+	})
 	t.Run("the last words of a program that ends as it starts are in the log before the loss is told", func(t *testing.T) {
 		r := newRig(t)
 		l := r.listens("card")
@@ -423,7 +448,7 @@ func TestSlotGone(t *testing.T) {
 		}
 		r.configure(fakeConf{Die: "the reason"})
 		v.Do(order(backend.Start, 1))
-		r.wantTold(v, lostFor(1, endedEarly))
+		r.wantTold(v, lostFor(1, endedEarly+": the program at a slot may hang (slot 5)"))
 		if log != "the reason" {
 			t.Errorf("the log says %q", log)
 		}

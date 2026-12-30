@@ -13,9 +13,8 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/sineferro/libhootl/net/rmcp"
 	"github.com/sineferro/roost/format/scenariofile"
-	"github.com/sineferro/roost/ipmi"
-	"github.com/sineferro/tyto/internal/rmcp"
 )
 
 // Console is a remote console of the machine's IPMI over LAN.
@@ -28,8 +27,8 @@ type Console interface {
 // IPMILogin is what a session of IPMI is opened with.
 type IPMILogin struct {
 	Login
-	Level ipmi.Privilege
-	Suite ipmi.Suite
+	Level rmcp.Privilege
+	Suite rmcp.Suite
 }
 
 // IPMISession is a session that a Console opened.

@@ -76,6 +76,7 @@ func nothingRuns(t *testing.T, e *emuNode) {
 
 // Out of the machine the controller runs nothing, whatever else is done, and the computer runs on.
 func TestEmulatedOutStaysOut(t *testing.T) {
+	t.Parallel()
 	dark := func(t *testing.T, n *Node) {
 		t.Helper()
 		for _, at := range []string{resetAt, factoryAt} {
@@ -156,6 +157,7 @@ func TestEmulatedOutStaysOut(t *testing.T) {
 
 // What the controller was writing into a part is cut as it goes out, and what the part holds already stays.
 func TestEmulatedOutCutsUpdate(t *testing.T) {
+	t.Parallel()
 	for _, at := range []string{removeAt, reseatAt, replaceAt} {
 		for rule, want := range map[string]endpoint.State{
 			"{realisedBy: host-reset, applyFor: 30s}": {Active: "3.0", FellBack: true, Methods: 1 << 3},
@@ -174,6 +176,7 @@ func TestEmulatedOutCutsUpdate(t *testing.T) {
 
 // The same controller put back has its flash and its address, and the computer ran on.
 func TestEmulatedBackIn(t *testing.T) {
+	t.Parallel()
 	for name, acts := range map[string][]string{"taken out and put back": {removeAt, reseatAt}, "reseated in one": {reseatAt}} {
 		t.Run(name, func(t *testing.T) {
 			cfg, p := emuRig(t, true, emuManager()...)
@@ -197,6 +200,7 @@ func TestEmulatedBackIn(t *testing.T) {
 
 // Another controller starts from the image with numbers of its own, whatever the one before had been given.
 func TestEmulatedReplaced(t *testing.T) {
+	t.Parallel()
 	shown := func(n *Node) string { return toldNumbers(t, n).Resources[emuNIC]["mac"] }
 	fresh := func(t *testing.T, cfg rig, f *qemutest.Proc, mac string) {
 		t.Helper()
@@ -345,6 +349,7 @@ func TestEmulatedReplaced(t *testing.T) {
 
 // Of several nodes only the one it is asked of has another controller, with an address that no other has.
 func TestEmulatedReplacedOnOneNode(t *testing.T) {
+	t.Parallel()
 	cfg, p := emuRig(t, true, emuManager()...)
 	nodes := emuReplicas(t, cfg, p)
 	marks(t, bootFlash(cfg, 1))
@@ -401,6 +406,7 @@ func TestEmulatedSwapPanics(t *testing.T) {
 
 // A snapshot stays refused, with the controller out and with another in its place.
 func TestEmulatedSwapGivesNoSnapshot(t *testing.T) {
+	t.Parallel()
 	cfg, p := emuRig(t, true)
 	e, _ := emuUp(t, cfg, p)
 	for _, at := range []string{removeAt, replaceAt} {
@@ -412,6 +418,7 @@ func TestEmulatedSwapGivesNoSnapshot(t *testing.T) {
 // An HMC goes out with the board that carries it and comes back on another board as it was, and only another HMC is new. The BMC
 // runs on.
 func TestEmulatedHMCSwapped(t *testing.T) {
+	t.Parallel()
 	part := func(name string) string { return `{"component":"` + name + `"}` }
 	numbered := []machines.Change{
 		machines.Replace("machines/relay.yaml", "      Name: Chassis\n",
@@ -490,6 +497,7 @@ func TestEmulatedHMCSwapped(t *testing.T) {
 
 // What a controller stores is of the one it was made for: the flash of the first is on no disk once another is in.
 func TestEmulatedReplacedLeavesNoCopy(t *testing.T) {
+	t.Parallel()
 	cfg, p := emuRig(t, true)
 	e, _ := emuUp(t, cfg, p)
 	names := func() string {

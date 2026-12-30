@@ -13,18 +13,19 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/files/jsondoc"
+	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/binding"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/platform/statekey"
-	"github.com/sineferro/roost/redfish"
-	"github.com/sineferro/roost/redfish/rfbody"
+
 	"github.com/sineferro/roost/start/importer"
 	"github.com/sineferro/roost/start/quantity"
 	"github.com/sineferro/roost/testing/fixtures"
 	"github.com/sineferro/roost/testing/machines"
-	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/ingest/generate"
 	"github.com/sineferro/tyto/machine"
@@ -102,7 +103,7 @@ func render(t testing.TB, path string, captured controller.Resource, binding con
 // scalars are body's scalars by pointer, each its JSON kind and its literal.
 func scalars(body []byte) (map[string]string, bool) {
 	out := map[string]string{}
-	err := rfbody.VisitScalars(body, 1<<20, func(p []byte, kind byte, at redfish.Span) error {
+	err := jsondoc.VisitScalars(body, 1<<20, func(p []byte, kind byte, at jsondoc.Span) error {
 		out[string(p)] = string(kind) + string(body[at.Start:at.End])
 		return nil
 	})
@@ -366,7 +367,7 @@ func TestRows(t *testing.T) {
 				for _, p := range q.Places {
 					form := quantity.BySurface
 					if p.Surface == 0 {
-						form = quantity.AsCaptured
+						form = binding.AsCaptured
 					}
 					c := "bmc"
 					if strings.Contains(p.Path, "RELAY_") {
@@ -446,9 +447,9 @@ func TestBounds(t *testing.T) {
 		{Path: "/a", Pointer: "/R", Controller: "bmc", Source: "q:a", Surface: profile.SensorReading, Form: quantity.BySurface},
 		{Path: "/b", Pointer: "/R", Controller: relayID, Source: "q:b", Surface: profile.SensorReading, Form: quantity.BySurface},
 		{Path: "/b", Pointer: "/S", Controller: relayID, Source: "q:c", Surface: profile.SensorReading,
-			Form: quantity.AsCaptured},
-		{Path: "/c", Pointer: "/D", Controller: "bmc", Source: "q:d", Form: quantity.IntString, Transform: quantity.Floor},
-		{Path: "/c", Pointer: "/E", Controller: "bmc", Source: "q:e", Form: quantity.Shortest},
+			Form: binding.AsCaptured},
+		{Path: "/c", Pointer: "/D", Controller: "bmc", Source: "q:d", Form: binding.IntString, Transform: binding.Floor},
+		{Path: "/c", Pointer: "/E", Controller: "bmc", Source: "q:e", Form: binding.Shortest},
 	}}
 	want := map[string][]controller.BoundProperty{
 		"/a": {{Pointer: "/R", Key: "q:a", Number: profile.AsCaptured, Null: true}},

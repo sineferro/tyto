@@ -73,12 +73,14 @@ func (n *Node) selfLevelling(ctx context.Context) {
 }
 
 // actives are the versions held by the active slot of each firmware of the machine's components.
-func (mo *model) actives() map[fw.Slot]string {
+func (mo *model) actives() map[fw.Slot]string { return mo.activesIn(mo.m.View().Value) }
+
+// activesIn is actives in the state that value reads.
+func (mo *model) activesIn(value func(statekey.Key) (machine.Value, bool)) map[fw.Slot]string {
 	out := map[fw.Slot]string{}
-	view := mo.m.View()
 	for id, c := range mo.pl.Hardware.Components {
 		for _, f := range c.Firmware {
-			if v, ok := view.Value(statekey.Slot(id, f, statekey.Active)); ok && v.Validity == machine.Valid {
+			if v, ok := value(statekey.Slot(id, f, statekey.Active)); ok && v.Validity == machine.Valid {
 				out[fw.Slot{Component: id, Firmware: f}] = v.Text
 			}
 		}
@@ -194,7 +196,7 @@ func (n *Node) judge() {
 			n.log("self-levelling failed: the controllers crashed; it is taken again once they restart")
 			n.stays(heldRow(now, unmoved))
 		default:
-			n.log("self-levelling failed")
+			n.log("self-levelling to %s failed: %v", match[0], err)
 			n.took(now, heldRow(now, unmoved))
 		}
 	}

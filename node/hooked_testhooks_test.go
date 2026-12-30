@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"sync"
 	"testing"
 	"time"
 
@@ -80,6 +81,9 @@ func longAnswer(t *testing.T, br *bufio.Reader) *http.Response {
 	return resp
 }
 
+// stopper holds the node of a row of TestSlowReaders at units, as stopping does node 1.
+type stopper func(units ...string) nodetest.Stops
+
 // A client that takes part after part, each within the guard, of an answer far longer than one guard can carry stands
 // for one that reads a shorter answer slowly.
 func TestSlowReaders(t *testing.T) {
@@ -88,6 +92,25 @@ func TestSlowReaders(t *testing.T) {
 		endless = 1 << 17
 		whole   = 32 // past what the sockets' buffers hold
 	)
+	// The rows run at once, as most of them wait for a guard to pass, each on a node with a number of its own.
+	var units sync.Map
+	faulting(t, func(node int, unit string) {
+		if f, ok := units.Load(node); ok {
+			f.(func(int, string))(1, unit)
+		}
+	})
+	nodes := 0
+	row := func(name string, f func(t *testing.T, n *Node, stop stopper)) {
+		nodes++
+		cfg := levelsRig(t)
+		cfg.Index = nodes
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f(t, modelServed(t, cfg).n, func(at ...string) nodetest.Stops {
+				return nodetest.Stopping(t, func(_ *testing.T, f func(int, string)) { units.Store(cfg.Index, f) }, at...)
+			})
+		})
+	}
 	for name, act := range map[string]func(t *testing.T, n *Node) func() error{
 		"a level": func(_ *testing.T, n *Node) func() error { return func() error { return n.level("b2") } },
 		"a restore": func(t *testing.T, n *Node) func() error {
@@ -103,11 +126,10 @@ func TestSlowReaders(t *testing.T) {
 			s.Let["drain"]()
 			return acted
 		}
-		t.Run(name+" cuts a client that has not read its answer within one guard", func(t *testing.T) {
-			r := modelServed(t, levelsRig(t))
-			act := act(t, r.n)
-			s := stopping(t, "drain")
-			resp := longAnswer(t, readLong(t, servingLong(t, r.n, guard, endless)))
+		row(name+" cuts a client that has not read its answer within one guard", func(t *testing.T, n *Node, stop stopper) {
+			act := act(t, n)
+			s := stop("drain")
+			resp := longAnswer(t, readLong(t, servingLong(t, n, guard, endless)))
 			read := make(chan int64, 1)
 			go func() {
 				n, _ := io.Copy(io.Discard, resp.Body)
@@ -118,22 +140,20 @@ func TestSlowReaders(t *testing.T) {
 				t.Errorf("the client read all %d bytes, want it cut", got)
 			}
 		})
-		t.Run(name+" leaves a client that reads its answer in time every byte", func(t *testing.T) {
-			r := modelServed(t, levelsRig(t))
-			act := act(t, r.n)
-			s := stopping(t, "drain")
-			resp := longAnswer(t, readLong(t, servingLong(t, r.n, 0, whole)))
+		row(name+" leaves a client that reads its answer in time every byte", func(t *testing.T, n *Node, stop stopper) {
+			act := act(t, n)
+			s := stop("drain")
+			resp := longAnswer(t, readLong(t, servingLong(t, n, 0, whole)))
 			acted := begun(t, act, s)
 			if got, err := io.Copy(io.Discard, resp.Body); err != nil || got != resp.ContentLength {
 				t.Errorf("the client read %d bytes, %v; want all %d", got, err, resp.ContentLength)
 			}
 			testkit.Must(t, nodetest.Within(t, acted))
 		})
-		t.Run(name+" waits for an answer still being made, and gives it a guard once it is", func(t *testing.T) {
-			r := modelServed(t, levelsRig(t))
-			act := act(t, r.n)
-			addr := servingLong(t, r.n, guard, 1) // short, so that a loaded machine sends it well within the guard
-			s := stopping(t, "redfish", "drain")
+		row(name+" waits for an answer still being made, and then gives it a guard", func(t *testing.T, n *Node, stop stopper) {
+			act := act(t, n)
+			addr := servingLong(t, n, guard, 1) // short, so that a loaded machine sends it well within the guard
+			s := stop("redfish", "drain")
 			br := readLong(t, addr)
 			nodetest.Within(t, s.At["redfish"])
 			acted := begun(t, act, s)
@@ -149,11 +169,10 @@ func TestSlowReaders(t *testing.T) {
 			}
 			testkit.Must(t, nodetest.Within(t, acted))
 		})
-		t.Run(name+" cuts a client whose answer was made while it waited", func(t *testing.T) {
-			r := modelServed(t, levelsRig(t))
-			act := act(t, r.n)
-			addr := servingLong(t, r.n, guard, endless)
-			s := stopping(t, "redfish", "drain")
+		row(name+" cuts a client whose answer was made while it waited", func(t *testing.T, n *Node, stop stopper) {
+			act := act(t, n)
+			addr := servingLong(t, n, guard, endless)
+			s := stop("redfish", "drain")
 			br := readLong(t, addr)
 			nodetest.Within(t, s.At["redfish"])
 			acted := begun(t, act, s)

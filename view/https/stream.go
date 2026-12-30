@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sineferro/roost/wire"
+	"github.com/sineferro/libhootl/net/wire"
 )
 
 // bodyRate is the slowest a streamed body may arrive, in bytes a second, over its whole length: a body is cut once it
@@ -24,16 +24,9 @@ func bodyTime(length int64, guard time.Duration) time.Duration {
 }
 
 // streams says whether c reads the body of req itself, and the most bytes it takes.
-func streams(c Controller, req *wire.Request) (int64, bool) {
+func streams(c Controller, req *wire.IncomingRequest) (int64, bool) {
 	path, _, _ := strings.Cut(req.Target, "?")
 	return c.Streams(req.Method, path)
-}
-
-// unframed says whether req, read with err, is a body of no declared length: chunked, or with no Content-Length.
-func unframed(req *wire.Request, err error) bool {
-	_, chunked := wire.Get(req.Headers, "Transfer-Encoding")
-	_, declared := wire.Get(req.Headers, "Content-Length")
-	return chunked && errors.Is(err, wire.ErrMalformed) || err == nil && !declared
 }
 
 // lengthRequired answers a body of no declared length, which a controller that streams cannot take: a client streaming
@@ -48,7 +41,7 @@ func lengthRequired(conn net.Conn, guard time.Duration) error {
 
 // continuer sends the interim answer a client that asked for one waits for, once the controller first reads the body:
 // a request the controller refuses unread is never told to send it. It is nil for a request that did not ask.
-func continuer(conn net.Conn, req *wire.Request, guard time.Duration) func() {
+func continuer(conn net.Conn, req *wire.IncomingRequest, guard time.Duration) func() {
 	if v, _ := wire.Get(req.Headers, "Expect"); !strings.EqualFold(v, "100-continue") || req.Proto != "HTTP/1.1" {
 		return nil
 	}

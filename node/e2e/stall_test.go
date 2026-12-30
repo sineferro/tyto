@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
-	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/node/nodetest"
 )

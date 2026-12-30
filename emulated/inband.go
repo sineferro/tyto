@@ -6,6 +6,9 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/qemu/devices/ipmi"
 )
 
 // The completion codes of a request that the firmware did not answer: which of them the requester gets says why.
@@ -46,6 +49,9 @@ const fullBound = 30 * time.Second
 type Request struct {
 	NetFn, LUN, Cmd uint8
 	Data            []byte
+	// Once is for a request that must not be carried out twice: the firmware gets it once at most. Another whose answer does not
+	// come is sent again, and the firmware may have carried it out before.
+	Once bool
 }
 
 // Reply is an IPMI answer: its completion code and the data after it. Of a request that failed, Code says why in one of the
@@ -58,18 +64,18 @@ type Reply struct {
 // Ask sends the host's request to the firmware over the interface the recipe gives it, and returns the firmware's answer. One
 // request is on the interface at a time, in the order they come; a later one waits for the earlier, and for as long as ctx
 // allows. A request that fails comes back with the error that says why and a Reply whose Code can be given to the one who asked.
-// Once ctx ends no further step is taken, but one the emulator's monitor is answering is waited for, for as long as the
-// monitor's own bound: the monitor has no way to withdraw a command short of being closed, which would end the run. It never
-// holds a lock of the controller's while it waits for the firmware, and never quotes what either side wrote.
+// Once ctx ends no further step is taken. It never holds a lock of the controller's while it waits for the firmware, and never
+// quotes what either side wrote.
 func (c *Controller) Ask(ctx context.Context, rq Request) (Reply, error) {
 	if c.cfg.Recipe.KCS == 0 && c.cfg.Recipe.SSIF == nil {
 		return Reply{Code: CodeUnavailable}, ErrNoInband
 	}
 	return c.ask(ctx, rq, messageBound(), func(ctx context.Context, r *run, body []byte) ([]byte, error) {
+		m := ipmi.Message{Bytes: body, Once: rq.Once}
 		if c.cfg.Recipe.KCS != 0 {
-			return c.kcs(ctx, r, body)
+			return c.overKCS(ctx, r, c.cfg.Recipe.KCS, m)
 		}
-		return c.newSSIFHost(r).exchange(ctx, body)
+		return c.overSSIF(ctx, r, m)
 	})
 }
 
@@ -89,22 +95,15 @@ func (c *Controller) ask(ctx context.Context, rq Request, bound time.Duration,
 		return failed(CodeUnavailable, ErrNotRunning)
 	}
 	defer func() { <-c.turn }()
-	c.mu.Lock()
-	r := c.cur
-	up := r != nil && r.client != nil // a launch makes its run current before its monitor is up
-	c.mu.Unlock()
-	if !up {
+	r := c.monitored()
+	if r == nil {
 		return failed(CodeUnavailable, ErrNotRunning)
 	}
-	ctx, stop := context.WithCancel(ctx)
+	ctx, stop := clock.WithTimeout(ctx, c.cfg.Clock, bound)
 	defer stop()
 	defer context.AfterFunc(r.ctx, stop)()
 	defer context.AfterFunc(c.quitCtx, stop)()
-	defer c.cfg.Clock.AfterFunc(bound, stop).Stop()
 	raw, err := via(ctx, r, append([]byte{rq.NetFn<<2 | rq.LUN&3, rq.Cmd}, rq.Data...))
-	if err == nil && (len(raw) < 3 || raw[0]>>2 != rq.NetFn+1 || raw[1] != rq.Cmd) {
-		err = ErrBadAnswer
-	}
 	switch {
 	case err == nil:
 		return Reply{Code: raw[2], Data: raw[3:]}, nil

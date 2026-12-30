@@ -14,9 +14,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/platform/statekey"
-	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/machine"
 )
@@ -32,7 +32,7 @@ func answersUpdates(u *update.Config) bool {
 		if r.Now == nil {
 			continue
 		}
-		filled := len(r.Args) == places(messages[r.Now.Message].Text) ||
+		filled := len(r.Args) == places(message(r.Now.Message).Text) ||
 			len(r.Args) == 0 && slices.Contains(updateUnfilled, r.Now.Message)
 		if !answerable(*r.Now) || !filled {
 			return false

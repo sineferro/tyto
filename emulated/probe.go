@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/sineferro/tyto/internal/qemu/qmp"
+	"github.com/sineferro/libhootl/qemu/qmp"
 )
 
 var (
@@ -24,11 +24,11 @@ var (
 // Pin reads the level of the pin of that name of the GPIO controller of the machine that runs now, and says how many resets
 // its monitor had told of before the answer, so that a caller can tell a level read across one.
 func (c *Controller) Pin(name string) (level bool, resets uint64, err error) {
-	client := c.monitor()
-	if client == nil {
+	r := c.monitored()
+	if r == nil {
 		return false, 0, ErrIdle
 	}
-	v, resets, err := client.Query("qom-get", map[string]any{"path": gpioPath, "property": name}, resetName)
+	v, resets, err := r.client.QueryCounting(r.ctx, "qom-get", map[string]any{"path": gpioPath, "property": name}, resetName)
 	switch {
 	case errors.Is(err, qmp.ErrRefused):
 		return false, resets, ErrNoPin
@@ -43,12 +43,12 @@ func (c *Controller) Pin(name string) (level bool, resets uint64, err error) {
 // Word reads the 32-bit word at the physical address of the machine that runs now, as its processor would, and says how many
 // resets its monitor had told of before the answer. A device's register read so is read as the firmware reads it.
 func (c *Controller) Word(at uint32) (word uint32, resets uint64, err error) {
-	client := c.monitor()
-	if client == nil {
+	r := c.monitored()
+	if r == nil {
 		return 0, 0, ErrIdle
 	}
-	answer, resets, err := client.Query("human-monitor-command", map[string]any{"command-line": fmt.Sprintf("xp /1wx %#x", at)},
-		resetName)
+	answer, resets, err := r.client.QueryCounting(r.ctx, "human-monitor-command",
+		map[string]any{"command-line": fmt.Sprintf("xp /1wx %#x", at)}, resetName)
 	if err != nil {
 		return 0, resets, err
 	}
@@ -79,21 +79,21 @@ func (c *Controller) Restarts() int {
 	return c.last.restarts
 }
 
-func (c *Controller) monitor() *qmp.Client {
+// monitored is the run that is under way, nil where none is or its monitor is not up yet.
+func (c *Controller) monitored() *run {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	r := c.cur
-	if r == nil {
+	if c.cur == nil || c.cur.client == nil {
 		return nil
 	}
-	return r.client
+	return c.cur
 }
 
 // Untrace turns off the trace of I2C starts that nothing answered in the machine that runs now.
 func (c *Controller) Untrace() error {
-	client := c.monitor()
-	if client == nil {
+	r := c.monitored()
+	if r == nil {
 		return ErrIdle
 	}
-	return client.Run("trace-event-set-state", map[string]any{"name": UnansweredEvent, "enable": false})
+	return r.client.Run(r.ctx, "trace-event-set-state", map[string]any{"name": UnansweredEvent, "enable": false})
 }

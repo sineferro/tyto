@@ -4,10 +4,11 @@ package vm
 
 import (
 	"encoding/json"
+	"io"
 	"slices"
 	"time"
 
-	"github.com/sineferro/tyto/internal/qemu/qmp"
+	"github.com/sineferro/libhootl/qemu/qmp"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -50,7 +51,8 @@ func (v *VM) event(p *proc, e qmp.Event) {
 	})
 }
 
-// handle takes an event of a process's monitor: its guest's own shutdown or reset, or its setting its RTC, and no other.
+// handle takes an event of a process's monitor: its guest's own shutdown or reset, its setting its RTC,
+// and a stop.
 func (v *VM) handle(p *proc, e qmp.Event) {
 	switch e.Name {
 	case "RTC_CHANGE":
@@ -58,6 +60,14 @@ func (v *VM) handle(p *proc, e qmp.Event) {
 		return
 	case "DEVICE_DELETED":
 		v.deletedEvent(p, e.Data)
+		return
+	case "STOP":
+		v.halt(p)
+		return
+	case "RESUME":
+		v.mu.Lock()
+		p.halted = false
+		v.mu.Unlock()
 		return
 	case "VSERPORT_CHANGE":
 		p.report.event(e.Data)
@@ -90,6 +100,24 @@ func (v *VM) handle(p *proc, e qmp.Event) {
 	case e.Name == "RESET":
 		p.typed.clear()
 		v.push(told{act: machine.GuestReset{Computer: v.cfg.Computer, Start: p.start, Resets: p.resets}, p: p})
+	}
+}
+
+// halt takes that the guest of p was stopped. The program does that by itself where KVM gives up on the guest, or a disk fails.
+func (v *VM) halt(p *proc) {
+	v.mu.Lock()
+	asked := p.halts > 0
+	if asked {
+		p.halts--
+	}
+	p.halted = !asked && !p.off && !p.ours
+	say := p.halted
+	v.mu.Unlock()
+	if say {
+		v.logMu.Lock()
+		defer v.logMu.Unlock()
+		_, _ = io.WriteString(v.cfg.Log, "the program stopped the guest by itself, as it does after an error of KVM or of a disk"+
+			": the guest goes on once the computer is reset\n")
 	}
 }
 

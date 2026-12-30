@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 	"github.com/sineferro/roost/testing/machines"
-	"github.com/sineferro/tyto/testing/ipmiclient"
 )
 
 // The sensor and the storage functions, their commands, and what the counted machine serves by them.
@@ -38,13 +38,13 @@ const (
 )
 
 // reading is Get Sensor Reading of one of the controller's sensors.
-func (l *lan) reading(s *ipmiclient.Session, number uint8) []byte {
+func (l *lan) reading(s *rmcptest.Session, number uint8) []byte {
 	l.T.Helper()
 	return l.Answers("a reading", s, 0, sensorFn, getReading, number)
 }
 
 // wantStatus checks the comparison status of a sensor whose reading is valid.
-func (l *lan) wantStatus(what string, s *ipmiclient.Session, number, want uint8) {
+func (l *lan) wantStatus(what string, s *rmcptest.Session, number, want uint8) {
 	l.T.Helper()
 	if got := l.reading(s, number); len(got) != 3 || got[1] != told || got[2] != want {
 		l.T.Errorf("%s: sensor %#x answers % x, want it valid with the status %02x", what, number, got, want)
@@ -65,7 +65,7 @@ func temperature(t *testing.T, r *replay, name string) float64 {
 }
 
 // alike holds both temperatures over IPMI to those over Redfish, and gives the raw values.
-func alike(t *testing.T, r *replay, l *lan, s *ipmiclient.Session) (card, inlet uint8) {
+func alike(t *testing.T, r *replay, l *lan, s *rmcptest.Session) (card, inlet uint8) {
 	t.Helper()
 	for _, c := range []struct {
 		name   string
@@ -287,7 +287,7 @@ func TestIPMIStatusUnwatched(t *testing.T) {
 		machines.Replace(countedSet, "positiveHysteresis: 4", "positiveHysteresis: 2")}
 	var nodes [2]*replay
 	var lans [2]*lan
-	var in [2]*ipmiclient.Session
+	var in [2]*rmcptest.Session
 	for i := range nodes {
 		nodes[i] = modelServed(t, levelRig(t, "counted", near...))
 		lans[i] = lanOf(t, nodes[i])

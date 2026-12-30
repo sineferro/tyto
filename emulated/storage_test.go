@@ -549,16 +549,7 @@ func TestDirectory(t *testing.T) {
 		t.Run("a second open of a directory in use is ErrInUse", func(t *testing.T) {
 			r := newRig(t)
 			r.open(recipe(time.Minute))
-			second := make(chan error, 1)
-			cfg := r.config(recipe(time.Minute))
-			clk := emutest.NewSpy(epoch) // the lock waits a little on the clock it is given before it gives up
-			cfg.Clock = clk
-			go func() { _, err := Open(cfg); second <- err }()
-			if err := clk.BlockUntil(1, failsafe); err != nil {
-				t.Fatal(err)
-			}
-			clk.Advance(time.Hour)
-			if err := <-second; !errors.Is(err, ErrInUse) {
+			if _, err := Open(r.config(recipe(time.Minute))); !errors.Is(err, ErrInUse) {
 				t.Errorf("Open: %v", err)
 			}
 		})

@@ -10,9 +10,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sineferro/libhootl/files/jsondoc"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/statekey"
-	"github.com/sineferro/roost/redfish/rfbody"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
 )
@@ -512,7 +512,7 @@ func buildMirror(s *Set, b *building, caps platform.Capabilities) error {
 	if !ok || res.Status/100 != 2 || len(res.Body) > maxBody || json.Unmarshal(res.Body, &held) != nil {
 		return nil
 	}
-	if v, err := rfbody.Locate(res.Body, m.showPointer); err == nil && json.Unmarshal(res.Body[v.Start:v.End],
+	if v, err := jsondoc.Locate(res.Body, m.showPointer); err == nil && json.Unmarshal(res.Body[v.Start:v.End],
 		&m.entries) != nil {
 		return nil
 	}

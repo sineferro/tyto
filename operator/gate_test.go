@@ -110,10 +110,11 @@ func TestNodesApart(t *testing.T) {
 			t.Errorf("the fetch from another node is refused with %q, want not-taken", got)
 		}
 	})
-	t.Run("a node holds one restore's body at a time, and another node's restore waits for none of it", func(t *testing.T) {
+	t.Run("a node holds one body to restore or check at a time, and another node's waits for none of it", func(t *testing.T) {
 		var held, most atomic.Int32
 		b := fullBackend(nil)
 		b.Restore = func([]byte) error { held.Add(-1); return nil }
+		b.RestoreCheck = b.Restore
 		quiet := fullBackend(nil)
 		quiet.Restore = func([]byte) error { return nil }
 		h, other := operator.Handler(bearing(secret), b), operator.Handler(bearing(secret), quiet)
@@ -134,8 +135,9 @@ func TestNodesApart(t *testing.T) {
 			})
 		}
 		var wg sync.WaitGroup
-		for range 8 {
+		for range 4 {
 			wg.Go(func() { sendFrom(h, "POST", "/admin/v1/restore", body()) })
+			wg.Go(func() { sendFrom(h, "POST", "/admin/v1/restore/check", body()) })
 		}
 		wg.Wait()
 		if n := most.Load(); n != 1 {
@@ -241,7 +243,7 @@ func TestRefusalsAfterAuthentication(t *testing.T) {
 				if reads.n != 0 || called != 0 {
 					t.Errorf("%s over the cap: %d bytes read, %d calls", r.ID, reads.n, called)
 				}
-				if r.ID == "restore" {
+				if strings.HasPrefix(r.ID, "restore") {
 					continue // its cap is the node's, and sixty megabytes of padding is the cap matrix's
 				}
 				padded := body + strings.Repeat(" ", int(r.Max)-len(body))
@@ -264,14 +266,14 @@ func TestRefusalsAfterAuthentication(t *testing.T) {
 	t.Run("T-REPLAY-219", func(t *testing.T) {
 		var calls int
 		b := watched(&calls)
-		b.Act, b.Console, b.Controller, b.Snapshot, b.Restore, b.Power = nil, nil, nil, nil, nil, nil
+		b.Act, b.Console, b.Controller, b.Snapshot, b.Restore, b.RestoreCheck, b.Power = nil, nil, nil, nil, nil, nil, nil
 		b.Machine, b.Changes, b.Clocks, b.Structure, b.Presentation, b.Ask = nil, nil, nil, nil, nil, nil
 		b.Replace, b.Numbers, b.Renumber = nil, nil, nil
 		replay := handler(secret, b)
 		for _, r := range registered(t) {
 			method, body := r.Method, sampleOf(t, r.Method, r.Path)
-			held := strings.HasPrefix(r.ID, "machine") || strings.HasPrefix(r.ID, "snapshot") || r.ID == "restore" ||
-				r.ID == "graphql" ||
+			held := strings.HasPrefix(r.ID, "machine") || strings.HasPrefix(r.ID, "snapshot") ||
+				strings.HasPrefix(r.ID, "restore") || r.ID == "graphql" ||
 				strings.HasPrefix(r.ID, "controller-") && r.ID != "controller-session-timeout"
 			w := call(replay, method, r.Path, "Bearer "+secret, strings.NewReader(body), int64(len(body)))
 			if held {

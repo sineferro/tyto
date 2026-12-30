@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/testing/await"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/emulated/emutest"
 )
@@ -39,11 +40,7 @@ func renewing(t *testing.T) (r *rig, c *Controller, next func(), gone chan struc
 
 func awaitGone(t *testing.T, gone <-chan struct{}) {
 	t.Helper()
-	select {
-	case <-gone:
-	case <-time.After(failsafe):
-		t.Fatal("the storage was not renewed")
-	}
+	await.Within(t, gone, "the renewed storage")
 }
 
 func imageFlash(mac string) []byte {

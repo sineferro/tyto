@@ -244,6 +244,7 @@ func TestDrawnBesideRestore(t *testing.T) {
 
 // Of the few serial numbers that have the form of a short one, none that a part started with is drawn, whichever is in now.
 func TestNextSerialIsNoFirstOne(t *testing.T) {
+	t.Parallel()
 	for seed := range uint64(400) {
 		o := numbered(map[string]string{"gpu1.serial": "S07", "nic1.serial": "S31"})
 		o.seed = seed

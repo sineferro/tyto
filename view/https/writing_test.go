@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
 	"github.com/sineferro/tyto/controller"
 )
 
@@ -79,6 +78,7 @@ func TestWriteDeadlines(t *testing.T) {
 }
 
 func TestHurriedAnswers(t *testing.T) {
+	t.Parallel()
 	const part = 1 << 20
 	parts := func(n int) [][]byte {
 		out, one := make([][]byte, n), make([]byte, part)
@@ -90,8 +90,7 @@ func TestHurriedAnswers(t *testing.T) {
 	// asked serves a to one client under guard and gives its answer, the head read.
 	asked := func(t *testing.T, a controller.Answer, guard time.Duration) *http.Response {
 		t.Helper()
-		c := tlsDial(t, startedWith(t, &scripted{answer: a}, listening(t), clock.NewDriven(epoch),
-			Limits{Conns: defaults.Conns, Guard: guard}))
+		c := tlsDial(t, serving(t, listening(t), &scripted{answer: a}, Limits{Conns: defaults.Conns, Guard: guard}))
 		if err := c.SetReadDeadline(time.Now().Add(failsafe)); err != nil {
 			t.Fatal(err)
 		}

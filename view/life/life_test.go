@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/clock/clocktest"
 	"github.com/sineferro/roost/platform"
-	"github.com/sineferro/tyto/testing/stepclock"
 	"github.com/sineferro/tyto/view/life"
 )
 
@@ -872,7 +872,7 @@ func set(s *life.Surface, st life.State, end time.Duration) {
 
 // ran is a clock that tells of each function of a timer of its own once it has run.
 type ran struct {
-	*stepclock.Clock
+	*clocktest.Stepping
 	done chan struct{}
 }
 
@@ -884,11 +884,11 @@ func (c ran) tells(f func()) func() {
 }
 
 func (c ran) AfterFunc(d time.Duration, f func()) clock.Timer {
-	return c.Clock.AfterFunc(d, c.tells(f))
+	return c.Stepping.AfterFunc(d, c.tells(f))
 }
 
 func (c ran) AfterFuncAt(at time.Time, f func()) clock.Timer {
-	return c.Clock.AfterFuncAt(at, c.tells(f))
+	return c.Stepping.AfterFuncAt(at, c.tells(f))
 }
 
 // A surface's waiters are woken at the instant its state ends, or its ladder falls, whatever the clock is advanced by while
@@ -910,7 +910,7 @@ func TestWakeArmedAsTheClockMoves(t *testing.T) {
 		},
 	} {
 		for _, during := range []time.Duration{wait, time.Minute} {
-			c := ran{stepclock.New(epoch), make(chan struct{}, 4)}
+			c := ran{clocktest.NewStepping(epoch), make(chan struct{}, 4)}
 			arm := build(c)
 			c.Next(during)
 			arm()

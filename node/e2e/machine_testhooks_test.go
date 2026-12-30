@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
-	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node/nodetest"
 )
@@ -222,6 +222,7 @@ func TestModelSnapshot(t *testing.T) {
 // A restore resumes the machine as it was at the save at the node's own now, whatever clock that is: what was pending
 // keeps what was left of it at the save, and history keeps its instants, even ones after now.
 func TestRestoreAcrossClocks(t *testing.T) {
+	t.Parallel()
 	m := machines.Named(t, "relay")
 	t.Run("a lock and a report entry", func(t *testing.T) {
 		sys, relayed := m.System(), m.RelayID(t)
@@ -453,7 +454,7 @@ func TestNodeClockOnQuietMachine(t *testing.T) {
 				t.Fatalf("a session create = %d, want 201 with a token", created.Status)
 			}
 			withToken := func() int {
-				req := &wire.Request{Method: "GET", Target: m.System(), Proto: "HTTP/1.1",
+				req := &wire.Request{Method: "GET", Target: m.System(),
 					Headers: []wire.Header{{Name: "Host", Value: "bmc"}, {Name: "X-Auth-Token", Value: token}}}
 				return r.Send(t, req).Status
 			}
@@ -502,6 +503,7 @@ func TestNodeClockOnQuietMachine(t *testing.T) {
 // controller boots or its relay is shut: the BMC's not-ready form is what a client reads, as for any read, and the
 // fault keeps its count. One on a path the BMC answers answers whatever the relay's state.
 func TestStatusFaultWhereItSits(t *testing.T) {
+	t.Parallel()
 	m := machines.Named(t, "relay")
 	relayed, board, sys := m.RelayID(t), m.Relayed(0), m.System()
 	r := firstModelled(t, m)

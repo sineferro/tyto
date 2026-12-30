@@ -3,7 +3,7 @@
 package node
 
 import (
-	proto "github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/libhootl/net/rmcp"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"
@@ -43,5 +43,5 @@ func (a ipmiAccounts) User(name string) (ipmi.User, ipmi.Access) {
 	}
 	return ipmi.User{ID: u.ID, Key: u.Key, Limit: u.Limit, Login: func(right bool) bool {
 		return a.n.current().IPMI().Login(u, right)
-	}, Standing: func() proto.Privilege { return a.n.current().IPMI().Standing(u) }}, ipmi.AccessGranted
+	}, Standing: func() rmcp.Privilege { return a.n.current().IPMI().Standing(u) }}, ipmi.AccessGranted
 }

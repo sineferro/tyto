@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/testing/await"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/emulated/ffs"
 )
@@ -205,11 +206,7 @@ func TestHeldFlash(t *testing.T) {
 			t.Fatal(err)
 		}
 		c.Factory()
-		select {
-		case <-rebuilt:
-		case <-time.After(failsafe):
-			t.Fatal("the storage was not built again")
-		}
+		await.Within(t, rebuilt, "the storage built again")
 		if !bytes.Equal(readFile(t, own), bytes.Repeat([]byte{0xff}, 8*kib)) {
 			t.Error("the controller's flash was not built again")
 		}

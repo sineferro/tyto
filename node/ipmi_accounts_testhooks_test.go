@@ -12,14 +12,13 @@ import (
 	"testing"
 	"time"
 
-	proto "github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/rmcp"
 	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/testing/ipmiclient"
 	"github.com/sineferro/tyto/view/ipmi"
 )
 
@@ -35,7 +34,7 @@ const probes = 0x30
 
 func init() {
 	hs := map[ipmi.Command]ipmi.Handler{}
-	for level := proto.PrivilegeCallback; level <= proto.PrivilegeOEM; level++ {
+	for level := rmcp.PrivilegeCallback; level <= rmcp.PrivilegeOEM; level++ {
 		hs[ipmi.Command{NetFn: probes, Number: uint8(level)}] = ipmi.Handler{Level: level,
 			Run: func(ipmi.Request) (uint8, []byte) { return 0, nil }}
 	}
@@ -133,23 +132,23 @@ func TestIPMIAccounts(t *testing.T) {
 		for _, c := range []struct {
 			name   string
 			edit   func(p *profile.IPMI)
-			limit  string            // the channel's, as the set states it
-			limits []proto.Privilege // of all, in order, zero for no access
-			info   proto.Privilege   // what Get Session Info needs
+			limit  string           // the channel's, as the set states it
+			limits []rmcp.Privilege // of all, in order, zero for no access
+			info   rmcp.Privilege   // what Get Session Info needs
 		}{
-			{"default", nil, "", []proto.Privilege{proto.PrivilegeAdministrator, proto.PrivilegeOperator, proto.PrivilegeUser, 0},
-				proto.PrivilegeUser},
+			{"default", nil, "", []rmcp.Privilege{rmcp.PrivilegeAdministrator, rmcp.PrivilegeOperator, rmcp.PrivilegeUser, 0},
+				rmcp.PrivilegeUser},
 			{"stated", func(p *profile.IPMI) {
 				p.Roles = map[string]profile.Value[profile.Level]{"Administrator": manual(profile.OEM),
 					"Operator": manual(profile.Administrator), "ReadOnly": manual(profile.NoAccess),
 					"Auditor": manual(profile.Callback)}
 				netFn, command := uint8(0x06), uint8(overridden)
 				p.CommandLevels = manual([]profile.CommandLevel{{NetFn: &netFn, Command: &command, Level: profile.Operator}})
-			}, "oem", []proto.Privilege{proto.PrivilegeOEM, proto.PrivilegeAdministrator, 0, proto.PrivilegeCallback},
-				proto.PrivilegeOperator},
+			}, "oem", []rmcp.Privilege{rmcp.PrivilegeOEM, rmcp.PrivilegeAdministrator, 0, rmcp.PrivilegeCallback},
+				rmcp.PrivilegeOperator},
 			{"on a channel of a lower limit", nil, "operator",
-				[]proto.Privilege{proto.PrivilegeOperator, proto.PrivilegeOperator, proto.PrivilegeUser, 0},
-				proto.PrivilegeUser},
+				[]rmcp.Privilege{rmcp.PrivilegeOperator, rmcp.PrivilegeOperator, rmcp.PrivilegeUser, 0},
+				rmcp.PrivilegeUser},
 		} {
 			var changes []machines.Change
 			if c.limit != "" {
@@ -166,25 +165,25 @@ func TestIPMIAccounts(t *testing.T) {
 					continue
 				}
 				s := l.In(a)
-				for at := min(limit, proto.PrivilegeUser); at <= limit; at++ {
-					if at > proto.PrivilegeUser {
+				for at := min(limit, rmcp.PrivilegeUser); at <= limit; at++ {
+					if at > rmcp.PrivilegeUser {
 						if got, err := s.SetPrivilege(l.Ctx, at); err != nil || got != at {
 							t.Errorf("%s: Set Session Privilege Level to %d: %d, %v", what, at, got, err)
 						}
 					}
-					for needs := proto.PrivilegeCallback; needs <= proto.PrivilegeOEM; needs++ {
+					for needs := rmcp.PrivilegeCallback; needs <= rmcp.PrivilegeOEM; needs++ {
 						_, err := s.Command(l.Ctx, probes, uint8(needs))
 						l.wantLevel(fmt.Sprintf("%s: a command of level %d at level %d", what, needs, at), err, at >= needs)
 					}
 					_, err := s.Command(l.Ctx, 0x06, overridden, 0)
 					l.wantLevel(fmt.Sprintf("%s: Get Session Info at level %d", what, at), err, at >= c.info)
 				}
-				if limit == proto.PrivilegeCallback {
-					_, err := s.SetPrivilege(l.Ctx, proto.PrivilegeUser)
+				if limit == rmcp.PrivilegeCallback {
+					_, err := s.SetPrivilege(l.Ctx, rmcp.PrivilegeUser)
 					l.wantLevel(what+": a raise of its level, which needs the level of a user", err, false)
 				}
-				if limit < proto.PrivilegeOEM && limit >= proto.PrivilegeUser {
-					if _, err := s.SetPrivilege(l.Ctx, limit+1); !errors.Is(err, ipmiclient.CompletionError(0x81)) {
+				if limit < rmcp.PrivilegeOEM && limit >= rmcp.PrivilegeUser {
+					if _, err := s.SetPrivilege(l.Ctx, limit+1); !errors.Is(err, rmcptest.CompletionError(0x81)) {
 						t.Errorf("%s: a level above its limit: %v, want 81h", what, err)
 					}
 				}
@@ -197,21 +196,21 @@ func TestIPMIAccounts(t *testing.T) {
 			l.WantRefused("a role of no access, hidden", ipmiReader, rmcp.ErrIntegrity, rakpRefused(rmcp.PayloadRAKP4, 0x10))
 			for _, c := range []struct {
 				of controller.Account
-				at proto.Privilege
-			}{{replayAccount, proto.PrivilegeUser}, {ipmiOperator, proto.PrivilegeOperator},
-				{ipmiAuditor, proto.PrivilegeCallback}} {
+				at rmcp.Privilege
+			}{{replayAccount, rmcp.PrivilegeUser}, {ipmiOperator, rmcp.PrivilegeOperator},
+				{ipmiAuditor, rmcp.PrivilegeCallback}} {
 				s := l.In(c.of)
-				if c.at == proto.PrivilegeOperator {
+				if c.at == rmcp.PrivilegeOperator {
 					if _, err := s.SetPrivilege(l.Ctx, c.at); err != nil {
 						t.Errorf("%s: the channel's level: %v", c.of.RoleID, err)
 					}
-					if _, err := s.SetPrivilege(l.Ctx, c.at+1); !errors.Is(err, ipmiclient.CompletionError(0x81)) {
+					if _, err := s.SetPrivilege(l.Ctx, c.at+1); !errors.Is(err, rmcptest.CompletionError(0x81)) {
 						t.Errorf("%s: a level above the channel's: %v, want 81h", c.of.RoleID, err)
 					}
 				}
 				_, err := s.Command(l.Ctx, 0x06, 0x3d, 0)
-				if may := c.at >= proto.PrivilegeOperator; may && err != nil ||
-					!may && !errors.Is(err, ipmiclient.CompletionError(0xd6)) {
+				if may := c.at >= rmcp.PrivilegeOperator; may && err != nil ||
+					!may && !errors.Is(err, rmcptest.CompletionError(0xd6)) {
 					t.Errorf("%s: a command the family puts at operator, at level %d: %v", c.of.RoleID, c.at, err)
 				}
 			}
@@ -310,7 +309,8 @@ func TestIPMIAccounts(t *testing.T) {
 		wrong := withPassword(ipmiOperator, "not-the-password")
 		r.ReadsAs(t, wrong)
 		r.ReadsAs(t, wrong)
-		if _, err := l.C.Login(l.Ctx, ipmiclient.Login{Role: 0x14, User: ipmiOperator.UserName}); err != nil {
+		login := rmcptest.Login{Suite: cipherSuite(0), Role: 0x14, User: ipmiOperator.UserName}
+		if _, err := l.C.Login(l.Ctx, login); err != nil {
 			t.Fatalf("a login under suite 0: %v", err)
 		}
 		r.ReadsAs(t, wrong)
@@ -323,7 +323,7 @@ func TestIPMIAccounts(t *testing.T) {
 // wantLevel checks that a command ran where it may, and was refused for its level where it may not.
 func (l *lan) wantLevel(what string, err error, may bool) {
 	l.T.Helper()
-	if may && err != nil || !may && !errors.Is(err, ipmiclient.CompletionError(0xd4)) {
+	if may && err != nil || !may && !errors.Is(err, rmcptest.CompletionError(0xd4)) {
 		l.T.Errorf("%s: %v, want it to run %v", what, err, may)
 	}
 }

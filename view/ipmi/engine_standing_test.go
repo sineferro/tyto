@@ -7,14 +7,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/ipmi"
-	"github.com/sineferro/tyto/testing/ipmiclient"
+	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 	view "github.com/sineferro/tyto/view/ipmi"
 )
 
 func TestStanding(t *testing.T) {
 	// raised is a rig with a session of root's at the level of an administrator, and one of oper's.
-	raised := func(t *testing.T) (*rig, *ipmiclient.Client, *ipmiclient.Session, *ipmiclient.Session) {
+	raised := func(t *testing.T) (*rig, *rmcptest.Client, *rmcptest.Session, *rmcptest.Session) {
 		t.Helper()
 		r := serving(t, view.Config{})
 		c := r.console(1)
@@ -24,7 +24,7 @@ func TestStanding(t *testing.T) {
 		}
 		return r, c, s, other
 	}
-	limited := func(r *rig, name string, level ipmi.Privilege) { r.users.limit(name, level) }
+	limited := func(r *rig, name string, level rmcp.Privilege) { r.users.limit(name, level) }
 	t.Run("a session whose user stands no more ends at the next datagram, whoever sends it", func(t *testing.T) {
 		r, _, s, other := raised(t)
 		r.users.access["root"] = view.AccessDisabled
@@ -32,7 +32,7 @@ func TestStanding(t *testing.T) {
 		r.holds(1, 0)
 		delete(r.users.access, "root")
 		_, err := s.Command(r.ctx, probes, uint8(callback))
-		wantErr(t, "a command in a session that has ended", err, ipmiclient.ErrSilent)
+		wantErr(t, "a command in a session that has ended", err, rmcptest.ErrSilent)
 	})
 	t.Run("the place of a session that ends is free for the login under way", func(t *testing.T) {
 		r := serving(t, view.Config{Sessions: 1})
@@ -119,7 +119,7 @@ func TestRan(t *testing.T) {
 	}
 	r.engine.End()
 	_, err := s.Command(r.ctx, probes, uint8(callback))
-	wantErr(t, "a command of a session that has ended", err, ipmiclient.ErrSilent)
+	wantErr(t, "a command of a session that has ended", err, rmcptest.ErrSilent)
 	if len(ran) != 5 {
 		t.Errorf("a datagram that is dropped is told of as %+v", ran[5:])
 	}

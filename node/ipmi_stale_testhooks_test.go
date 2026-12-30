@@ -11,12 +11,12 @@ import (
 	"testing"
 	"time"
 
-	proto "github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/testing/ipmiclient"
 	surf "github.com/sineferro/tyto/view/life"
 )
 
@@ -194,7 +194,7 @@ func ipmiStatesByTrigger(t *testing.T) {
 		_, err := l.Login(replayAccount)
 		return err
 	})
-	if err != ipmiclient.ErrSilent {
+	if err != rmcptest.ErrSilent {
 		t.Errorf("the login past the load of sessions: %v, want no answer", err)
 	}
 	wantIPMI(t, r.n, "past the load of sessions", "stuck", "trigger", 1)
@@ -219,7 +219,7 @@ func ipmiCrashByTrigger(t *testing.T) {
 		_, err := s.Command(l.Ctx, 6, sessionInfo, 0)
 		return err
 	})
-	if err != ipmiclient.ErrSilent {
+	if err != rmcptest.ErrSilent {
 		t.Errorf("the second: %v, want no answer", err)
 	}
 	wantIPMI(t, r.n, "past the load", "crashed", "trigger", 0)
@@ -245,8 +245,8 @@ func ipmiStale(t *testing.T) {
 	kept := controller.Account{UserName: "kept", Password: "kept-pw-0123", RoleID: "Operator"}
 	made := controller.Account{UserName: "made", Password: "made-pw-0123", RoleID: "Operator"}
 	r.Enrolled(t, kept)
-	s := l.As(replayAccount, proto.PrivilegeOperator)
-	admin := l.As(replayAccount, proto.PrivilegeAdministrator)
+	s := l.As(replayAccount, rmcp.PrivilegeOperator)
+	admin := l.As(replayAccount, rmcp.PrivilegeAdministrator)
 	name := func(id uint8) string {
 		t.Helper()
 		return string(bytes.TrimRight(l.Runs("a name", admin, 0, getUserName, id), "\x00"))
@@ -295,7 +295,7 @@ func ipmiStale(t *testing.T) {
 func ipmiStaleLimit(t *testing.T) {
 	r := modelServed(t, levelRig(t, "surface", ipmiWithLife))
 	l := lanOf(t, r)
-	admin, other := l.As(replayAccount, proto.PrivilegeAdministrator), l.As(replayAccount, proto.PrivilegeAdministrator)
+	admin, other := l.As(replayAccount, rmcp.PrivilegeAdministrator), l.As(replayAccount, rmcp.PrivilegeAdministrator)
 	shows := func(what string, active, kept byte) {
 		t.Helper()
 		for which, want := range map[byte]byte{0x80: active, 0x40: kept} {
@@ -308,20 +308,20 @@ func ipmiStaleLimit(t *testing.T) {
 	l.Runs("a limit in force lowered", admin, 0, setChannelAccess, 1, 0, 0x83)
 	l.Runs("a limit kept", admin, 0, setChannelAccess, 1, 0, 0x42)
 	shows("stale", 4, 4)
-	for what, s := range map[string]*ipmiclient.Session{"that wrote": admin, "beside it": other,
-		"opened since": l.As(replayAccount, proto.PrivilegeAdministrator)} {
-		if got := l.Level(s); got != proto.PrivilegeAdministrator {
+	for what, s := range map[string]*rmcptest.Session{"that wrote": admin, "beside it": other,
+		"opened since": l.As(replayAccount, rmcp.PrivilegeAdministrator)} {
+		if got := l.Level(s); got != rmcp.PrivilegeAdministrator {
 			t.Errorf("stale: the session %s is at level %d, want 4", what, got)
 		}
 	}
 	ipmiSet(t, r.n, "up", 204)
 	shows("up", 3, 2)
-	for what, s := range map[string]*ipmiclient.Session{"that wrote": admin, "beside it": other,
+	for what, s := range map[string]*rmcptest.Session{"that wrote": admin, "beside it": other,
 		"opened since": l.In(replayAccount)} {
-		if got := l.Level(s); got > proto.PrivilegeOperator {
+		if got := l.Level(s); got > rmcp.PrivilegeOperator {
 			t.Errorf("up: the session %s is at level %d, want 3 at most", what, got)
 		}
-		if _, err := s.SetPrivilege(l.Ctx, proto.PrivilegeAdministrator); !errors.Is(err, ipmiclient.CompletionError(0x81)) {
+		if _, err := s.SetPrivilege(l.Ctx, rmcp.PrivilegeAdministrator); !errors.Is(err, rmcptest.CompletionError(0x81)) {
 			t.Errorf("up: the session %s raised: %v, want the code 0x81", what, err)
 		}
 	}
@@ -340,7 +340,7 @@ func TestIPMITriggeringRequest(t *testing.T) {
 		_, err := s.Command(l.Ctx, 6, sessionInfo, 0)
 		return err
 	})
-	if err != ipmiclient.ErrSilent {
+	if err != rmcptest.ErrSilent {
 		t.Errorf("the second: %v, want no answer", err)
 	}
 	l.wantSilent("stuck", s)

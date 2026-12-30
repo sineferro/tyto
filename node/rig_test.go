@@ -9,7 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/api/endpoint"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/start/importer"
 	"github.com/sineferro/roost/testing/fixtures"
@@ -18,7 +19,6 @@ import (
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/ingest/recorded"
 	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/operator"
 )
 
 // rig is what a test holds of a node before its start is resolved.
@@ -36,12 +36,13 @@ type rig struct {
 
 // config is the node's own settings.
 func (c rig) config() Config {
-	cfg := Config{RedfishAddr: c.RedfishAddr, AdminAddr: c.AdminAddr, IPMIAddr: testkit.Loopback(),
-		AdminToken: c.AdminToken, Seed: c.Seed, Accounts: c.Accounts, Generated: c.Generated,
+	cfg := Config{RedfishAddr: c.RedfishAddr,
+		Admin: endpoint.Config{Address: c.AdminAddr, Token: c.AdminToken}, IPMIAddr: testkit.Loopback(),
+		Seed: c.Seed, Accounts: c.Accounts, Generated: c.Generated,
 		Index: c.Index, Level: c.Level, Host: c.Host, HostProgram: c.HostProgram, Emulate: c.Emulate,
 		EmulateHMC: c.EmulateHMC, Place: c.Place, PinWrites: c.PinWrites, GraphQL: c.GraphQL}
 	if len(c.Readers) > 0 {
-		cfg.Tokens = func() operator.Tokens { return operator.Tokens{Admin: c.AdminToken, Readers: c.Readers} }
+		cfg.Admin.ReadToken = c.Readers[0]
 	}
 	if c.view != nil {
 		cfg.view = recorded.New(c.view)

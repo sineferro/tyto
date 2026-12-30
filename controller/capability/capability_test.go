@@ -12,11 +12,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/platform/statekey"
-	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/capability"
 	"github.com/sineferro/tyto/machine"
@@ -380,8 +380,8 @@ func TestActionDispatch(t *testing.T) {
 	}
 }
 
-// A reset is the reset capability's action: its ResetType is judged against what the system advertises, and does
-// the act the set gives it over the DMTF defaults.
+// A reset is the reset capability's action: its ResetType, which the controller has judged, does the act the set gives it over
+// the DMTF defaults.
 func TestReset(t *testing.T) {
 	reset := func(s *capability.Set, rt string) controller.ActionOutcome {
 		return s.Action(resetAt, []controller.Property{prop("/ResetType", `"`+rt+`"`)}, nil)
@@ -414,30 +414,10 @@ func TestReset(t *testing.T) {
 			t.Errorf("dc-cycle-forced = %+v, want %+v", got.Act, want)
 		}
 	})
-	t.Run("a type the system does not advertise, one not a string, or a body not one type is refused", func(t *testing.T) {
-		s := built(t, over(capture()), full())
-		for _, c := range []struct {
-			name  string
-			props []controller.Property
-			want  controller.Verdict
-		}{
-			{"a type not advertised", []controller.Property{prop("/ResetType", `"Bogus"`)}, controller.NotInList},
-			{"a type not a string", []controller.Property{prop("/ResetType", `7`)}, controller.TypeError},
-			{"no type", nil, controller.Malformed},
-			{"another property", []controller.Property{prop("/Other", `"On"`)}, controller.Malformed},
-			{"two properties", []controller.Property{prop("/ResetType", `"On"`), prop("/Other", `1`)}, controller.Malformed},
-		} {
-			if got := s.Action(resetAt, c.props, nil); got.Verdict != c.want || got.Act != nil {
-				t.Errorf("%s = %+v; want %v and no act", c.name, got, c.want)
-			}
-		}
-	})
-	t.Run("a set without the capability leaves a reset to the controller's unsupported answer", func(t *testing.T) {
-		caps := full()
-		caps.Reset = nil
-		got := built(t, over(capture()), caps).Action(resetAt, []controller.Property{prop("/ResetType", `"On"`)}, nil)
-		if got.Verdict != controller.Unjudged {
-			t.Errorf("a reset with the capability off = %+v", got)
+	t.Run("a type with no act is left to the controller's unsupported answer", func(t *testing.T) {
+		got := reset(built(t, over(capture()), full()), "FullPowerCycle")
+		if got.Verdict != controller.Unjudged || got.Act != nil {
+			t.Errorf("FullPowerCycle = %+v; want it left", got)
 		}
 	})
 	t.Run("an action that is no system's reset is not the capability's", func(t *testing.T) {
@@ -449,28 +429,20 @@ func TestReset(t *testing.T) {
 	})
 }
 
-// A password change keeps the account's sessions only where the set names the capability for it.
-func TestPasswordKeepsSessions(t *testing.T) {
-	caps := full()
-	caps.PasswordKeepsSessions = &platform.PasswordKeepsSessions{}
-	if w := built(t, over(capture()), caps).Writes(controller.Writes{}); !w.KeepSessions {
-		t.Error("a set naming password-keeps-sessions writes without it")
-	}
-	if w := built(t, over(capture()), full()).Writes(controller.Writes{}); w.KeepSessions {
-		t.Error("a set not naming password-keeps-sessions keeps the sessions")
-	}
-}
-
-// A clean reset keeps the sessions only where the set names the capability for it.
-func TestResetKeepsSessions(t *testing.T) {
-	caps := full()
-	caps.ResetKeepsSessions = &platform.ResetKeepsSessions{}
-	if w := built(t, over(capture()), caps).Writes(controller.Writes{}); !w.ResetKeepsSessions || w.KeepSessions {
-		t.Errorf("a set naming reset-keeps-sessions writes %v for a reset and %v for a password, want it alone",
-			w.ResetKeepsSessions, w.KeepSessions)
-	}
-	if w := built(t, over(capture()), full()).Writes(controller.Writes{}); w.ResetKeepsSessions {
-		t.Error("a set not naming reset-keeps-sessions keeps the sessions across a reset")
+// The sessions outlast a password change, or a clean reset, only where the set names the capability for it, each for itself.
+func TestKeepsSessions(t *testing.T) {
+	password, reset := &platform.PasswordKeepsSessions{}, &platform.ResetKeepsSessions{}
+	for _, c := range []struct {
+		password *platform.PasswordKeepsSessions
+		reset    *platform.ResetKeepsSessions
+	}{{nil, nil}, {password, nil}, {nil, reset}} {
+		caps := full()
+		caps.PasswordKeepsSessions, caps.ResetKeepsSessions = c.password, c.reset
+		w := built(t, over(capture()), caps).Writes(controller.Writes{})
+		if w.KeepSessions != (c.password != nil) || w.ResetKeepsSessions != (c.reset != nil) {
+			t.Errorf("a set naming %+v keeps the sessions of a password change %v, of a reset %v", c, w.KeepSessions,
+				w.ResetKeepsSessions)
+		}
 	}
 }
 
@@ -521,6 +493,11 @@ func TestOverrideAndOrder(t *testing.T) {
 		shown["/Boot/BootSourceOverrideTarget"] != `"Cd"` || shown["/Boot/BootSourceOverrideEnabled"] != `"Disabled"` {
 		t.Errorf("shown %v, want the machine's order and target, the override disabled", shown)
 	}
+	unpowered := machinetest.New(clock.NewDriven(time.Unix(0, 0)), map[statekey.Key]machine.Value{
+		statekey.Region("host", statekey.BootTarget): {Text: "Cd", Validity: machine.Unpowered}}).View()
+	if shown := shownAt(s, sysAt, unpowered); shown["/Boot/BootSourceOverrideTarget"] == `"Cd"` {
+		t.Errorf("shown %v, want no target that the machine cannot vouch for", shown)
+	}
 	ordered := built(t, over(capture()), platform.Capabilities{BootOrder: &platform.BootOrder{}})
 	if props := ordered.Properties(); len(props) != 1 || props[controller.Place{Path: sysAt, Pointer: "/Boot/BootOrder"}].Class !=
 		controller.WriteBound {
@@ -529,8 +506,10 @@ func TestOverrideAndOrder(t *testing.T) {
 }
 
 // What a one-time override's target shows once a boot took it: none by default, the target the boot took where the
-// capability keeps it or the capture lists no none, and a write of Once alone then arms that target.
+// capability keeps it or the capture lists no none, and a write of Once alone then arms that target. A set that states none
+// where the capture lists no none states what never happens, and remarks on it.
 func TestTargetAfterOnce(t *testing.T) {
+	const allowed = `"BootSourceOverrideTarget@Redfish.AllowableValues":`
 	boot := func(listed string) neutral {
 		src := capture()
 		src[sysAt] = strings.Replace(src[sysAt], `"Boot":{`, `"Boot":{"BootNext":"B1",`+listed, 1)
@@ -540,25 +519,28 @@ func TestTargetAfterOnce(t *testing.T) {
 	spent := snapOf(map[statekey.Key]string{statekey.Region("host", statekey.BootConsumed): "Cd"})
 	once := []controller.Property{prop("/Boot/BootSourceOverrideEnabled", `"Once"`)}
 	for _, c := range []struct {
-		name   string
-		src    neutral
-		after  string
-		target string
+		name    string
+		src     neutral
+		after   string
+		target  string
+		remarks int
 	}{
-		{"by default", boot(""), "", `"None"`},
-		{"none, with none listed", boot(`"BootSourceOverrideTarget@Redfish.AllowableValues":["None","Cd"],`), "none", `"None"`},
-		{"none, with no list", boot(""), "none", `"None"`},
-		{"keep", boot(""), "keep", `"Cd"`},
-		{"keep, with none listed", boot(`"BootSourceOverrideTarget@Redfish.AllowableValues":["None","Cd"],`), "keep", `"Cd"`},
-		{"the default, with a list that lacks none", boot(`"BootSourceOverrideTarget@Redfish.AllowableValues":["Pxe","Cd"],`),
-			"", `"Cd"`},
-		{"none, with a list that lacks none", boot(`"BootSourceOverrideTarget@Redfish.AllowableValues":["Pxe","Cd"],`),
-			"none", `"Cd"`},
-		{"none, with a null list", boot(`"BootSourceOverrideTarget@Redfish.AllowableValues":null,`), "none", `"None"`},
-		{"none, with a malformed list", boot(`"BootSourceOverrideTarget@Redfish.AllowableValues":["Pxe",1],`), "none", `"None"`},
-		{"none, with a string for a list", boot(`"BootSourceOverrideTarget@Redfish.AllowableValues":"Pxe",`), "none", `"None"`},
-		{"none, with an empty list", boot(`"BootSourceOverrideTarget@Redfish.AllowableValues":[],`), "none", `"Cd"`},
-		{"the default, with an empty list", boot(`"BootSourceOverrideTarget@Redfish.AllowableValues":[],`), "", `"Cd"`},
+		{"by default", boot(""), "", `"None"`, 0},
+		{"none, with none listed", boot(allowed + `["None","Cd"],`), "none", `"None"`, 0},
+		{"none, with no list", boot(""), "none", `"None"`, 0},
+		{"keep", boot(""), "keep", `"Cd"`, 0},
+		{"keep, with none listed", boot(allowed + `["None","Cd"],`), "keep", `"Cd"`, 0},
+		{"the default, with a list that lacks none", boot(allowed + `["Pxe","Cd"],`),
+			"", `"Cd"`, 0},
+		{"none, with a list that lacks none", boot(allowed + `["Pxe","Cd"],`),
+			"none", `"Cd"`, 1},
+		{"none, with a null list", boot(allowed + `null,`), "none", `"None"`, 0},
+		{"none, with a malformed list", boot(allowed + `["Pxe",1],`), "none", `"None"`, 0},
+		{"none, with a string for a list", boot(allowed + `"Pxe",`), "none", `"None"`, 0},
+		{"none, with an empty list", boot(allowed + `[],`), "none", `"Cd"`, 1},
+		{"the default, with an empty list", boot(allowed + `[],`), "", `"Cd"`, 0},
+		{"keep, with a list that lacks none", boot(allowed + `["Pxe","Cd"],`),
+			"keep", `"Cd"`, 0},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := built(t, over(c.src), platform.Capabilities{BootOverride: &platform.BootOverride{TargetAfterOnce: c.after}})
@@ -571,33 +553,6 @@ func TestTargetAfterOnce(t *testing.T) {
 			if !ok || arms.Target != strings.Trim(c.target, `"`) || arms.Disabled || arms.Continuous {
 				t.Errorf("a write of Once alone acts %+v, want it to arm the target shown", arms)
 			}
-
-		})
-	}
-}
-
-// A set that states none for the target after a one-time boot on a capture that lists no none states what never
-// happens, and the set remarks on it; stating it where it holds, or leaving it out, is no remark.
-func TestTargetAfterOnceRemark(t *testing.T) {
-	const allowed = `"BootSourceOverrideTarget@Redfish.AllowableValues":`
-	for _, c := range []struct {
-		name, list, after string
-		remarks           int
-	}{
-		{"none, with a list that lacks none", `["Pxe","Cd"]`, "none", 1},
-		{"none, with an empty list", `[]`, "none", 1},
-		{"none, with none listed", `["None","Cd"]`, "none", 0},
-		{"none, with no list", ``, "none", 0},
-		{"none, with a null list", `null`, "none", 0},
-		{"the default, with a list that lacks none", `["Pxe","Cd"]`, "", 0},
-		{"keep, with a list that lacks none", `["Pxe","Cd"]`, "keep", 0},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			src := capture()
-			if c.list != "" {
-				src[sysAt] = strings.Replace(src[sysAt], `"Boot":{`, `"Boot":{`+allowed+c.list+`,`, 1)
-			}
-			s := built(t, over(src), platform.Capabilities{BootOverride: &platform.BootOverride{TargetAfterOnce: c.after}})
 			if got := s.Remarks(); len(got) != c.remarks {
 				t.Errorf("Remarks = %q, want %d", got, c.remarks)
 			}
@@ -749,6 +704,8 @@ func TestMirroredBootOrderOfSomeEntries(t *testing.T) {
 			`["Disk:Two","Net:Card","Shell"]`, `["B2","B1"]`},
 		{"the rest as shown", `,"BootOrder":["B1","B2"]`, `["Net:Card","Shell","Disk:Two"]`, `["B2","B1"]`, `["Net:Card"]`,
 			`["Net:Card","Disk:Two","Shell"]`, `["B1","B2"]`},
+		{"an entry with no device", `,"BootOrder":["B1","B2"]`, `["Net:Card","Disk:Two","Cd:"]`, ``, `["Cd:","Disk:Two"]`,
+			`["Cd:","Disk:Two","Net:Card"]`, `["B2","B1"]`},
 		{"one that holds an option twice", `,"BootOrder":["B1","B2","B2"]`, `["Disk:Two","Net:Card","Shell"]`, ``, `["Net:Card"]`,
 			`["Net:Card","Disk:Two","Shell"]`, `["B1","B2"]`},
 	} {
@@ -773,45 +730,6 @@ func TestMirroredBootOrderOfSomeEntries(t *testing.T) {
 			}
 		})
 	}
-}
-
-// The staged settings' switches, each in both positions: a write of the current settings staged or refused; the
-// settings object showing the changes alone or every attribute; and the changes applied at the next POST or at once.
-func TestStagedSwitches(t *testing.T) {
-	with := func(s platform.StagedSettings) *capability.Set {
-		caps := full()
-		caps.StagedSettings = &s
-		return built(t, over(capture()), caps)
-	}
-	attr := controller.Place{Path: biosAt, Pointer: "/Attributes/Mode"}
-	t.Run("livePatch", func(t *testing.T) {
-		stage, refuse := with(platform.StagedSettings{LivePatch: "stage"}), with(platform.StagedSettings{LivePatch: "refuse"})
-		if !maps.Equal(stage.Settings(), map[string]string{biosAt: pendingAt}) || stage.Properties()[attr].ReadOnly {
-			t.Errorf("staged: settings %v, the current %+v; want writes staged", stage.Settings(), stage.Properties()[attr])
-		}
-		if refuse.Settings() != nil || !refuse.Properties()[attr].ReadOnly {
-			t.Errorf("refused: settings %v, the current %+v; want it read-only", refuse.Settings(), refuse.Properties()[attr])
-		}
-	})
-	t.Run("copy", func(t *testing.T) {
-		snap := snapOf(map[statekey.Key]string{statekey.Staged("host", "Count"): "7", statekey.Setting("host", "Flag"): "false"})
-		if got := shownAt(with(platform.StagedSettings{Copy: "delta"}), pendingAt, snap); got["/Attributes"] != `{"Count":7}` {
-			t.Errorf("a delta shows %v, want the change alone", got)
-		}
-		want := `{"Mode":"Fast","Count":7,"Ratio":1.5,"Flag":false,"Label":"x","Opt":null}`
-		if got := shownAt(with(platform.StagedSettings{Copy: "full"}), pendingAt, snap); got["/Attributes"] != want {
-			t.Errorf("a full copy shows %v, want %s", got, want)
-		}
-	})
-	t.Run("applyOn", func(t *testing.T) {
-		write := []controller.Property{prop("/Attributes/Count", `"8"`)}
-		for apply, now := range map[string]bool{"next-post": false, "immediate": true} {
-			got, ok := with(platform.StagedSettings{ApplyOn: apply}).Act(pendingAt, write, nil).(machine.Stage)
-			if !ok || got.Now != now || got.Settings["Count"] != "8" {
-				t.Errorf("%s acts %+v, want the count staged, now %v", apply, got, now)
-			}
-		}
-	})
 }
 
 // The staged settings judge each attribute by its enumeration, else its captured kind; they show the current
@@ -875,7 +793,9 @@ func TestStoredSettings(t *testing.T) {
 		t.Errorf("stored %q, want %q", got, want)
 	}
 	if rows := s.Sourced(); !slices.ContainsFunc(rows, func(r profile.Sourced) bool {
-		return r.Name == "CTL settings stored" && r.Value == "Log: every property but annotations and identity, stored as written"
+		return r.Name == "CTL settings stored" &&
+			r.Value == "Log: every property but annotations, identity and what the DMTF has "+
+				"read-only, stored as written"
 	}) {
 		t.Errorf("rows %+v, want the log listed", rows)
 	}
@@ -930,6 +850,19 @@ func TestPostCode(t *testing.T) {
 	if !has(profile.Sourced{Name: "post code while off", Value: "00", From: profile.Provisional}) ||
 		!has(profile.Sourced{Name: "post codes through POST", Value: []string{"I1", "I2"}, From: profile.Provisional}) {
 		t.Errorf("rows %+v, want the off and initialisation codes", rows)
+	}
+}
+
+// The manager that a reset restarts is the first that advertises one, not the first there is.
+func TestResetManager(t *testing.T) {
+	const plain, resets, later = "/redfish/v1/Managers/plain", "/redfish/v1/Managers/resets", "/redfish/v1/Managers/later"
+	src := neutral{plain: `{"Actions":{}}`, resets: `{"Actions":{"#Manager.Reset":{}}}`}
+	src[later] = src[resets]
+	if got := capability.ResetManager(src, []string{plain, "/none", resets, later}); got != resets {
+		t.Errorf("of four managers %q is reset, want %q", got, resets)
+	}
+	if got := capability.ResetManager(src, []string{plain}); got != "" {
+		t.Errorf("a manager that advertises no reset is reset: %q", got)
 	}
 }
 

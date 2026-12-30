@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/clock/clocktest"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
@@ -52,7 +53,7 @@ const clockStep = time.Second
 type emuNode struct {
 	n    *Node
 	p    *qemutest.Program
-	clk  *emutest.Spy
+	clk  *clocktest.Spy
 	stop func()
 	// polls gets a value as the readiness poll of an emulated HMC waits for its next try, where hmcUp served the node.
 	polls chan struct{}
@@ -155,7 +156,7 @@ func emuRig(t *testing.T, listed bool, more ...machines.Change) (rig, *qemutest.
 // no emulator at all fails the test at once.
 func emuServed(t *testing.T, cfg rig, p *qemutest.Program) *emuNode {
 	t.Helper()
-	clk := emutest.NewSpy(epoch)
+	clk := clocktest.NewSpy(epoch)
 	n, err := cfg.New(t, clk)
 	if err != nil {
 		t.Fatal(err)
@@ -224,7 +225,7 @@ func hmcRig(t *testing.T, bmc bool, more ...machines.Change) (rig, *qemutest.Pro
 // hmcUp serves the node of cfg and gives the processes it runs, by the controller whose directory each was started in.
 func hmcUp(t *testing.T, cfg rig, p *qemutest.Program, count int) (*emuNode, map[string]*qemutest.Proc) {
 	t.Helper()
-	clk := emutest.NewSpy(epoch)
+	clk := clocktest.NewSpy(epoch)
 	n, err := cfg.New(t, clk)
 	if err != nil {
 		t.Fatal(err)

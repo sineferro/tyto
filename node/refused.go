@@ -70,6 +70,7 @@ func (e *emulatedBMC) refuse(b *operator.Backend) {
 		b.IPMILog = func() ([]controller.IPMILogEntry, error) { return nil, errEmulatedSimulated }
 	}
 	b.Restore = func([]byte) error { return errEmulatedSimulated }
+	b.RestoreCheck = b.Restore
 	if b.Level != nil {
 		b.Level = func(string) error { return errEmulatedSimulated }
 	}
@@ -102,6 +103,7 @@ func (t connectionFaults) Add(f fault.Fault) (fault.Listed, error) {
 func refuseSimulatedHMC(b *operator.Backend) {
 	b.Snapshot = func() ([]byte, error) { return nil, errHMCEmulated }
 	b.Restore = func([]byte) error { return errHMCEmulated }
+	b.RestoreCheck = b.Restore
 	if b.Level != nil {
 		b.Level = func(string) error { return errHMCEmulated }
 	}
@@ -110,6 +112,10 @@ func refuseSimulatedHMC(b *operator.Backend) {
 	b.Unpin = func(t pins.Target) error { return unlessHMC(t.Controller, func() error { return unpin(t) }) }
 	b.ApplyFails = func(id, m string) error { return unlessHMC(id, func() error { return fails(id, m) }) }
 	b.Desync = hmcDesyncs{b.Desync}
+	u := *b.Updates
+	u.Refusals = hmcArmed[update.Arming]{u.Refusals, func(a update.Arming) string { return a.Controller }}
+	u.Stalls = hmcArmed[update.Stalling]{u.Stalls, func(s update.Stalling) string { return s.Controller }}
+	b.Updates = &u
 }
 
 // unlessHMC is do's error, or the refusal where id is the emulated HMC.
@@ -127,6 +133,17 @@ func (d hmcDesyncs) Arm(id string, a belief.Arm) (int, error) {
 		return 0, errHMCEmulated
 	}
 	return d.Desyncs.Arm(id, a)
+}
+
+// hmcArmed is a table whose entries may name a controller, as of gives it, and takes none that names the emulated HMC.
+type hmcArmed[A any] struct {
+	operator.Armed[A]
+	of func(A) string
+}
+
+func (t hmcArmed[A]) Arm(a A) (id int, err error) {
+	err = unlessHMC(t.of(a), func() error { id, err = t.Armed.Arm(a); return err })
+	return id, err
 }
 
 type refusedDesyncs struct{ operator.Desyncs }

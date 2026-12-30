@@ -9,13 +9,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/fixtures"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/internal/nodeclock"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/machinetest"
 	"github.com/sineferro/tyto/node/nodetest"
@@ -86,7 +85,7 @@ func TestCrashHaltsItsOwnReports(t *testing.T) {
 	}
 	near := &relay{id: nearID, rep: reports("n", "near.q")}
 	far := &relay{id: farID, rep: reports("f", "far.q")}
-	n := &Node{clk: nodeclock.NewScaled(clk), life: &life{relays: map[answerer.ID]*relay{nearID: near, farID: far}}}
+	n := &Node{clk: clock.NewScaled(clk), life: &life{relays: map[answerer.ID]*relay{nearID: near, farID: far}}}
 	near.n, far.n = n, n
 	near.crashed(nil)
 	for i := 1; i <= 3; i++ {
@@ -108,6 +107,7 @@ func TestCrashHaltsItsOwnReports(t *testing.T) {
 
 // A node bound alone under its number is that node to all that tells nodes apart, on the addresses it was given.
 func TestFirstReplica(t *testing.T) {
+	t.Parallel()
 	cfg := identified(t, machines.Named(t, "counted"))
 	cfg.Seed = []byte("seed")
 	bound := func(first, count int) *Node {

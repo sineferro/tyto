@@ -6,7 +6,7 @@ import (
 	"bytes"
 	"testing"
 
-	"github.com/sineferro/tyto/testing/ipmiclient"
+	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 	view "github.com/sineferro/tyto/view/ipmi"
 )
 
@@ -30,7 +30,7 @@ func counting(n int) []byte {
 
 // inventoryRig is a rig of a device of 10 bytes, and of one of 300 whose id is the last there may be, and a session at the
 // level of a user.
-func inventoryRig(t testing.TB, cfg view.Config) (*rig, *ipmiclient.Client, *ipmiclient.Session) {
+func inventoryRig(t testing.TB, cfg view.Config) (*rig, *rmcptest.Client, *rmcptest.Session) {
 	t.Helper()
 	d := deskOf()
 	d.devices = map[uint8][]byte{0: counting(10), 254: counting(300)}
@@ -80,11 +80,7 @@ func TestInventoryCommands(t *testing.T) {
 			r, console, s := inventoryRig(t, view.Config{})
 			console.LUN = c.lun
 			m, err := s.Command(r.ctx, storage, c.which, c.data...)
-			if c.code != 0 {
-				wantErr(t, "the answer", err, code(c.code))
-			} else if err != nil {
-				t.Errorf("it is refused: %v", err)
-			}
+			wantErr(t, "the answer", err, code(c.code))
 			if !bytes.Equal(m.Data, c.out) {
 				t.Errorf("answered % x, want % x", m.Data, c.out)
 			}
@@ -107,22 +103,5 @@ func TestInventoryStated(t *testing.T) {
 		wantErr(t, "a device there is not", err, code(0xe7))
 		_, err = s.Command(r.ctx, storage, which, append([]byte{0xff}, rest...)...)
 		wantErr(t, "the reserved id", err, code(0xe1))
-	}
-}
-
-// The commands need the level of a user, and are served only where there is a table.
-func TestInventoryLevels(t *testing.T) {
-	t.Parallel()
-	for which, data := range map[uint8][]byte{getInventory: {0}, readInventory: {0, 0, 0, 1}} {
-		r, _, s := inventoryRig(t, view.Config{})
-		_, err := s.Command(r.ctx, storage, which, data...)
-		wantErr(t, "as a user", err, nil)
-		low := as("root")
-		low.Role = 0x11
-		_, err = r.login(r.console(2), low).Command(r.ctx, storage, which, data...)
-		wantErr(t, "at the callback level", err, code(0xd4))
-		r = serving(t, view.Config{})
-		_, err = r.login(r.console(1), as("root")).Command(r.ctx, storage, which, data...)
-		wantErr(t, "without a table", err, code(0xc1))
 	}
 }

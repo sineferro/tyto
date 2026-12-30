@@ -15,9 +15,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/roost/wire"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/controllertest"
 )
@@ -98,28 +97,7 @@ func (r *recorded) wasClosed() bool {
 	}
 }
 
-// startedWith runs serve on ln until the test ends, and checks it returned nil.
-func startedWith(t *testing.T, c Controller, ln net.Listener, clk clock.Clock, lim Limits) string {
-	t.Helper()
-	cert, err := Certificate(epoch)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() {
-		done <- serve(ctx, ln, cert, c, nil, nil, clk, lim, func() { t.Error("a connection's answer panicked") })
-	}()
-	t.Cleanup(func() {
-		cancel()
-		if err := <-done; err != nil {
-			t.Errorf("Serve returned %v after its context ended, want nil", err)
-		}
-	})
-	return ln.Addr().String()
-}
-
-// serving runs the exported Serve on ln with lim until the test ends, and checks it returned nil.
+// serving runs Serve on ln until the test ends, and checks it returned nil.
 func serving(t *testing.T, ln net.Listener, c Controller, lim Limits) string {
 	t.Helper()
 	cert, err := Certificate(epoch)
@@ -128,7 +106,9 @@ func serving(t *testing.T, ln net.Listener, c Controller, lim Limits) string {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- Serve(ctx, ln, cert, c, nil, nil, lim, func() {}) }()
+	go func() {
+		done <- Serve(ctx, ln, cert, c, nil, nil, lim, func() { t.Error("a connection's answer panicked") })
+	}()
 	t.Cleanup(func() {
 		cancel()
 		if err := <-done; err != nil {
@@ -141,7 +121,7 @@ func serving(t *testing.T, ln net.Listener, c Controller, lim Limits) string {
 // started serves c with the shipped limits.
 func started(t *testing.T, c Controller) string {
 	t.Helper()
-	return startedWith(t, c, listening(t), clock.NewDriven(epoch), defaults)
+	return serving(t, listening(t), c, defaults)
 }
 
 func tlsDial(t *testing.T, addr string) *tls.Conn {

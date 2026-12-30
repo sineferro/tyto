@@ -10,16 +10,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/clock"
+	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/clock/clocktest"
+	"github.com/sineferro/libhootl/qemu/devices/espi"
+	"github.com/sineferro/libhootl/testing/await"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/emulated"
-	"github.com/sineferro/tyto/emulated/emutest"
-	"github.com/sineferro/tyto/emulated/espi"
 	"github.com/sineferro/tyto/machine"
 )
-
-const failsafe = 30 * time.Second
 
 // computerOf is a machine of one computer, which is on, until the test ends.
 func computerOf(t *testing.T) Machine {
@@ -83,11 +82,7 @@ func TestWiresReached(t *testing.T) {
 	}
 	ends := func(what string, done <-chan struct{}) {
 		t.Helper()
-		select {
-		case <-done:
-		case <-time.After(failsafe):
-			t.Fatalf("%s: the wait did not end", what)
-		}
+		await.Within(t, done, what+": the end of the wait")
 	}
 	over := func(mo Machine, seq uint64) <-chan struct{} { done, _ := reached(mo, seq); return done }
 	var snap bytes.Buffer
@@ -115,11 +110,7 @@ func TestWiresReached(t *testing.T) {
 	early, waits := reached(second, second.View().Seq())
 	late, too := reached(first, first.View().Seq()+1) // which the machine stops before
 	for _, began := range []<-chan struct{}{waits, too} {
-		select {
-		case <-began:
-		case <-time.After(failsafe):
-			t.Fatal("a wait for what the wires were not set to never began")
-		}
+		await.Within(t, began, "a wait for what the wires are not set to")
 	}
 	now.Store(&second)
 	first.Stop()
@@ -130,16 +121,19 @@ func TestWiresReached(t *testing.T) {
 	ends("reset after it", over(second, second.View().Seq()))
 }
 
-// What the machine did in batches that it has no more shows as one reset, where there was one, and else as nothing.
+// What the machine did in batches that it has no more shows as one reset, where there was one, and as one power cycle, where
+// there was one.
 func TestWiresAfterLostBatches(t *testing.T) {
 	reset := machine.Reset{Target: "host", Class: machine.HostReset}
+	cycle := machine.Reset{Target: "host", Class: machine.DCCycle}
+	card := func(health string) machine.Act { return machine.Condition{Component: "card", Health: health} }
 	for name, c := range map[string]struct {
-		acts   []machine.Act
-		resets uint64
+		acts           []machine.Act
+		resets, cycles uint64
 	}{
-		"resets": {[]machine.Act{reset, reset, reset}, 1},
-		"other events": {[]machine.Act{machine.Condition{Component: "card", Health: statekey.HealthWarning},
-			machine.Condition{Component: "card", Health: statekey.HealthOK}}, 0},
+		"resets":                         {[]machine.Act{reset, reset, reset}, 1, 0},
+		"a power cycle, and then others": {[]machine.Act{cycle, reset, card(statekey.HealthWarning)}, 1, 1},
+		"other events":                   {[]machine.Act{card(statekey.HealthWarning), card(statekey.HealthOK)}, 0, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			mo := remembering(t, 1)
@@ -158,7 +152,7 @@ func TestWiresAfterLostBatches(t *testing.T) {
 					}
 				}
 			})
-			if want := (espi.Computer{Power: espi.On, Resets: c.resets}); len(shown) != 2 || shown[1] != want {
+			if want := (espi.Computer{Power: espi.On, Resets: c.resets, Cycles: c.cycles}); len(shown) != 2 || shown[1] != want {
 				t.Errorf("the wires were set to %+v, want %+v at last", shown, want)
 			}
 		})
@@ -167,7 +161,7 @@ func TestWiresAfterLostBatches(t *testing.T) {
 
 // A code whose machine the wires are never set to is held for a second, and no longer.
 func TestCodeHeld(t *testing.T) {
-	mo, clk := computerOf(t), emutest.NewSpy(time.Unix(0, 0))
+	mo, clk := computerOf(t), clocktest.NewSpy(time.Unix(0, 0))
 	e := &Controller{wires: newWires(), clk: clk}
 	done := make(chan struct{})
 	go func() { defer close(done); e.holdCode(t.Context(), mo, 0) }()
@@ -179,9 +173,5 @@ func TestCodeHeld(t *testing.T) {
 	default:
 	}
 	clk.Advance(1)
-	select {
-	case <-done:
-	case <-time.After(failsafe):
-		t.Fatal("the code was held for longer than a second")
-	}
+	await.Within(t, done, "the end of the hold after a second")
 }

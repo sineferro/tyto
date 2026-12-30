@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/testing/await"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/emulated/emutest"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
@@ -77,11 +78,7 @@ func TestRestartOnAWipedEnvironment(t *testing.T) {
 				}
 				return
 			}
-			select {
-			case <-f.Gone:
-			case <-time.After(failsafe):
-				t.Fatal("the process was not ended")
-			}
+			await.Within(t, f.Gone, "the end of the process")
 			if saw := f.Sync(); !slices.Contains(saw, "stop") {
 				t.Errorf("the process was ended without stopping it first: %q", saw)
 			}
@@ -218,14 +215,6 @@ func TestFactory(t *testing.T) {
 		cfg.onRebuilt = func() { rebuilt <- struct{}{} }
 		return r, r.openWith(cfg), rebuilt
 	}
-	await := func(t *testing.T, rebuilt chan struct{}) {
-		t.Helper()
-		select {
-		case <-rebuilt:
-		case <-time.After(failsafe):
-			t.Fatal("the storage was not built again")
-		}
-	}
 	t.Run("a reset to factory", func(t *testing.T) {
 		t.Run("the storage is the image's again, and the emulator runs on it where it ran", func(t *testing.T) {
 			const within = 10 * time.Second
@@ -238,13 +227,9 @@ func TestFactory(t *testing.T) {
 				t.Fatal(err)
 			}
 			run := c.Factory()
-			select {
-			case <-f.Gone:
-			case <-time.After(failsafe):
-				t.Fatal("the process was not ended")
-			}
+			await.Within(t, f.Gone, "the end of the process")
 			r.prog.Next().Await("cont")
-			await(t, rebuilt)
+			await.Within(t, rebuilt, "the storage built again")
 			if !bytes.Equal(flash(r), fresh()) {
 				t.Error("the boot flash is not the image's with the environment")
 			}
@@ -270,7 +255,7 @@ func TestFactory(t *testing.T) {
 			c := r.openWith(cfg)
 			f := r.start(c)
 			c.Factory()
-			await(t, rebuilt)
+			await.Within(t, rebuilt, "the storage built again")
 			<-f.Gone
 			r.prog.Next().Await("cont")
 			r.noWord()
@@ -282,7 +267,7 @@ func TestFactory(t *testing.T) {
 			<-f.Gone
 			r.overwrite(24*kib, []byte("the firmware's own"))
 			c.Factory()
-			await(t, rebuilt)
+			await.Within(t, rebuilt, "the storage built again")
 			if len(r.prog.Procs) > 0 || !bytes.Equal(flash(r), fresh()) {
 				t.Error("the emulator was started, or the flash not built again")
 			}
@@ -304,7 +289,7 @@ func TestFactory(t *testing.T) {
 					t.Fatal(err)
 				}
 				run := c.Factory()
-				await(t, rebuilt)
+				await.Within(t, rebuilt, "the storage built again")
 				<-f.Gone
 				if w := r.word(); w.Kind != Unbuilt || w.Run != run || !c.Lost() {
 					t.Errorf("told %+v, lost %t; want the storage not built, of run %d, and the controller lost",
@@ -326,7 +311,7 @@ func TestFactory(t *testing.T) {
 			c.Factory()
 			<-f.Gone
 			r.prog.Next().Await("cont")
-			await(t, rebuilt)
+			await.Within(t, rebuilt, "the storage built again")
 			c.Close()
 			if len(r.prog.Procs) > 0 || !bytes.Equal(flash(r), fresh()) {
 				t.Error("a second process was started, or the storage not built again")
@@ -517,9 +502,9 @@ func TestRestartedWord(t *testing.T) {
 		c := r.openWith(cfg)
 		f := r.running(c)
 		c.Reset()
-		await(t, resets, "the reset that was asked for")
+		await.Within(t, resets, "the reset that was asked for")
 		f.FirmwareReset()
-		await(t, resets, "the firmware's own")
+		await.Within(t, resets, "the firmware's own")
 		select {
 		case w := <-words:
 			if w != (Word{Kind: Restarted, Run: 1}) {
@@ -550,7 +535,7 @@ func TestRestartedWord(t *testing.T) {
 		reset := func(n int) {
 			for range n {
 				f.FirmwareReset()
-				await(t, resets, "a reset")
+				await.Within(t, resets, "a reset")
 			}
 		}
 		reset(1)

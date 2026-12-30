@@ -37,7 +37,7 @@ admin 127.0.0.1:18444
 
 The `relay` tree is a BMC with a second controller behind it. The token and the password are examples, fit only for a
 node on loopback; [serve.md](serve.md) says what a node needs. Where another program has one of the two ports, `serve` prints
-no `redfish` line, says `tyto serve: cannot listen on --addr` (or `--admin-addr`) and exits 2: take free ports, and give the
+no `redfish` line, says `tyto serve: cannot listen on --addr`, or that the operator API's address is in use, and exits 2: take free ports, and give the
 same ones in the steps after this. Go on only once both lines are there, or the next step captures whatever else listens at
 that address. With a real unit you skip this step, and read
 [security.md](../security.md) first.

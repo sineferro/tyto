@@ -20,6 +20,7 @@ import (
 
 // What the family states and tyto does not serve is nothing that an emulated node does without: its firmware answers IPMI.
 func TestEmulatedServesAll(t *testing.T) {
+	t.Parallel()
 	p := qemutest.NewProgram(t)
 	img := filepath.Join(t.TempDir(), "image")
 	testkit.Must(t, os.WriteFile(img, emutest.Image(), 0o600))
