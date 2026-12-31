@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
@@ -42,7 +42,7 @@ func surfacesEnd(t *testing.T) {
 	r := modelServed(t, cfg)
 	l := lanOf(t, r)
 	made := controller.Account{UserName: "made", Password: "made-pw-0123", RoleID: "Operator"}
-	admin := l.As(replayAccount, rmcp.PrivilegeAdministrator)
+	admin := l.As(replayAccount, ipmi.PrivilegeAdministrator)
 	l.enrols(admin, 4, made)
 	l.sets("a VLAN", admin, 0, 20, 43, 0x80)
 	l.adds("a record", admin, 0, "eeee02aaaaaaaa20000412406f01ffff")
@@ -72,7 +72,7 @@ func surfacesEnd(t *testing.T) {
 	}
 	stays := func(what string) {
 		t.Helper()
-		admin := l.As(replayAccount, rmcp.PrivilegeAdministrator)
+		admin := l.As(replayAccount, ipmi.PrivilegeAdministrator)
 		if got := l.Runs(what, admin, 0, getUserName, 4); !bytes.Equal(got, nameRequest(4, made.UserName)[1:]) {
 			t.Errorf("%s: the user made over IPMI is %q", what, got)
 		}
@@ -125,7 +125,7 @@ func surfacesEnd(t *testing.T) {
 	}
 	adminWant(t, r.n, 204, "POST", "/admin/v1/controller/reset", `{"controller":"bmc"}`)
 	bmcBooted(t, r)
-	admin = l.As(replayAccount, rmcp.PrivilegeAdministrator)
+	admin = l.As(replayAccount, ipmi.PrivilegeAdministrator)
 	l.clears("a clear", admin, 0, l.reserves(admin))
 	l.sets("another VLAN", admin, 0, 20, 44, 0x80)
 	adminWant(t, r.n, 204, "POST", "/admin/v1/restore", snap)

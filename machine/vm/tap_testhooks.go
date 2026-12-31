@@ -151,13 +151,5 @@ func (v *VM) PID() int {
 	if v.cur == nil {
 		return 0
 	}
-	select {
-	case <-v.cur.Started:
-	default:
-		return 0
-	}
-	if v.cur.Err != nil {
-		return 0
-	}
 	return v.cur.Pid
 }

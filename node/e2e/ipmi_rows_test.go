@@ -9,9 +9,9 @@ import (
 	"time"
 
 	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/net/rmcp"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/operator"
 )
 
@@ -81,8 +81,8 @@ func TestIPMIUnstated(t *testing.T) {
 	}
 	l.WantRefused("an account that Redfish locked", ipmiOperator, unknown, nil)
 
-	s := l.As(replayAccount, rmcp.PrivilegeAdministrator)
-	l.Answers("the threshold of bad passwords", s, 0x80, ipmitable.NetFnTransport, getLAN, 0x0e, 26, 0, 0)
+	s := l.As(replayAccount, ipmi.PrivilegeAdministrator)
+	l.Answers("the threshold of bad passwords", s, 0x80, ipmi.NetFnTransport, getLAN, 0x0e, 26, 0, 0)
 	l.setsFlags("PXE once", s, onceUEFI, toPXE)
 	l.chassis("what clears the flags", s, 0, setBootOptions, bootClearing, 0)
 	advancedBy(t, r.n, "2m")

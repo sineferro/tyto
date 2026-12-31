@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/sineferro/libhootl/clock"
+	proto "github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/redfish"
-	proto "github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"

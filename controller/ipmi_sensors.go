@@ -9,8 +9,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/sineferro/roost/ipmi"
-	"github.com/sineferro/roost/ipmi/records"
+	"github.com/sineferro/libhootl/ipmi"
+	"github.com/sineferro/libhootl/ipmi/records"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/machine"

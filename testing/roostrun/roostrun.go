@@ -20,7 +20,7 @@ import (
 	"github.com/sineferro/roost/format/scenariofile"
 	"github.com/sineferro/roost/start/admission"
 	"github.com/sineferro/tyto/node"
-	"github.com/sineferro/tyto/operator"
+	"github.com/sineferro/tyto/nodeapi/bodies"
 )
 
 // Status is how a scenario ended on a machine, or that the roost holds none of that name.
@@ -58,7 +58,7 @@ type Result struct {
 	Why               string
 	Own               bool
 	// Captures are the roost's sanitized captures the machine's node served in the run, by name and digest.
-	Captures []operator.Captured
+	Captures []bodies.Captured
 }
 
 // The words of a Why that the run itself gives; the engine's own come from scenario.Failure.
@@ -375,10 +375,10 @@ func Line(r Result) []byte {
 
 // count is the line that ends a run's results.
 type count struct {
-	Results  int                 `json:"results"`
-	Roost    string              `json:"roost,omitempty"`
-	Revision string              `json:"revision,omitempty"`
-	Captures []operator.Captured `json:"captures,omitempty"`
+	Results  int               `json:"results"`
+	Roost    string            `json:"roost,omitempty"`
+	Revision string            `json:"revision,omitempty"`
+	Captures []bodies.Captured `json:"captures,omitempty"`
 }
 
 // MaxCaptures is the most captures a run's count line names, past which a reader refuses it.
@@ -387,16 +387,16 @@ var MaxCaptures = 4096
 // Count is the line that ends a run's results, newline ended: the number of result lines before it, which a run cut
 // short lacks, then the digest of the roost the run was made on and its revision label, each where there is one, and
 // the sanitized captures of the roost its nodes served, each once, by name and then digest.
-func Count(n int, digest, revision string, captures []operator.Captured) []byte {
+func Count(n int, digest, revision string, captures []bodies.Captured) []byte {
 	// A struct of an int, strings and a list of structs of strings always encodes.
 	b, _ := json.Marshal(count{n, digest, revision, Served(captures)})
 	return append(b, '\n')
 }
 
 // Served is each capture of captures once, by name and then digest.
-func Served(captures []operator.Captured) []operator.Captured {
+func Served(captures []bodies.Captured) []bodies.Captured {
 	captures = slices.Clone(captures)
-	slices.SortFunc(captures, func(a, b operator.Captured) int {
+	slices.SortFunc(captures, func(a, b bodies.Captured) int {
 		return cmp.Or(strings.Compare(a.Name, b.Name), strings.Compare(a.Digest, b.Digest))
 	})
 	return slices.Compact(captures)

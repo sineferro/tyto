@@ -50,8 +50,8 @@ roost's capture and record do, byte for byte and bounded.
 
 **Guarantee.** Each kind of input has one reader, bounded by bytes and by count: hand-written YAML through roost's
 [yamlfile][roost: yamlfile/doc.go]; BMC bodies through the strict decoders of libhootl's [redfish][libhootl: redfish/redfish.go]
-and [jsondoc][libhootl: files/jsondoc/jsondoc.go], which refuse a name given twice or count it for the caller to refuse; tyto's
-own JSON, such as a snapshot, through libhootl's [jsonwalk][libhootl: files/jsonwalk/jsonwalk.go] within the bounds its caller
+and [jsondoc][libhootl: encoding/jsondoc/jsondoc.go], which refuse a name given twice or count it for the caller to refuse; tyto's
+own JSON, such as a snapshot, through libhootl's [jsonwalk][libhootl: encoding/jsonwalk/jsonwalk.go] within the bounds its caller
 names.
 
 **Why.** A bound is only as good as the path that skips it. The second reader is the one nobody fuzzes, and the one a
@@ -233,8 +233,8 @@ a user does.
 `testhooks` only, and so runs only tagged. Prefer reading state through the operator API, which runs in both builds.
 
 [libhootl: clock/doc.go]: https://github.com/sineferro/libhootl/blob/main/clock/doc.go
-[libhootl: files/jsondoc/jsondoc.go]: https://github.com/sineferro/libhootl/blob/main/files/jsondoc/jsondoc.go
-[libhootl: files/jsonwalk/jsonwalk.go]: https://github.com/sineferro/libhootl/blob/main/files/jsonwalk/jsonwalk.go
+[libhootl: encoding/jsondoc/jsondoc.go]: https://github.com/sineferro/libhootl/blob/main/encoding/jsondoc/jsondoc.go
+[libhootl: encoding/jsonwalk/jsonwalk.go]: https://github.com/sineferro/libhootl/blob/main/encoding/jsonwalk/jsonwalk.go
 [libhootl: net/wire/doc.go]: https://github.com/sineferro/libhootl/blob/main/net/wire/doc.go
 [libhootl: redfish/redfish.go]: https://github.com/sineferro/libhootl/blob/main/redfish/redfish.go
 [libhootl: tests]: https://github.com/sineferro/libhootl/blob/main/docs/guides/tests.md

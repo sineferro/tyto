@@ -3,8 +3,7 @@
 package ipmi
 
 import (
-	"github.com/sineferro/libhootl/net/rmcp"
-	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/tyto/controller/ipmitable"
 )
 
@@ -27,9 +26,9 @@ const commitWrite = 2
 // parameterMarked is the bit of a parameter's byte that marks it invalid.
 const parameterMarked = 1 << 7
 
-var bootCommands = map[Command]entry{
-	{ipmitable.NetFnChassis, 0x08}: {rmcp.PrivilegeOperator, (*call).setBootOptions},
-	{ipmitable.NetFnChassis, 0x09}: {rmcp.PrivilegeOperator, (*call).bootOptions},
+var bootCommands = map[ipmi.Command]entry{
+	{NetFn: ipmi.NetFnChassis, Number: 0x08}: {ipmi.PrivilegeOperator, (*call).setBootOptions},
+	{NetFn: ipmi.NetFnChassis, Number: 0x09}: {ipmi.PrivilegeOperator, (*call).bootOptions},
 }
 
 // bootOption is how the data of a parameter is read and written: its size, and what of the value it is. read says whether

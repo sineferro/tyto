@@ -5,12 +5,11 @@
 package emulated
 
 import (
+	"bytes"
 	"io"
 	"net"
 	"testing"
 	"time"
-
-	"github.com/sineferro/tyto/emulated/mctp"
 )
 
 func TestFirmwareDeviceRuns(t *testing.T) {
@@ -28,11 +27,8 @@ func TestFirmwareDeviceRuns(t *testing.T) {
 		t.Cleanup(func() { master.Close() })
 		r.start(c)
 		in := accept(t, target)
-		packet := mctp.Packet{SrcEID: 8, SOM: true, EOM: true, TagOwner: true, Payload: []byte{mctp.TypeControl, 0x81, 2}}
-		frame, err := mctp.Frame{Dest: 0x1d, Src: 0x10, Packet: packet}.Append(nil)
-		if err != nil {
-			t.Fatal(err)
-		}
+		// 0x10, of endpoint ID 8, asks 0x1d for its endpoint ID.
+		frame := []byte{0x0f, 0x08, 0x21, 0x01, 0x00, 0x08, 0xc8, 0x00, 0x81, 0x02, 0x43}
 		if got := ask(t, in, 'W', 0); got != 0 {
 			t.Fatal("the address was refused")
 		}
@@ -62,9 +58,10 @@ func TestFirmwareDeviceRuns(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		f, err := mctp.DecodeFrame(0x10, written)
-		if err != nil || f.Src != 0x1d || f.Packet.DestEID != 8 || string(f.Packet.Payload) != "\x00\x01\x02\x00\x00\x00\x00" {
-			t.Errorf("the answer is %+v, %v", f, err)
+		// From 0x1d to endpoint ID 8: it has none yet.
+		answer := []byte{0x0f, 0x0c, 0x3b, 0x01, 0x08, 0x00, 0xc0, 0x00, 0x01, 0x02, 0x00, 0x00, 0x00, 0x00, 0x2b}
+		if !bytes.Equal(written, answer) {
+			t.Errorf("the answer is % x", written)
 		}
 	})
 }

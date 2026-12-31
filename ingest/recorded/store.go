@@ -7,7 +7,7 @@ package recorded
 import (
 	"iter"
 
-	"github.com/sineferro/libhootl/files/jsondoc"
+	"github.com/sineferro/libhootl/encoding/jsondoc"
 	"github.com/sineferro/roost/start/importer"
 )
 

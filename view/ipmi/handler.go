@@ -2,15 +2,12 @@
 
 package ipmi
 
-import "github.com/sineferro/libhootl/net/rmcp"
-
-// Command names a command: its network function, as a request has it, and its number.
-type Command struct{ NetFn, Number uint8 }
+import "github.com/sineferro/libhootl/ipmi"
 
 // Handler serves a command.
 type Handler struct {
 	// Level is the level a session needs for it. At zero the command needs none, and is served outside a session too.
-	Level rmcp.Privilege
+	Level ipmi.Privilege
 	// Run gives the completion code and the data that follows it, or that follows the group where the network function is of
 	// many. With that it is at most 247 bytes, the most that fits every framing. More is answered with 0xca, which says that so
 	// many bytes cannot be returned, and no data. It runs inside Handle, with no lock of the engine held.
@@ -31,7 +28,7 @@ type Request struct {
 type Session struct {
 	ID    uint32
 	User  string
-	Level rmcp.Privilege
+	Level ipmi.Privilege
 }
 
 // adapt makes a Handler of what the engine runs, which calls it with no lock held.

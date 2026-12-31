@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-//go:build linux && testhooks
+//go:build testhooks
 
 package vm
 
-import "github.com/sineferro/tyto/internal/qemu"
+import (
+	"runtime"
 
-// underReaper says whether a program of this test binary runs under a reaper, as the package that runs it chose.
-var underReaper = qemu.Reaped()
+	"github.com/sineferro/tyto/internal/qemu"
+)
+
+// underReaper says whether a program of this test binary runs under a reaper: on Linux as the package that runs it chose, and
+// always elsewhere.
+var underReaper = runtime.GOOS != "linux" || qemu.Reaped()

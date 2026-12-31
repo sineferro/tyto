@@ -14,13 +14,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/operator"
+	"github.com/sineferro/tyto/nodeapi"
+	"github.com/sineferro/tyto/nodeapi/bodies"
 )
 
 const (
@@ -56,10 +57,10 @@ func boarded() []machines.Change {
 }
 
 // patched sends the numbers and is the answer.
-func patched(t *testing.T, r *replay, body string) operator.Numbers {
+func patched(t *testing.T, r *replay, body string) nodeapi.Numbers {
 	t.Helper()
 	code, got := adminSend(t, r.n, "PATCH", identityAt, body)
-	var out operator.Numbers
+	var out nodeapi.Numbers
 	if err := json.Unmarshal([]byte(got), &out); code != 200 || err != nil {
 		t.Fatalf("PATCH %s = %d %s", body, code, got)
 	}
@@ -123,11 +124,11 @@ func TestIdentityChanged(t *testing.T) {
 				changed[place] = text
 			}
 			shows(t, "as it starts", r, first)
-			before := adminRead[operator.MachineState](t, r.n, "machine").Seq
+			before := adminRead[bodies.MachineState](t, r.n, "machine").Seq
 			snap := snapshotOf(t, r.n)
 			patched(t, r, c.body)
 			shows(t, "given", r, but(changed))
-			told := adminRead[operator.MachineChanges](t, r.n, fmt.Sprintf("machine/changes?after=%d", before))
+			told := adminRead[bodies.MachineChanges](t, r.n, fmt.Sprintf("machine/changes?after=%d", before))
 			if len(told.Changes) == 0 {
 				t.Error("no change is told")
 			}
@@ -150,7 +151,7 @@ func TestIdentityChanged(t *testing.T) {
 	t.Run("all that is read, sent back, changes nothing", func(t *testing.T) {
 		r := served(t)
 		patched(t, r, ofResource(bmcNIC, "mac", "02:00:5E:00:40:01"))
-		all := adminRead[operator.Numbers](t, r.n, "machine/identity")
+		all := adminRead[nodeapi.Numbers](t, r.n, "machine/identity")
 		if want := map[string]string{"mac": "02:00:5E:00:40:01"}; !maps.Equal(all.Resources[bmcNIC], want) ||
 			all.Resources[countedOne]["uuid"] != unitUUID || all.Parts["card1"]["serial"] != "SYN-CRD-0001" ||
 			all.Resources[cardAt]["serial"] != "" || all.Resources[cardAt]["part-number"] != "CRD-300" {
@@ -158,11 +159,11 @@ func TestIdentityChanged(t *testing.T) {
 		}
 		body, err := json.Marshal(all)
 		testkit.Must(t, err)
-		before := adminRead[operator.MachineState](t, r.n, "machine")
+		before := adminRead[bodies.MachineState](t, r.n, "machine")
 		if got := patched(t, r, string(body)); !reflect.DeepEqual(got.Parts, all.Parts) {
 			t.Errorf("the answer is %+v", got)
 		}
-		after := adminRead[operator.MachineState](t, r.n, "machine")
+		after := adminRead[bodies.MachineState](t, r.n, "machine")
 		if before.Seq != after.Seq || len(before.State) != len(after.State) {
 			t.Errorf("the machine went from %d with %d keys to %d with %d", before.Seq, len(before.State), after.Seq,
 				len(after.State))
@@ -171,7 +172,7 @@ func TestIdentityChanged(t *testing.T) {
 	t.Run("the answer has the numbers of what was named, as they are then", func(t *testing.T) {
 		r := served(t)
 		got := patched(t, r, `{"parts":{"card1":{"serial":" SN-2 "}},"resources":{"`+countedOne+`":{"serial":"SYS-2"}}}`)
-		want := operator.Numbers{Parts: map[string]map[string]string{"card1": {"serial": "SN-2"}},
+		want := nodeapi.Numbers{Parts: map[string]map[string]string{"card1": {"serial": "SN-2"}},
 			Resources: map[string]map[string]string{countedOne: {"serial": "SYS-2", "uuid": unitUUID}}}
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("the answer is %+v, want %+v", got, want)
@@ -179,7 +180,7 @@ func TestIdentityChanged(t *testing.T) {
 	})
 	t.Run("a refusal says which, never the text, and nothing of the call is done", func(t *testing.T) {
 		r := served(t)
-		before := adminRead[operator.MachineState](t, r.n, "machine").Seq
+		before := adminRead[bodies.MachineState](t, r.n, "machine").Seq
 		of := func(path, name, text string) (body, want string) {
 			return fmt.Sprintf(`{"parts":{"chassis":{"serial":"C-2"}},"resources":{%q:{%q:%q}}}`, path, name, text),
 				fmt.Sprintf(`{"reason":"invalid","resource":%q,"name":%q}`, path, name)
@@ -206,7 +207,7 @@ func TestIdentityChanged(t *testing.T) {
 				t.Errorf("PATCH %s = %d %s, want 400 %s", body, code, got, want)
 			}
 		}
-		if after := adminRead[operator.MachineState](t, r.n, "machine").Seq; after != before {
+		if after := adminRead[bodies.MachineState](t, r.n, "machine").Seq; after != before {
 			t.Errorf("the refused calls went from %d to %d", before, after)
 		}
 	})
@@ -215,7 +216,7 @@ func TestIdentityChanged(t *testing.T) {
 		lan := nodetest.LANOf(t, r.n)
 		s := lan.Operates()
 		mac := func() string {
-			return fmt.Sprintf("% x", lan.Answers("the MAC address", s, 0, ipmitable.NetFnTransport, 0x02, 8, 5, 0, 0)[1:])
+			return fmt.Sprintf("% x", lan.Answers("the MAC address", s, 0, ipmi.NetFnTransport, 0x02, 8, 5, 0, 0)[1:])
 		}
 		if got := mac(); got != "02 00 5e 00 00 08" {
 			t.Fatalf("the MAC address is %s", got)
@@ -243,9 +244,9 @@ func TestIdentityChanged(t *testing.T) {
 		r := served(t)
 		adminWant(t, r.n, 204, "POST", "/admin/v1/machine/condition", `{"component":"card1","health":"warning"}`)
 		adminWant(t, r.n, 204, "POST", "/admin/v1/machine/hold", `{"signal":"card1.temp0","value":"50"}`)
-		before := adminRead[operator.MachineState](t, r.n, "machine").Seq
+		before := adminRead[bodies.MachineState](t, r.n, "machine").Seq
 		patched(t, r, `{"parts":{"card1":{"serial":"SYN-CRD-0002"}}}`)
-		for _, c := range adminRead[operator.MachineChanges](t, r.n, fmt.Sprintf("machine/changes?after=%d", before)).Changes {
+		for _, c := range adminRead[bodies.MachineChanges](t, r.n, fmt.Sprintf("machine/changes?after=%d", before)).Changes {
 			if !strings.HasSuffix(c.Key, "erial") && !strings.HasSuffix(c.Key, "SerialNumber") {
 				t.Errorf("%s changed too", c.Key)
 			}
@@ -253,16 +254,16 @@ func TestIdentityChanged(t *testing.T) {
 	})
 	t.Run("nodes apart", func(t *testing.T) {
 		nodes := replicasOf(t, levelRig(t, "counted", boarded()...), "lab")
-		one, two := adminRead[operator.Numbers](t, nodes[0].n, "machine/identity"),
-			adminRead[operator.Numbers](t, nodes[1].n, "machine/identity")
+		one, two := adminRead[nodeapi.Numbers](t, nodes[0].n, "machine/identity"),
+			adminRead[nodeapi.Numbers](t, nodes[1].n, "machine/identity")
 		if a, b := one.Resources[bmcNIC]["mac"], two.Resources[bmcNIC]["mac"]; a == "" || a == b || a == "02:00:5E:00:00:08" {
 			t.Fatalf("the nodes' BMCs have %s and %s", a, b)
 		}
 		body, err := json.Marshal(one)
 		testkit.Must(t, err)
-		seq := adminRead[operator.MachineState](t, nodes[0].n, "machine").Seq
+		seq := adminRead[bodies.MachineState](t, nodes[0].n, "machine").Seq
 		patched(t, nodes[0], string(body))
-		if now := adminRead[operator.MachineState](t, nodes[0].n, "machine").Seq; now != seq {
+		if now := adminRead[bodies.MachineState](t, nodes[0].n, "machine").Seq; now != seq {
 			t.Errorf("a node's own numbers sent back went from %d to %d", seq, now)
 		}
 		patched(t, nodes[0], ofResource(bmcNIC, "mac", "02:00:5E:00:40:01"))

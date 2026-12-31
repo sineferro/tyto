@@ -11,12 +11,9 @@ github.com/sineferro/tyto/controller/update . 0.020
 github.com/sineferro/tyto/emulated . 12.783
 github.com/sineferro/tyto/emulated/cpld . 0.011
 github.com/sineferro/tyto/emulated/emutest . 0.000
-github.com/sineferro/tyto/emulated/endpoint . 0.029
 github.com/sineferro/tyto/emulated/ffs . 0.017
 github.com/sineferro/tyto/emulated/forward . 0.034
 github.com/sineferro/tyto/emulated/gdbport . 0.015
-github.com/sineferro/tyto/emulated/mctp . 0.016
-github.com/sineferro/tyto/emulated/pldm . 0.012
 github.com/sineferro/tyto/emulated/probe . 7.827
 github.com/sineferro/tyto/emulated/ubootenv . 0.013
 github.com/sineferro/tyto/ingest/generate . 11.452
@@ -24,14 +21,12 @@ github.com/sineferro/tyto/ingest/placement . 0.012
 github.com/sineferro/tyto/ingest/recorded . 10.823
 github.com/sineferro/tyto/ingest/replica . 0.484
 github.com/sineferro/tyto/internal/arm . 0.007
-github.com/sineferro/tyto/internal/bmcext . 0.007
 github.com/sineferro/tyto/internal/cloudinit . 0.039
 github.com/sineferro/tyto/internal/command . 6.752
 github.com/sineferro/tyto/internal/command/e2e . 39.601
 github.com/sineferro/tyto/internal/dev/gatecheck . 1.623
 github.com/sineferro/tyto/internal/dev/gaterun . 4.181
 github.com/sineferro/tyto/internal/dev/layers . 11.799
-github.com/sineferro/tyto/internal/dev/readonlygen . 0.003
 github.com/sineferro/tyto/internal/dev/shard . 16.532
 github.com/sineferro/tyto/internal/dirsync . 0.006
 github.com/sineferro/tyto/internal/draw . 0.039

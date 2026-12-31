@@ -11,8 +11,9 @@ import (
 	"time"
 
 	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/net/wire"
-	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/roost/platform/lanvalue"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller/ipmitable"
@@ -34,7 +35,7 @@ func (judging) Form(string, string, []Property, machine.Instant) ActionOutcome {
 }
 
 func addressAt(path string, settable bool) []LANParameter {
-	return []LANParameter{{Key: "address", Number: ipmi.LANAddress, Stated: true, Data: ipmi.DefaultLAN(ipmi.LANAddress),
+	return []LANParameter{{Key: "address", Number: ipmi.LANAddress, Stated: true, Data: lanvalue.Default(ipmi.LANAddress),
 		At: []Place{{path, "/Address"}}, Settable: settable}}
 }
 
@@ -89,10 +90,10 @@ func portSim(body string, rules map[string]WriteClass, b Behaviour, rows []strin
 }
 
 func settableAt(pointers ...string) LANParameter {
-	p := LANParameter{Key: "address", Number: ipmi.LANAddress, Stated: true, Data: ipmi.DefaultLAN(ipmi.LANAddress),
+	p := LANParameter{Key: "address", Number: ipmi.LANAddress, Stated: true, Data: lanvalue.Default(ipmi.LANAddress),
 		Settable: true}
 	if len(pointers) == 2 {
-		p.Key, p.Number, p.Data = "vlan", ipmi.LANVLAN, ipmi.DefaultLAN(ipmi.LANVLAN)
+		p.Key, p.Number, p.Data = "vlan", ipmi.LANVLAN, lanvalue.Default(ipmi.LANVLAN)
 	}
 	for _, pointer := range pointers {
 		p.At = append(p.At, Place{boundsPath, pointer})
@@ -283,7 +284,7 @@ func TestLANInterface(t *testing.T) {
 				WithSessions(Sessions{Seed: []byte("lan"), Profile: logRules}),
 				WithIPMI(IPMISettings{LANParameters: []LANParameter{p}}))
 		}
-		address := LANParameter{Key: "address", Number: ipmi.LANAddress, Data: ipmi.DefaultLAN(ipmi.LANAddress)}
+		address := LANParameter{Key: "address", Number: ipmi.LANAddress, Data: lanvalue.Default(ipmi.LANAddress)}
 		s, err := with(address)
 		if err != nil {
 			t.Fatal(err)

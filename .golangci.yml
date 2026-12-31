@@ -10,6 +10,7 @@ linters:
     - gosec
     - govet
     - lll
+    - revive
     - staticcheck
   settings:
     # What each layer may import. One list holds no prefix of another entry of its own: depguard looks at the nearest alone.
@@ -29,6 +30,28 @@ linters:
           deny:
             - pkg: github.com/danielgtaylor/huma
               desc: the framework of the operator API is linked by the operator package alone
+        # Another program links the client of a node without what a node is made of.
+        client:
+          list-mode: lax
+          files: ["${base-path}/nodeapi/**", "!$test"]
+          allow: [github.com/sineferro/tyto/nodeapi]
+          deny:
+            - pkg: github.com/sineferro/tyto
+              desc: what other programs use to talk of a node links nothing of one
+        inventory:
+          list-mode: lax
+          files: ["${base-path}/inventory/**", "!$test"]
+          deny:
+            - pkg: github.com/sineferro/tyto
+              desc: what other programs use to talk of a node links nothing of one
+        client-for-tests:
+          list-mode: lax
+          files: [$all, "!$test"]
+          deny:
+            - pkg: github.com/sineferro/tyto/nodeapi/fake
+              desc: a node in memory is for tests only
+            - pkg: github.com/sineferro/tyto/nodeapi/nodetest
+              desc: what a node is held to is for tests only
         gofish:
           list-mode: lax
           files: [$all, "!$test", "!${base-path}/testing/**"]
@@ -107,7 +130,8 @@ linters:
             - "!${base-path}/compare/*.go"
             - "!${base-path}/internal/roostcheck/*.go"
             - "!${base-path}/testing/roostrun/*.go"
-          allow: [github.com/sineferro/tyto/node/nodetest]
+          # A deny is of a prefix, and nodeapi is no part of node.
+          allow: [github.com/sineferro/tyto/node/nodetest, github.com/sineferro/tyto/nodeapi]
           deny:
             - pkg: github.com/sineferro/tyto/node
               desc: only serve, the roost's check and compare, and the scenario runner compose nodes
@@ -134,8 +158,6 @@ linters:
             - pkg: github.com/sineferro/roost/format/scenariofile
               desc: the simulator reads no roost
             - pkg: github.com/sineferro/roost/format/toolfile
-              desc: the simulator reads no roost
-            - pkg: github.com/sineferro/roost/errobj
               desc: the simulator reads no roost
         captures:
           list-mode: lax
@@ -217,6 +239,7 @@ linters:
         machine:
           list-mode: lax
           files: ["${base-path}/machine/**"]
+          allow: [github.com/sineferro/libhootl/net/unixsocket]
           deny:
             - pkg: github.com/sineferro/tyto/controller
               desc: the machine knows nothing that observes or acts on it
@@ -228,7 +251,7 @@ linters:
               desc: the machine knows nothing that observes or acts on it
             - pkg: github.com/sineferro/tyto/machine/software
               desc: what runs a program as a host's software is known to what composes a node, and to main for its reaper
-            - pkg: github.com/sineferro/libhootl/net/wire
+            - pkg: github.com/sineferro/libhootl/net
               desc: the machine knows no protocol
             - pkg: github.com/sineferro/libhootl/redfish
               desc: the machine knows no protocol
@@ -238,6 +261,9 @@ linters:
           deny:
             - pkg: github.com/sineferro/tyto/machine/vm
               desc: what runs a host in a virtual machine is known to its own package and to what composes a node
+            # The device of a host's virtual machine by which its system talks to the BMC is QEMU's, and speaks IPMI.
+            - pkg: github.com/sineferro/libhootl/ipmi
+              desc: the machine knows no protocol
     forbidigo:
       analyze-types: true
       forbid:
@@ -251,6 +277,13 @@ linters:
         - pattern: ^platform\.(Load|LoadBundles)$
           pkg: ^github\.com/sineferro/roost/platform$
           msg: a start is resolved by admission alone
+    # The packages of libhootl that are for tests: those below testing, and any whose name ends in test.
+    revive:
+      rules:
+        - name: imports-blocklist
+          arguments:
+            - github.com/sineferro/libhootl/testing/**
+            - github.com/sineferro/libhootl/**test
     lll:
       line-length: 130
       tab-width: 4
@@ -260,7 +293,10 @@ linters:
     rules:
       # Tests hard-code fake credentials, skip TLS verification on purpose, and fail on a lost write anyway.
       - path: _test\.go
-        linters: [errcheck, forbidigo, gosec]
+        linters: [errcheck, forbidigo, gosec, revive]
+      # What the tests are made of uses the support for tests.
+      - path: ^(testing|internal/dev|internal/qemu/qemutest|machine/machinetest|controller/controllertest|node/nodetest)/
+        linters: [revive]
       # A CLI opening the paths it is given is the point; G304 is for paths that arrive off the network.
       - linters: [gosec]
         text: G304

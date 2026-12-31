@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
@@ -106,7 +106,7 @@ func TestSkippedCycle(t *testing.T) {
 	served := func(t *testing.T, act string) (*replay, map[string]func(*testing.T) bool) {
 		r := modelServed(t, levelRig(t, "stored", fanGuarded(act)...))
 		l := lanOf(t, r)
-		return r, cyclers(l, l.As(replayAccount, rmcp.PrivilegeAdministrator), r)
+		return r, cyclers(l, l.As(replayAccount, ipmi.PrivilegeAdministrator), r)
 	}
 	for _, way := range slices.Sorted(maps.Keys(cyclers(&lan{}, nil, nil))) {
 		t.Run(way, func(t *testing.T) {

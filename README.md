@@ -2,10 +2,12 @@
 
 <img src="docs/tyto.svg" alt="" width="150" align="right">
 
-[![unit tests][tests badge]][tests] [![release][release badge]][releases]
+[![ci][ci badge]][ci] [![integration][integration badge]][integration] [![release][release badge]][releases]
 
-[tests badge]: https://github.com/sineferro/tyto/actions/workflows/unit.yml/badge.svg?branch=main
-[tests]: https://github.com/sineferro/tyto/actions/workflows/unit.yml?query=branch%3Amain
+[ci badge]: https://github.com/sineferro/tyto/actions/workflows/ci.yml/badge.svg?branch=main
+[ci]: https://github.com/sineferro/tyto/actions/workflows/ci.yml?query=branch%3Amain
+[integration badge]: https://github.com/sineferro/tyto/actions/workflows/integration.yml/badge.svg?branch=main
+[integration]: https://github.com/sineferro/tyto/actions/workflows/integration.yml?query=branch%3Amain
 [release badge]: https://img.shields.io/github/v/release/sineferro/tyto
 [releases]: https://github.com/sineferro/tyto/releases
 
@@ -49,7 +51,8 @@ why it is built that way. Then pick what you want to do:
    [serve a node](docs/guides/serve.md) and [the operator API](docs/guides/operator.md). For a tool that talks IPMI, read
    [use IPMI over LAN](docs/guides/ipmi.md). For one that needs a computer that boots, read
    [run the host in a virtual machine](docs/guides/host-vm.md). To have the BMC run its own firmware image, read
-   [run a BMC from its firmware image](docs/guides/emulate.md).
+   [run a BMC from its firmware image](docs/guides/emulate.md). In a workflow of GitHub,
+   [the action](docs/guides/github-action.md) starts a node for the steps after it.
 
 Testing a specific tool: [record a client][roost: record.md] to see what it asks for.
 
@@ -72,7 +75,7 @@ Testing a specific tool: [record a client][roost: record.md] to see what it asks
 ```
 go build        # the tyto binary, ./tyto (or make build)
 go install github.com/sineferro/tyto@latest   # installed on the Go bin path
-make check      # before a merge: lint (formatting included), spdx, test, race, scenarios
+make check      # before a merge: all that CI runs but what needs a container, a virtual machine or firmware
 make test       # all tests
 make help       # all targets
 ```
@@ -81,8 +84,8 @@ tyto builds for Linux, macOS, FreeBSD, NetBSD and OpenBSD (`make cross`). Each r
 macOS on amd64 and arm64, and for FreeBSD, NetBSD and OpenBSD on amd64.
 
 `make check` also runs `make scenarios`, every scenario of the test roost. One drives a public Python client, so it needs
-`python3`, and the network once, to install that client. CI also judges the gate cases, builds for every system, and boots
-guests and firmware in QEMU: see [make targets and CI](docs/development.md#make-targets-and-ci).
+`python3`, and the network once, to install that client. It names at its end what CI runs besides, which boots guests and
+firmware in QEMU: see [make targets and CI](docs/development.md#make-targets-and-ci).
 
 ## Container image
 

@@ -8,19 +8,20 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/tyto/nodeapi"
 	"github.com/sineferro/tyto/operator"
 )
 
 func TestNumbers(t *testing.T) {
 	t.Parallel()
 	const at, bmc = "/admin/v1/machine/identity", "/redfish/v1/Managers/1/EthernetInterfaces/eth0"
-	var given []operator.Numbers
+	var given []nodeapi.Numbers
 	var refuse error
 	b := operator.Backend{
-		Numbers: func() operator.Numbers {
-			return operator.Numbers{Parts: map[string]map[string]string{"nic1": {"serial": "S-1"}}}
+		Numbers: func() nodeapi.Numbers {
+			return nodeapi.Numbers{Parts: map[string]map[string]string{"nic1": {"serial": "S-1"}}}
 		},
-		Renumber: func(n operator.Numbers) (operator.Numbers, error) {
+		Renumber: func(n nodeapi.Numbers) (nodeapi.Numbers, error) {
 			given = append(given, n)
 			return n, refuse
 		},
@@ -30,22 +31,22 @@ func TestNumbers(t *testing.T) {
 		if w := send(h, "GET", at, ""); w.Code != 200 || w.Body.String() != `{"parts":{"nic1":{"serial":"S-1"}}}`+"\n" {
 			t.Errorf("GET = %d %q", w.Code, w.Body.String())
 		}
-		for body, want := range map[string]operator.Numbers{
+		for body, want := range map[string]nodeapi.Numbers{
 			`{"parts":{"nic1":{"mac.P1":"M-1"}},"resources":{"` + bmc + `":{"mac":"M-2"}}}`: {
 				Parts:     map[string]map[string]string{"nic1": {"mac.P1": "M-1"}},
 				Resources: map[string]map[string]string{bmc: {"mac": "M-2"}}},
 			`{"resources":{"` + bmc + `":{"mac":"M-2"}}}`: {Resources: map[string]map[string]string{bmc: {"mac": "M-2"}}},
 		} {
 			given = nil
-			if w := send(h, "PATCH", at, body); w.Code != 200 || !reflect.DeepEqual(given, []operator.Numbers{want}) {
+			if w := send(h, "PATCH", at, body); w.Code != 200 || !reflect.DeepEqual(given, []nodeapi.Numbers{want}) {
 				t.Errorf("PATCH %s = %d, and the node was given %+v", body, w.Code, given)
 			}
 		}
 	})
 	t.Run("what waits for a controller's start is in the answer", func(t *testing.T) {
 		b := b
-		b.Numbers = func() operator.Numbers {
-			return operator.Numbers{Waiting: map[string]map[string][]string{"bmc": {bmc: {"mac"}}}}
+		b.Numbers = func() nodeapi.Numbers {
+			return nodeapi.Numbers{Waiting: map[string]map[string][]string{"bmc": {bmc: {"mac"}}}}
 		}
 		if w := send(handler(secret, b), "GET", at, ""); w.Body.String() != `{"waiting":{"bmc":{"`+bmc+`":["mac"]}}}`+"\n" {
 			t.Errorf("GET = %d %q", w.Code, w.Body.String())

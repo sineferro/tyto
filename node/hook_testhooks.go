@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 
 	"github.com/sineferro/libhootl/clock"
+	proto "github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine/vm"
 	"github.com/sineferro/tyto/view/ipmi"
@@ -101,11 +102,11 @@ func keptFault() error {
 func refuseKept(on bool) { keptRefused.Store(on) }
 
 // handling are the commands ipmiHandlers adds to the IPMI of each node made, which a test sets with handleIPMI.
-var handling hook[map[ipmi.Command]ipmi.Handler]
+var handling hook[map[proto.Command]ipmi.Handler]
 
-func ipmiHandlers() map[ipmi.Command]ipmi.Handler { return handling.get() }
+func ipmiHandlers() map[proto.Command]ipmi.Handler { return handling.get() }
 
-func handleIPMI(hs map[ipmi.Command]ipmi.Handler) { handling.set(hs) }
+func handleIPMI(hs map[proto.Command]ipmi.Handler) { handling.set(hs) }
 
 // ipmiCounts are the numbers of the engine of the IPMI that n serves now.
 func ipmiCounts(n *Node) ipmi.Counts { return n.lifeNow().ipmi.engine.Counts() }

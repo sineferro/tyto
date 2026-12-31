@@ -19,6 +19,7 @@ import (
 	"github.com/sineferro/tyto/controller/belief"
 	"github.com/sineferro/tyto/controller/pins"
 	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/nodeapi/bodies"
 	"github.com/sineferro/tyto/operator"
 )
 
@@ -202,10 +203,10 @@ func TestReaderIsToldNoSecret(t *testing.T) {
 	t.Parallel()
 	const hidden, shown = "MARKED", "plainly-told"
 	keys := []string{"host.staged.AdminPassword", "host.setting.AdminPassword", "host.media.cd"}
-	state := func() []operator.MachineValue {
-		out := []operator.MachineValue{{Key: "host.power", Value: new(shown)}}
+	state := func() []bodies.MachineValue {
+		out := []bodies.MachineValue{{Key: "host.power", Value: new(shown)}}
 		for _, k := range keys {
-			out = append(out, operator.MachineValue{Key: k, Value: new(hidden)})
+			out = append(out, bodies.MachineValue{Key: k, Value: new(hidden)})
 		}
 		return out
 	}()
@@ -219,14 +220,14 @@ func TestReaderIsToldNoSecret(t *testing.T) {
 		{Key: "host.power", Truth: new(shown), Belief: new(shown)},
 		{Key: keys[0], Truth: new(hidden), Belief: new(hidden)}}}}
 	b.Desync = told{rows}
-	b.Machine = func() operator.MachineState { return operator.MachineState{State: state} }
+	b.Machine = func() bodies.MachineState { return bodies.MachineState{State: state} }
 	b.Structure = func() operator.MachineStructure {
-		return operator.MachineStructure{MachineState: operator.MachineState{State: state}}
+		return operator.MachineStructure{MachineState: bodies.MachineState{State: state}}
 	}
-	b.Changes = func(uint64) operator.MachineChanges {
-		var out operator.MachineChanges
+	b.Changes = func(uint64) bodies.MachineChanges {
+		var out bodies.MachineChanges
 		for _, v := range state {
-			out.Changes = append(out.Changes, operator.MachineChange{MachineValue: v})
+			out.Changes = append(out.Changes, bodies.MachineChange{MachineValue: v})
 		}
 		return out
 	}

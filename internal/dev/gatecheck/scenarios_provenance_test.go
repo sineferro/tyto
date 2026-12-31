@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/sineferro/roost/format/naming"
-	"github.com/sineferro/tyto/operator"
+	"github.com/sineferro/tyto/nodeapi/bodies"
 	"github.com/sineferro/tyto/testing/roostrun"
 )
 
@@ -92,7 +92,7 @@ func TestServedCaptures(t *testing.T) {
 			return code, out
 		}
 		t.Run("the captures a run served are named after its roost, each once, by name and then digest", func(t *testing.T) {
-			count := string(roostrun.Count(1, digest, "", []operator.Captured{{Name: "b", Digest: d1}, {Name: "a", Digest: d2},
+			count := string(roostrun.Count(1, digest, "", []bodies.Captured{{Name: "b", Digest: d1}, {Name: "a", Digest: d2},
 				{Name: "b", Digest: d1}, {Name: "a", Digest: d1}}))
 			want := "roost " + digest + "\nserved a " + d1 + "\nserved a " + d2 + "\nserved b " + d1 + "\n"
 			if code, out := judged(t, count); code != 0 || out != want+wantSummary(1, 1) {
@@ -124,9 +124,9 @@ func TestServedCaptures(t *testing.T) {
 			}
 		})
 		t.Run("the most a count names are taken, and one more refused", func(t *testing.T) {
-			var cs []operator.Captured
+			var cs []bodies.Captured
 			for i := range 4097 {
-				cs = append(cs, operator.Captured{Name: fmt.Sprintf("c%04d", i), Digest: d1})
+				cs = append(cs, bodies.Captured{Name: fmt.Sprintf("c%04d", i), Digest: d1})
 			}
 			if code, out := judged(t, string(roostrun.Count(1, digest, "", cs[:4096]))); code != 0 ||
 				strings.Count(out, "\nserved ") != 4096 {

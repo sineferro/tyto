@@ -9,6 +9,7 @@ import (
 
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/nodeapi/bodies"
 	"github.com/sineferro/tyto/operator"
 )
 
@@ -89,15 +90,15 @@ func ScheduledAs(t *testing.T, n Served, want int, after, act, body string, beca
 }
 
 // ScheduleOf is the node's schedule as the operator API lists it.
-func ScheduleOf(t *testing.T, n Served) operator.Scheduled {
+func ScheduleOf(t *testing.T, n Served) bodies.Schedule {
 	t.Helper()
-	var got operator.Scheduled
+	var got bodies.Schedule
 	testkit.Must(t, json.Unmarshal([]byte(AdminWant(t, n, 200, "GET", "/admin/v1/schedule", "")), &got))
 	return got
 }
 
 // SlotOf is the entry id of the node's schedule.
-func SlotOf(t *testing.T, n Served, id int) operator.Entry {
+func SlotOf(t *testing.T, n Served, id int) bodies.ScheduleEntry {
 	t.Helper()
 	for _, e := range ScheduleOf(t, n).Entries {
 		if e.ID == id {
@@ -105,7 +106,7 @@ func SlotOf(t *testing.T, n Served, id int) operator.Entry {
 		}
 	}
 	t.Fatalf("the schedule holds no entry %d", id)
-	return operator.Entry{}
+	return bodies.ScheduleEntry{}
 }
 
 // SnapshotOf is the node's snapshot as the operator API serves it.

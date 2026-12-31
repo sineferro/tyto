@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/bougou/go-ipmi/pkg/types"
-	"github.com/sineferro/roost/ipmi/records"
+	"github.com/sineferro/libhootl/ipmi/records"
 )
 
 // same compares one thing that both sides say.

@@ -35,6 +35,7 @@ import (
 	"github.com/sineferro/tyto/internal/testca"
 	"github.com/sineferro/tyto/machine/fw"
 	"github.com/sineferro/tyto/node/blueprint"
+	"github.com/sineferro/tyto/nodeapi/bodies"
 	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/view/fault"
 	"github.com/sineferro/tyto/view/https"
@@ -177,8 +178,8 @@ type Node struct {
 	places   *placement.Placement // which tree shows
 	limits   https.Limits
 	validity operator.Validity
-	captures []operator.Captured // the roost's sanitized captures the node has served, in the order served
-	model    *model              // nil for a replay
+	captures []bodies.Captured // the roost's sanitized captures the node has served, in the order served
+	model    *model            // nil for a replay
 	// dark is by controller id: the map is replaced whole, and only the desync states it points to change in place,
 	// under the operator lock.
 	dark     map[string]darkState
@@ -446,7 +447,7 @@ func (n *Node) Capture() *importer.Store {
 }
 
 // Served are the roost's sanitized captures the node has served, by name and digest, in the order it first served each.
-func (n *Node) Served() []operator.Captured {
+func (n *Node) Served() []bodies.Captured {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	return slices.Clone(n.captures)
@@ -455,8 +456,8 @@ func (n *Node) Served() []operator.Captured {
 // capturedOf is the sanitized capture res serves, by name and digest; none where it serves none. A capture the node has
 // served keeps the digest it was first taken with, so each is hashed once in the node's life, and never holding the
 // node's lock.
-func (n *Node) capturedOf(res *admission.Resolved) (operator.Captured, error) {
-	c := operator.Captured{Name: res.Sanitized()}
+func (n *Node) capturedOf(res *admission.Resolved) (bodies.Captured, error) {
+	c := bodies.Captured{Name: res.Sanitized()}
 	if c.Name == "" {
 		return c, nil
 	}
@@ -471,7 +472,7 @@ func (n *Node) capturedOf(res *admission.Resolved) (operator.Captured, error) {
 }
 
 // capturesWith is held with c added, unless it is none or held holds it already.
-func capturesWith(held []operator.Captured, c operator.Captured) []operator.Captured {
+func capturesWith(held []bodies.Captured, c bodies.Captured) []bodies.Captured {
 	if c.Name == "" || slices.Contains(held, c) {
 		return held
 	}

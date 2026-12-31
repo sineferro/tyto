@@ -14,6 +14,7 @@ import (
 	"github.com/sineferro/tyto/ingest/placement"
 	"github.com/sineferro/tyto/ingest/recorded"
 	"github.com/sineferro/tyto/node/blueprint"
+	"github.com/sineferro/tyto/nodeapi/bodies"
 	"github.com/sineferro/tyto/operator"
 )
 
@@ -99,7 +100,7 @@ type next struct {
 	mo     *model
 	old, l *life
 	made   *blueprint.Composition
-	served operator.Captured
+	served bodies.Captured
 }
 
 // drop ends a level that is not entered.

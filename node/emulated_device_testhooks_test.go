@@ -5,6 +5,7 @@
 package node
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"io"
@@ -16,12 +17,11 @@ import (
 	"time"
 
 	"github.com/sineferro/libhootl/qemu/devices/i2c"
+	"github.com/sineferro/libhootl/qemu/devices/pldm"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/emulated/emutest"
-	"github.com/sineferro/tyto/emulated/endpoint"
-	"github.com/sineferro/tyto/emulated/mctp"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node/nodetest"
@@ -78,11 +78,11 @@ func TestEmulatedDevicePart(t *testing.T) {
 		} {
 			t.Run(row.name, func(t *testing.T) {
 				e, f, d, got := deviceNode(t)
-				if eid := controlled(t, d, got, mctp.CmdSetEID, 0, 9); eid[1] != 9 {
+				if eid := controlled(t, d, got, setEID, 0, 9); eid[1] != 9 {
 					t.Fatalf("the endpoint ID was not set: %x", eid)
 				}
 				row.act(t, e, f)
-				if eid := controlled(t, d, got, mctp.CmdGetEID); eid[0] != row.eid {
+				if eid := controlled(t, d, got, getEID); eid[0] != row.eid {
 					t.Errorf("the endpoint ID is %d, want %d", eid[0], row.eid)
 				}
 			})
@@ -151,24 +151,18 @@ func controllerBus(t *testing.T, path string) <-chan []byte {
 	return got
 }
 
-// controlled writes the device a control request and gives its answer's data.
+// The MCTP control commands that the tests send.
+const (
+	setEID = 0x01
+	getEID = 0x02
+)
+
+// controlled writes the device a control request, as the controller at 0x10 of endpoint ID 8 does, and gives its answer's data.
 func controlled(t *testing.T, d i2c.Device, got <-chan []byte, cmd byte, data ...byte) []byte {
 	t.Helper()
-	out := exchanged(t, d, got, mctp.Message{SrcEID: 8, TagOwner: true, Type: mctp.TypeControl,
-		Body: append([]byte{0x81, cmd}, data...)})
-	if len(out.Body) < 4 || out.Body[2] != mctp.Success {
-		t.Fatalf("the answer %x", out.Body)
-	}
-	return out.Body[3:]
-}
-
-// exchanged writes the device a message of one packet and gives the one it answers with.
-func exchanged(t *testing.T, d i2c.Device, got <-chan []byte, m mctp.Message) mctp.Message {
-	t.Helper()
-	packets, err := m.Packets()
-	testkit.Must(t, err)
-	frame, err := mctp.Frame{Dest: 0x1d, Src: 0x10, Packet: packets[0]}.Append(nil)
-	testkit.Must(t, err)
+	body := append([]byte{0x21, 0x01, 0x00, 0x08, 0xc8, 0x00, 0x81, cmd}, data...) // one packet of one message, tag 0
+	frame := append([]byte{0x0f, byte(len(body))}, body...)
+	frame = append(frame, i2c.PEC(i2c.PEC(0, []byte{0x1d << 1}), frame))
 	// Not settles: after a loss of power the device answers once its Run has begun, which no batch of the machine's tells.
 	for end := time.Now().Add(failsafe); !d.Start(false); runtime.Gosched() {
 		if time.Now().After(end) {
@@ -180,19 +174,17 @@ func exchanged(t *testing.T, d i2c.Device, got <-chan []byte, m mctp.Message) mc
 			t.Fatal("the device refused a byte")
 		}
 	}
-	d.(*endpoint.Endpoint).Stop()
+	d.(*pldm.Device).Stop()
 	select {
 	case b := <-got:
-		f, err := mctp.DecodeFrame(0x10, b)
-		testkit.Must(t, err)
-		var re mctp.Reassembler
-		out, done, err := re.Add(f, time.Time{})
-		if err != nil || !done {
-			t.Fatalf("the answer %x: %v", b, err)
+		end := len(b) - 1
+		if end < 11 || int(b[1]) != end-2 || i2c.PEC(i2c.PEC(0, []byte{0x10 << 1}), b[:end]) != b[end] ||
+			!bytes.Equal(b[2:5], []byte{0x3b, 0x01, 0x08}) || !bytes.Equal(b[6:11], []byte{0xc0, 0x00, 0x01, cmd, 0x00}) {
+			t.Fatalf("the answer % x", b)
 		}
-		return out
+		return b[11:end]
 	case <-time.After(failsafe):
 		t.Fatal("the device did not answer")
-		return mctp.Message{}
+		return nil
 	}
 }

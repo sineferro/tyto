@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/tyto/nodeapi/bodies"
 	"github.com/sineferro/tyto/operator"
 )
 
@@ -72,7 +73,7 @@ type planned struct {
 	added   []plan
 	cancels []int
 	all     int
-	list    operator.Scheduled
+	list    bodies.Schedule
 	refuse  error
 	called  *int // notes each call, where the node is watched
 }
@@ -119,7 +120,7 @@ func (p *planned) Cancel(id int) error {
 
 func (p *planned) CancelAll() { p.note(); p.all++ }
 
-func (p *planned) List() operator.Scheduled { p.note(); return p.list }
+func (p *planned) List() bodies.Schedule { p.note(); return p.list }
 
 // scheduling is a full backend whose schedule is p.
 func scheduling(p *planned) operator.Backend {
@@ -274,7 +275,7 @@ func TestScheduleList(t *testing.T) {
 	t.Parallel()
 	t.Run("the list route", func(t *testing.T) {
 		fired := noon.Add(time.Minute)
-		p := &planned{list: operator.Scheduled{Now: noon, Dropped: 2, Entries: []operator.Entry{
+		p := &planned{list: bodies.Schedule{Now: noon, Dropped: 2, Entries: []bodies.ScheduleEntry{
 			{ID: 1, Act: "machine-ac-loss", Body: json.RawMessage(`{"feed":"feed-a"}`), Due: fired, State: "fired", Status: 204,
 				At: &fired},
 			{ID: 2, Act: "level", Body: json.RawMessage(`{"bundle":"b2"}`), Due: noon.Add(time.Hour), State: "pending"}}}}
@@ -290,7 +291,7 @@ func TestScheduleList(t *testing.T) {
 			t.Errorf("list\n got %s\nwant %s", got, want)
 		}
 		t.Run("a schedule that holds nothing lists a list, not null", func(t *testing.T) {
-			w := send(handler(secret, scheduling(&planned{list: operator.Scheduled{Now: noon}})), "GET", "/admin/v1/schedule", "")
+			w := send(handler(secret, scheduling(&planned{list: bodies.Schedule{Now: noon}})), "GET", "/admin/v1/schedule", "")
 			if got := strings.TrimSpace(w.Body.String()); got != `{"now":"2026-03-04T12:00:00Z","entries":[],"dropped":0}` {
 				t.Errorf("list %s", got)
 			}

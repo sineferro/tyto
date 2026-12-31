@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/sineferro/libhootl/api/gqlguard"
+	"github.com/sineferro/tyto/nodeapi/bodies"
 	"github.com/sineferro/tyto/operator"
 )
 
@@ -19,7 +20,7 @@ import (
 type Machine struct {
 	operator.Moment
 	Structure operator.Structure
-	State     []operator.MachineValue
+	State     []bodies.MachineValue
 	// Owner is what a key is of, by the name of a computer or a part, "node" for the whole of it and "" where that is not known.
 	Owner func(key string) string
 	// Digests and Presentation are of the same life. They are made for a question that asks for them.
@@ -132,8 +133,8 @@ func about(m Machine, b *gqlguard.Budget) *question {
 			return all
 		}),
 		links: lazily(s.Links, func(l *operator.StructureLink) string { return l.Component }),
-		keys:  lazily(m.State, func(v *operator.MachineValue) string { return v.Key }),
-		owned: lazily(m.State, func(v *operator.MachineValue) string { return m.Owner(v.Key) }),
+		keys:  lazily(m.State, func(v *bodies.MachineValue) string { return v.Key }),
+		owned: lazily(m.State, func(v *bodies.MachineValue) string { return m.Owner(v.Key) }),
 		signalOf: sync.OnceValue(func() map[string]int {
 			all := make(map[string]int, 2*len(s.Signals))
 			for i := range s.Signals {

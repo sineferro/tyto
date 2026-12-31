@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/net/rmcp"
 	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 	"github.com/sineferro/roost/testing/machines"
@@ -460,7 +461,7 @@ func TestIPMIAccountsNow(t *testing.T) {
 			t.Fatalf("before %s the account is unknown", c.what)
 		}
 		c.act()
-		if !u.Login(true) || u.Standing() != rmcp.PrivilegeOperator {
+		if !u.Login(true) || u.Standing() != ipmi.PrivilegeOperator {
 			t.Errorf("after %s the account has no login or not the level of its role", c.what)
 		}
 		if got := r.Fetch(t, "DELETE", paths[1], ""); got.Status/100 != 2 {
@@ -479,7 +480,7 @@ func TestIPMIAccountsNow(t *testing.T) {
 		}
 	}
 	u, _ := a.User(made.UserName)
-	if u.Standing == nil || u.Standing() != rmcp.PrivilegeOperator {
+	if u.Standing == nil || u.Standing() != ipmi.PrivilegeOperator {
 		t.Fatal("the account made again has not the level of its role")
 	}
 	snap := snapshotOf(t, r.n)
@@ -488,7 +489,7 @@ func TestIPMIAccountsNow(t *testing.T) {
 		t.Fatal("the snapshot holds no operator")
 	}
 	adminWant(t, r.n, 204, "POST", "/admin/v1/restore", lowered)
-	if got := u.Standing(); got != rmcp.PrivilegeUser {
+	if got := u.Standing(); got != ipmi.PrivilegeUser {
 		t.Errorf("an account of a lower role stands at level %d, want that of a user", got)
 	}
 }

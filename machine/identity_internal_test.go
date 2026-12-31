@@ -9,6 +9,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/sineferro/libhootl/hwid"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/statekey"
 )
@@ -27,7 +28,7 @@ func (p Parts) oneByOne(stated map[statekey.Key]string, drawn bool, key []byte) 
 	}
 	for _, part := range slices.Sorted(maps.Keys(parts)) {
 		lacked, _ := p.following(part, stated, drawn)
-		p.renumber(vals, part, lacked, renewal{key: key, keepMaker: true, taken: func(string) bool { return false }})
+		p.renumber(vals, part, lacked, renewal{key: key, keepMaker: true, taken: func(hwid.Digits) bool { return false }})
 		for _, k := range lacked {
 			out[k] = vals[k].Text
 		}
@@ -66,7 +67,7 @@ func TestNumbersOfOnePart(t *testing.T) {
 			if _, kept := p.Kept(stated); kept && !drawn {
 				continue // which --identity refuses
 			}
-			got := p.Numbers(stated, drawn, []byte("k"), func(string) bool { return false })
+			got := p.Numbers(stated, drawn, []byte("k"), func(hwid.Digits) bool { return false })
 			if len(of) < 2 {
 				compared++
 				if want := p.oneByOne(stated, drawn, []byte("k")); !maps.Equal(got, want) {
@@ -97,7 +98,7 @@ func TestNumbersLeftToAnother(t *testing.T) {
 	p := PartsOf(&platform.Hardware{}, map[statekey.Key]Value{a1: {Text: "02:00:5E:00:00:01"}, a2: {Text: "02:00:5E:00:00:02"},
 		b1: {Text: "02:00:5E:00:00:11"}, b2: {Text: "02:00:5E:00:00:12"}})
 	got := p.Numbers(map[statekey.Key]string{a1: "02:00:5E:00:00:11", b1: "02:00:5E:00:00:01"}, false, []byte("k"),
-		func(string) bool { return false })
+		func(hwid.Digits) bool { return false })
 	want := map[statekey.Key]string{a1: "02:00:5E:00:00:11", a2: "02:00:5E:00:00:12", b1: "02:00:5E:00:00:01",
 		b2: "02:00:5E:00:00:02"}
 	if !maps.Equal(got, want) {

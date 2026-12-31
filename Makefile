@@ -1,5 +1,5 @@
-# Local targets that mirror CI (.github/workflows/unit.yml). Plain `make` only builds, as CodeQL's
-# autobuild runs it; `make check` runs the full check.
+# What CI runs (.github/workflows), and more. Plain `make` only builds, as CodeQL's autobuild runs it; `make check` runs all
+# that CI does but what needs a container, a virtual machine or firmware.
 
 SHELL       := bash
 GO          ?= go
@@ -22,17 +22,16 @@ SHARD        = $(GO) run ./internal/dev/shard -go '$(GO)' $(SHARDS) -times $(TIM
 # matter. Packages whose test binaries start none are left out unlisted, but every e2e package is listed here or in
 # RACEALSO, or race does not start. ingest/recorded and ingest/generate start none of their own, and
 # their tests run one at a time (generate's one goroutine only stands in for a failing test). scenario starts none either;
-# testing/roostrun races whole scenarios run at once. internal/command/e2e: its nodes only answer a test beside
-# them, and node, node/e2e, serve and compare race them.
-RACESKIP     = ./ingest/recorded ./ingest/generate ./scenario ./internal/command/e2e
+# testing/roostrun races whole scenarios run at once. internal/command/e2e and nodeapi/e2e: their nodes only answer a test
+# beside them, and node, node/e2e, serve and compare race them.
+RACESKIP     = ./ingest/recorded ./ingest/generate ./scenario ./internal/command/e2e ./nodeapi/e2e
 # The packages race runs though it would not choose them. First those whose test binaries hold no go statement of the
 # module's: their tests exist for the detector, and start goroutines themselves or through AfterFunc. internal/fetch: a
-# stall seen by the clock while a body is read. internal/qemu: a program ended while its output is read. view/life: every
-# method of a surface is safe from any goroutine. view/ipmi: sessions ended and counted while datagrams come. Then the e2e
-# packages whose tests exercise concurrency themselves.
+# stall seen by the clock while a body is read. view/life: every method of a surface is safe from any goroutine. view/ipmi:
+# sessions ended and counted while datagrams come. Then the e2e packages whose tests exercise concurrency themselves.
 # node/e2e: clients and operators at once on a node whose machine moves, resets and changes level under them.
 # controller/e2e: many clients beside log reads and clock steps, and writes queued behind one held.
-RACEALSO     = ./internal/fetch ./internal/qemu ./view/life ./view/ipmi ./node/e2e ./controller/e2e
+RACEALSO     = ./internal/fetch ./view/life ./view/ipmi ./node/e2e ./controller/e2e
 # test's untagged pass: the tests the tag leaves out of the build, which -untagged-only finds. A file that only the release
 # build compiles (built !testhooks) is exercised by them alone, as scripts/release-mutants.sh proves.
 RELEASEPASS  = $(SHARD) $(PARTARG) -untagged-only testhooks $(call JSONOUT,test-plain) \
@@ -50,8 +49,8 @@ TESTFLAGS    = $(if $(COUNT),-count=$(COUNT))
 # of a repository around it. ROOST_REVISION=<label> gives another.
 ROOST_REVISION = $(shell top=$$(git -C '$(1)' rev-parse --show-toplevel 2>/dev/null) && \
 	[ "$$top" = "$$(cd '$(1)' 2>/dev/null && pwd -P)" ] && git -C '$(1)' describe --always --dirty --abbrev=40 2>/dev/null)
-# The version stamp, read from git when a target uses it; empty outside a work tree, which leaves the
-# version to Go's build information.
+# The version stamp, read from git when a target uses it; empty where neither git nor the archive says it, which leaves
+# the version to Go's build information.
 VERSION      = $(shell scripts/version.sh 2>/dev/null)
 LDFLAGS      = -X main.stamped=$(VERSION)
 # The gate checker. A gates file names the packages its Go cases run in and the scenarios its case lines are carried by:
@@ -88,7 +87,7 @@ IMAGE.romulus       = TYTO_TEST_ROMULUS_IMAGE
 IMAGE.gb200nvl      = TYTO_TEST_GB200NVL_IMAGE
 IMAGE.cpld          = TYTO_TEST_CATALINA_CPLD_IMAGE
 LIVEJOURNEYS = sdk catalina romulus gb200nvl cpld
-# The parts of the journey sdk, each a JOURNEY too: together they are the whole of it, and CI runs them side by side.
+# The parts of the journey sdk, each a JOURNEY too: together they are the whole of it.
 SDKPARTS     = sdk-emulated sdk-power sdk-flash sdk-espi sdk-scenarios
 # The suites of LIVEGATES each journey runs the packages of and judges; sdk-scenarios runs no Go test.
 SUITES.sdk          = $(foreach p,$(SDKPARTS),$(SUITES.$p))
@@ -117,22 +116,47 @@ WITHSCENARIOS = $(filter sdk sdk-scenarios,$(or $(JOURNEY),sdk))
 LIVETIMEOUT ?= $(if $(JOURNEY),$(if $(filter sdk%,$(JOURNEY)),40m,20m),90m)
 # The scenario runner: the scenarios of a roost, each on the machines that have what it needs.
 GATERUN      = $(GO) run -ldflags '$(LDFLAGS)' ./internal/dev/gaterun
-# The unix systems make cross builds and vets for, and the tag sets it vets: both, or testhooks alone, as CI's build
-# jobs do, since lint vets the untagged set on linux and it differs from the tagged one only in the release files.
+# The unix systems make cross builds and vets for, and the tag sets it vets: both, or testhooks alone, as CI
+# does, since lint vets the untagged set on linux and it differs from the tagged one only in the release files.
 CROSS_OS    ?= linux darwin freebsd netbsd openbsd
 CROSSVET    ?= both
+# What a release has a binary for.
+PLATFORMS   ?= linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 freebsd/amd64 netbsd/amd64 openbsd/amd64
 
 # Tests spend much of their time collecting short-lived garbage, so test lets more of it gather between collections. A
 # test that measures peak memory sets its own. race keeps Go's setting: the detector's memory is many times a test's own.
 test test-release: export GOGC ?= 400
 
-.PHONY: all build check test test-release test-fast test-full test-v reaper race fuzz fmt lint cross spdx gate gate-ci \
-	scenarios journeys emulation times container clean help
+.PHONY: all build check test test-release test-fast test-full test-v reaper race fuzz fmt lint lint-config cross \
+	spdx gate gate-ci scenarios journeys emulation times dist licenses test-container test-image-names test-docs-alone test-action \
+	verdict container clean help
 
 all: build
 
-## check: lint, spdx, test, race, and every scenario of the test roost
-check: lint spdx test race scenarios
+## check: all that CI runs but what needs a container, a virtual machine or firmware, with no test result from the cache, and
+## every scenario of the test roost
+check: COUNT := 1
+check: JSONDIR := local/check
+check: FROM := local/check/test-hooks.json
+# A client that cannot be fetched fails its tests, as in CI, which would skip without it.
+check: export TYTO_TEST_FETCH := 1
+# So that dist takes a work tree with changes, whose version ends in -dirty.
+check: export STAMP = $(VERSION)
+check: lint lint-config spdx test-image-names test-docs-alone test-action test gate-ci reaper race cross dist licenses scenarios
+	@echo 'check: passed. CI also runs, and this did not:'
+	@[ -n "$$TYTO_TEST_IPMITOOL" ] || command -v ipmitool > /dev/null || \
+		echo '  the test with ipmitool  there is none here'
+	@echo '  make test-container     needs docker, or nerdctl by ENGINE=nerdctl. CI runs it on arm64 too'
+	@echo '  make journeys           needs a QEMU, as TYTO_TEST_QEMU'
+	@echo '  make emulation          needs a QEMU and firmware images, as TYTO_TEST_QEMU_ARM and the names in its help'
+	@echo '  the action, action.yml, used in a job of GitHub, where make test-action has a stand-in for that'
+	@echo '  integration.yml         needs checkouts of owlet, cuckoo and parliament: scripts/check-owlet.sh and so on'
+	@echo '  make verdict            judges how the other jobs of a run ended'
+
+# gate-ci judges the run that test makes here.
+ifneq ($(filter check,$(MAKECMDGOALS)),)
+gate-ci: | test
+endif
 
 ## build: the tyto binary, ./tyto, stamped with its version (plain go build falls back to Go's VCS stamp)
 build:
@@ -179,7 +203,7 @@ reaper:
 
 ## race: tests under the race detector, with the testhooks build tag, of the packages whose test binaries start goroutines
 ## and RACESKIP does not name, and those RACEALSO names, sharded as test is; the timeout covers the slowest
-## package under the detector. PART=k/N runs one balanced part of N, as CI does in N jobs
+## package under the detector. PART=k/N runs one balanced part of N
 race:
 	$(if $(JSONDIR),mkdir -p $(JSONDIR))
 	$(SHARD) $(PARTARG) -race-needs-go $(addprefix -skip ,$(RACESKIP)) $(addprefix -also ,$(RACEALSO)) \
@@ -208,9 +232,13 @@ lint:
 	$(GO) run $(GOLANGCI) run
 	$(GO) run $(GOLANGCI) run --build-tags testhooks
 
+## lint-config: the configuration of golangci-lint has only what its schema knows. It needs the network
+lint-config:
+	$(GO) run $(GOLANGCI) config verify
+
 ## cross: every package builds and vets, tests included, on each unix the code targets (CROSS_OS, all of them by
-## default; CI's build jobs name one each), in both tag sets (CROSSVET=testhooks vets the tagged set alone). One
-## architecture serves: no file of tyto's own is constrained by architecture, and the release binary is built for each
+## default; CI leaves out linux, which its tests and lint build), in both tag sets (CROSSVET=testhooks vets the tagged set
+## alone). One architecture serves: no file of tyto's own is constrained by architecture, and the release binary is built for each
 ## in CI
 cross:
 	@set -e; for os in $(CROSS_OS); do for tags in '' testhooks; do \
@@ -219,13 +247,13 @@ cross:
 		if [ '$(CROSSVET)' = both ] || [ -n "$$tags" ]; then $(GO) vet -tags "$$tags" ./...; fi; \
 	done; done
 
-## spdx: every .go file carries the BSD-3-Clause SPDX header
+## spdx: every source file names its license
 spdx:
-	scripts/check-spdx.sh
+	$(GO) test -count=1 -run '^TestEveryFileNamesItsLicense$$' .
 
 ## gate-ci: the gate over every gates file CI judges, as CI runs it; FROM=<file> as for gate
 gate-ci:
-	@$(MAKE) --no-print-directory gate GATES='$(CIGATES)'
+	@$(MAKE) --no-print-directory gate GATES='$(CIGATES)' FROM='$(FROM)'
 
 ## gate: the gate before a merge: every suite sharded and run once (-count=1), the scenarios the gates files' case lines
 ## name run on tyto's own test roost, and then the cases of each gates file checked against both, all of them before it fails
@@ -307,10 +335,11 @@ journeys:
 ## JOURNEY=catalina runs those of the second board's image (TYTO_TEST_CATALINA_IMAGE), JOURNEY=romulus the update of a
 ## host's flash (TYTO_TEST_ROMULUS_IMAGE), JOURNEY=gb200nvl that of a device over PLDM (TYTO_TEST_GB200NVL_IMAGE),
 ## JOURNEY=cpld that of a CPLD, on a later image of the second board (TYTO_TEST_CATALINA_CPLD_IMAGE); without it, all,
-## which needs those five images. A journey runs the packages of its own suites of the gates file, and judges those alone.
-## The live tests are those named TestLive* or TestEmulatedLive*, and each skips without its image; TYTO_TEST_RECORD=<dir>
-## keeps each one's console there, and with TYTO_TEST_TRACE_I2C=1 the I2C trace of the device over PLDM. The one that waits
-## for the second board's firmware to ask its peer, which the image does not, runs only with TYTO_TEST_HMC_ASKS=1
+## which needs those five images. scripts/fetch-emulation.sh fetches the QEMU and the images that CI runs. A journey runs the
+## packages of its own suites of the gates file, and judges those alone. The live tests are those named TestLive* or
+## TestEmulatedLive*, and each skips without its image; TYTO_TEST_RECORD=<dir> keeps each one's console there, and with
+## TYTO_TEST_TRACE_I2C=1 the I2C trace of the device over PLDM. The one that waits for the second board's firmware to ask its
+## peer, which the image does not, runs only with TYTO_TEST_HMC_ASKS=1
 emulation:
 	@test -n '$(LIVEIMAGES)' || { echo 'emulation: JOURNEY is one of $(LIVEJOURNEYS) $(SDKPARTS), or none'; exit 2; }
 	@scripts/quiet-host.sh emulation
@@ -327,6 +356,54 @@ emulation:
 	exit $$rc
 	$(if $(WITHSCENARIOS),$(MAKE) scenarios EMULATE=bmc)
 
+## emulation-JOURNEY: make emulation JOURNEY=<journey>, as a target of its own, so that one make runs several journeys, some at
+## the same time (make -k -j2 -O emulation-romulus emulation-cpld), and names each that failed. An emulated board has two
+## processors, so two journeys side by side take four
+emulation-%:
+	@$(MAKE) --no-print-directory emulation JOURNEY='$*' || { echo 'the journey $* failed'; exit 1; }
+
+## dist: the release binary, which has no test hooks, for each of PLATFORMS, into dist, each checked. STAMP is the version that
+## the source has to have, as a release says it. Without it the source has to be without changes
+dist:
+	@set -e; version=$$(scripts/version.sh); want=$${STAMP:-$${version%-dirty}}; \
+	[ "$$version" = "$$want" ] || { echo "dist: the source is $$version, and not $$want"; exit 1; }; \
+	release=$$($(GO) tool -n release); \
+	for p in $(PLATFORMS); do bin=dist/tyto-$${p%/*}-$${p#*/}; echo "dist: $$bin $$version"; \
+		GOOS=$${p%/*} GOARCH=$${p#*/} CGO_ENABLED=0 GOFLAGS='' GOWORK=off $(GO) build -trimpath \
+			-ldflags "-X main.stamped=$$version" -o "$$bin" .; \
+		"$$release" check "$$bin" "$$version"; \
+		scripts/check-mark.sh "$$bin"; \
+	done
+
+## licenses: the licenses of what the release binaries hold, into dist
+licenses:
+	mkdir -p dist
+	$(GO) tool release licenses . > dist/LICENSES.txt
+
+## test-container: the image of a release, built from what make dist licenses left in dist, runs. It is pushed nowhere.
+## ENGINE=nerdctl replaces docker
+test-container:
+	$(ENGINE) build --build-arg VERSION=local -t local:tyto .
+	@set -e; want=$$(dist/tyto-linux-$$($(GO) env GOARCH) --version); \
+		ENGINE='$(ENGINE)' scripts/check-container.sh local:tyto "$${want%%$$'\n'*}"
+
+## test-image-names: the script that says which release the image tag latest is of
+test-image-names:
+	scripts/test-image-names.sh
+
+## test-docs-alone: the script that says whether a pull request changes documentation alone
+test-docs-alone:
+	scripts/test-docs-alone.sh
+
+## test-action: the action of action.yml, run as GitHub would run it, on the tyto of this tree. It needs go, node, curl and jq
+test-action: build
+	scripts/test-action.sh ./tyto
+
+## verdict: fail unless each word of RESULTS is success. The job ci judges the other jobs so
+verdict:
+	@[ -n "$$RESULTS" ] || { echo 'verdict: RESULTS is empty'; exit 1; }
+	@for r in $$RESULTS; do [ "$$r" = success ] || { echo "a run ended $$r"; exit 1; }; done
+
 ## times: rewrite the recorded test times that balance the shards and parts of test and race, from a run of every test;
 ## FROM=<file> takes them from a run already made instead, the test-hooks.json of a CI unit run's test-timings artifact
 times:
@@ -336,7 +413,7 @@ times:
 container:
 	GOOS=linux CGO_ENABLED=0 $(GO) build -trimpath -ldflags '-X main.stamped=$(VERSION)' \
 		-o dist/tyto-linux-$$($(GO) env GOARCH) .
-	scripts/licenses.sh > dist/LICENSES.txt
+	$(GO) tool release licenses . > dist/LICENSES.txt
 	$(ENGINE) build --build-arg VERSION='$(VERSION)' -t tyto:local .
 
 ## clean: remove the built binary and the test cache

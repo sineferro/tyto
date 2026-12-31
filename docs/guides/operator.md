@@ -8,6 +8,11 @@ The complete description, with every body's members and every status, is the Ope
 [operator-api.json](../reference/operator-api.json). A modelled node serves the same document at
 `/admin/v1/openapi.json`, to a call that bears a token.
 
+A program in Go can use the package `github.com/sineferro/tyto/nodeapi`, which is a client of this API. It has what a program that
+runs many nodes needs: status, the clocks, the machine's state and its changes, the schedule, snapshots, and any act by its name.
+Its package `nodeapi/fake` is a node in memory for that program's tests. The records of `--inventory` are in the package
+`github.com/sineferro/tyto/inventory`.
+
 ## The calls
 
 The API lives under `/admin/v1/` on the operator listener, which answers on `127.0.0.1:9443` unless `--admin-addr` says

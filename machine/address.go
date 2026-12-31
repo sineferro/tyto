@@ -9,8 +9,8 @@ import (
 	"maps"
 	"slices"
 	"strconv"
-	"strings"
 
+	"github.com/sineferro/libhootl/hwid"
 	"github.com/sineferro/roost/identity"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/internal/framing"
@@ -19,27 +19,19 @@ import (
 
 const local = "025a5a" // the prefix of a drawn MAC address, a locally administered one
 
-// AddressOf is the digits of the address that number is in any notation, or that it is made from, by which a MAC address and the
-// GUIDs made from it are one. It is number itself where that is none.
-func AddressOf(number string) string {
-	digits := identity.Digits(number)
-	if a, ok := identity.CardAddressIn(digits, digits); ok {
-		return a.String()
-	}
-	return number
-}
-
-// group says whether the digits are the MAC address of a group.
-func group(digits string) bool {
-	return len(digits) == identity.MACDigits && !strings.ContainsAny(digits[1:2], "02468ace")
+// AddressOf is the digits of the address that number is, or that it is made from, by which a MAC address and the GUIDs made from
+// it are one. It is empty where number is.
+func AddressOf(number hwid.Digits) hwid.Digits {
+	a, _ := number.Address()
+	return a.Digits()
 }
 
 // own is a number that a part had at the start, and its address as laid has it.
 type own struct {
 	at    statekey.Key
-	was   string
+	was   hwid.Digits
 	inRow bool // the addresses are numbered in a row, as they were not near to each other
-	identity.CardAddress
+	hwid.CardAddress
 }
 
 // near is how many counts apart no two addresses of a part may be, for their distances to be a card's own. Two that are drawn
@@ -56,7 +48,7 @@ func (p Parts) laid(part string) []own {
 	for k, v := range p.begun {
 		of, _ := p.partOf(k)
 		was := p.digitsAt(k, v.Text)
-		if a, ok := identity.CardAddressIn(was, was); ok && of == part {
+		if a, ok := was.Address(); ok && of == part {
 			by[len(a.Maker)] = append(by[len(a.Maker)], own{at: k, was: was, CardAddress: a})
 		}
 	}
@@ -76,11 +68,11 @@ func (p Parts) laid(part string) []own {
 			_, _, y := b.at.Identity()
 			return cmp.Or(cmp.Compare(kindOf(b), kindOf(a)), natural.Compare(x, y))
 		})
-		next, row := group[0].CardAddress, map[identity.CardAddress]identity.CardAddress{}
+		next, row := group[0].CardAddress, map[hwid.CardAddress]hwid.CardAddress{}
 		for _, o := range group {
 			if _, has := row[o.CardAddress]; !has {
 				row[o.CardAddress] = next
-				next = next.Moved(identity.CardAddress{Maker: next.Maker, Count: 1})
+				next = next.Moved(hwid.Move{Maker: next.Maker, By: 1})
 			}
 			o.inRow, o.CardAddress = true, row[o.CardAddress]
 			out = append(out, o)
@@ -93,7 +85,7 @@ func (p Parts) laid(part string) []own {
 func together(group []own) bool {
 	return !slices.ContainsFunc(group, func(a own) bool {
 		return slices.ContainsFunc(group, func(b own) bool {
-			return a.Maker != b.Maker || min(a.From(b.Count).Count, b.From(a.Count).Count) >= near
+			return a.Maker != b.Maker || min(a.From(b.Count).By, b.From(a.Count).By) >= near
 		})
 	})
 }
@@ -103,32 +95,32 @@ type renewal struct {
 	key       []byte
 	keepMaker bool // a MAC address that is drawn keeps its maker's prefix
 	own       []own
-	still     []statekey.Key                  // whose numbers lead no other
-	taken     func(address string) bool       // whether another has the address, by its own digits
-	draws     map[string]identity.CardAddress // the moves drawn, by the maker's prefix
+	still     []statekey.Key                 // whose numbers lead no other
+	taken     func(address hwid.Digits) bool // whether another has the address, by its own digits
+	draws     map[string]hwid.Move           // the moves drawn, by the maker's prefix
 }
 
 // free says whether the part may be given the number that is made from a as like is from its own.
-func (r *renewal) free(a identity.CardAddress, like string) bool {
-	digits := a.As(like)
-	return !r.taken(AddressOf(digits)) && identity.Digits(digits) != ""
+func (r *renewal) free(a hwid.CardAddress, like hwid.Digits) bool {
+	number := a.As(like)
+	return !number.Placeholder() && !r.taken(AddressOf(number))
 }
 
 // draw is the address drawn for o: by the first move that leaves every address of its maker's prefix free.
-func (r *renewal) draw(o own) identity.CardAddress {
-	if len(o.was) == identity.UUIDDigits {
+func (r *renewal) draw(o own) hwid.CardAddress {
+	if len(o.was) == hwid.UUIDDigits {
 		// A machine holds too few numbers for a draw to find none left.
-		drawn, _ := identity.Pseudonyms(r.key, []identity.Original{{Class: identity.UUID, Value: o.was}},
-			identity.Options{Taken: func(_ identity.Class, digits string) bool { return r.taken(digits) }})
-		return identity.CardAddress{Maker: drawn[0]}
+		drawn, _ := identity.Pseudonyms(r.key, []identity.Original{{Class: identity.UUID, Value: string(o.was)}},
+			identity.Options{Taken: func(_ identity.Class, digits string) bool { return r.taken(hwid.Digits(digits)) }})
+		return hwid.CardAddress{Maker: drawn[0]}
 	}
 	by, has := r.draws[o.Maker]
 	for n := 0; !has; n++ {
 		sum := framing.Seed(r.key, "address", o.Maker, strconv.Itoa(n))
-		by = identity.CardAddress{Maker: local, Count: binary.BigEndian.Uint32(sum) % (1 << 24)}
+		by = hwid.Move{Maker: local, By: binary.BigEndian.Uint32(sum) % (1 << 24)}
 		if len(o.Maker) != len(local) {
 			by.Maker = hex.EncodeToString(sum[4:])[:len(o.Maker)]
-		} else if r.keepMaker && !group(o.String()) { // which a capture may show, and no card has
+		} else if r.keepMaker && !o.Group() { // which a capture may show, and no card has
 			by.Maker = o.Maker
 		}
 		has = !slices.ContainsFunc(r.own, func(x own) bool { return x.Maker == o.Maker && !r.free(x.Moved(by), x.was) })

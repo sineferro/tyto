@@ -17,6 +17,8 @@ import (
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/node/nodetest"
+	"github.com/sineferro/tyto/nodeapi"
+	"github.com/sineferro/tyto/nodeapi/bodies"
 	"github.com/sineferro/tyto/operator"
 )
 
@@ -60,7 +62,7 @@ func wantRows(t *testing.T, what string, got []string, want ...string) {
 // resource may write one in another case.
 func asIdentity(t *testing.T, what string, n *Node) {
 	t.Helper()
-	got := operator.Numbers{Parts: map[string]map[string]string{}, Resources: map[string]map[string]string{}}
+	got := nodeapi.Numbers{Parts: map[string]map[string]string{}, Resources: map[string]map[string]string{}}
 	for _, x := range machineShown(t, n).Numbers {
 		if x.OwnerKind == operator.OwnedByPart {
 			put(got.Parts, x.Owner, x.Name, x.Value)
@@ -138,7 +140,7 @@ func TestMachineNumbers(t *testing.T) {
 		if p.Baseline.Frozen != frozen || !slices.Equal(p.Baseline.Replaced, replaced) {
 			t.Errorf("%s: the baseline is %+v, want %t and %v", what, p.Baseline, frozen, replaced)
 		}
-		if state := adminRead[operator.MachineState](t, n, "machine"); p.Seq != state.Seq || p.Life != state.Life {
+		if state := adminRead[bodies.MachineState](t, n, "machine"); p.Seq != state.Seq || p.Life != state.Life {
 			t.Errorf("%s: the presentation is of %d in life %d, want %d in %d", what, p.Seq, p.Life, state.Seq, state.Life)
 		}
 		asIdentity(t, what, n)

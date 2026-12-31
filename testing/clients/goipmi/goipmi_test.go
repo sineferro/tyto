@@ -14,6 +14,7 @@ import (
 
 	"github.com/bougou/go-ipmi/pkg/client"
 	"github.com/bougou/go-ipmi/pkg/types"
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/net/rmcp"
 )
 
@@ -125,7 +126,7 @@ func (s *system) setup(p rmcp.Packet) (uint8, []byte, error) {
 			return 0, nil, fmt.Errorf("proposed %+v", m)
 		}
 		s.hand.ConsoleID = m.ConsoleID
-		b, err := rmcp.OpenResponse{Tag: m.Tag, Privilege: rmcp.PrivilegeAdministrator, ConsoleID: m.ConsoleID,
+		b, err := rmcp.OpenResponse{Tag: m.Tag, Privilege: ipmi.PrivilegeAdministrator, ConsoleID: m.ConsoleID,
 			SystemID: systemID, Authentication: suite.Authentication, Integrity: suite.Integrity,
 			Confidentiality: suite.Confidentiality}.MarshalBinary()
 		return rmcp.PayloadOpenResponse, b, err

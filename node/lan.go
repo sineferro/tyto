@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/sineferro/libhootl/clock"
+	proto "github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/start/admission"
@@ -77,7 +78,7 @@ func (n *Node) ipmiOf(l *life, mo *model, made *blueprint.Composition, seed []by
 		}
 		return t
 	}
-	cfg.Came = func(c ipmi.Command, inSession bool) (f ipmi.Fault, served bool) {
+	cfg.Came = func(c proto.Command, inSession bool) (f ipmi.Fault, served bool) {
 		if !answering(v.surface.Request(v.restarts).State) {
 			return f, false
 		}

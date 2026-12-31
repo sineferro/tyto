@@ -66,15 +66,15 @@ type devNull struct{}
 
 func (devNull) Write(b []byte) (int, error) { return len(b), nil }
 
-// child is a running tyto serve of the levels machine, its host in the program, its output read.
-type child struct {
+// tytoServe is a running tyto serve of the levels machine, its host in the program, its output read.
+type tytoServe struct {
 	cmd   *exec.Cmd
 	in    io.WriteCloser
 	lines chan string
 	pid   int // the process of the host
 }
 
-func startChild(t *testing.T, qemu string, img guest.Image) *child {
+func startChild(t *testing.T, qemu string, img guest.Image) *tytoServe {
 	t.Helper()
 	cfg := withHost(t, levelRig(t, "levels", levelsDisks()...), qemu, img)
 	settings := filepath.Join(t.TempDir(), "vm.yaml")
@@ -89,7 +89,7 @@ func startChild(t *testing.T, qemu string, img guest.Image) *child {
 	in, err := cmd.StdinPipe()
 	testkit.Must(t, err)
 	testkit.Must(t, cmd.Start())
-	c := &child{cmd: cmd, lines: make(chan string, 64)}
+	c := &tytoServe{cmd: cmd, lines: make(chan string, 64)}
 	c.in = in
 	go func() {
 		sc := bufio.NewScanner(pipe)
@@ -113,7 +113,7 @@ func startChild(t *testing.T, qemu string, img guest.Image) *child {
 }
 
 // running waits for the guest of the child to say it is up, and gives the process that runs it: the one child of the child.
-func (c *child) running(t *testing.T) int {
+func (c *tytoServe) running(t *testing.T) int {
 	t.Helper()
 	for {
 		select {
@@ -131,7 +131,7 @@ func (c *child) running(t *testing.T) int {
 }
 
 // hostProcess is the child's one child process.
-func (c *child) hostProcess(t *testing.T) int {
+func (c *tytoServe) hostProcess(t *testing.T) int {
 	t.Helper()
 	tasks, err := filepath.Glob("/proc/" + strconv.Itoa(c.cmd.Process.Pid) + "/task/*/children")
 	testkit.Must(t, err)
@@ -158,14 +158,14 @@ func TestHostProcessEnds(t *testing.T) {
 
 func stopped(t *testing.T, qemu string, img guest.Image) {
 	for name, c := range map[string]struct {
-		stop func(*testing.T, *child)
+		stop func(*testing.T, *tytoServe)
 		ends func(*os.ProcessState) bool // how the process ended
 	}{
-		"SIGTERM": {func(t *testing.T, c *child) { testkit.Must(t, c.cmd.Process.Signal(syscall.SIGTERM)) },
+		"SIGTERM": {func(t *testing.T, c *tytoServe) { testkit.Must(t, c.cmd.Process.Signal(syscall.SIGTERM)) },
 			func(s *os.ProcessState) bool { return s.ExitCode() == 0 }},
-		"SIGKILL": {func(t *testing.T, c *child) { testkit.Must(t, c.cmd.Process.Kill()) },
+		"SIGKILL": {func(t *testing.T, c *tytoServe) { testkit.Must(t, c.cmd.Process.Kill()) },
 			func(s *os.ProcessState) bool { return s.Sys().(syscall.WaitStatus).Signal() == syscall.SIGKILL }},
-		"a panic": {func(t *testing.T, c *child) {
+		"a panic": {func(t *testing.T, c *tytoServe) {
 			_, err := io.WriteString(c.in, "panic\n")
 			testkit.Must(t, err)
 		},

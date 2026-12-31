@@ -6,11 +6,11 @@ import (
 	"os"
 	"testing"
 
-	"github.com/sineferro/tyto/internal/qemu"
+	"github.com/sineferro/libhootl/process/group"
 )
 
 // TestMain is a reaper first where this binary is run again as one, for a node a test runs in this process.
 func TestMain(m *testing.M) {
-	qemu.Reaper()
+	group.Reaper()
 	os.Exit(m.Run())
 }

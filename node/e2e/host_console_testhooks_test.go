@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/net/rmcp"
 	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 	"github.com/sineferro/roost/platform/statekey"
@@ -52,7 +53,7 @@ func (h *hosted) openSerial() *serial {
 	suite, _ := rmcp.LookupSuite(17)
 	s, err := c.Login(ctx, rmcptest.Login{Suite: suite, Role: 0x15, User: h.account.UserName, Password: h.account.Password})
 	testkit.Must(h.t, err)
-	_, err = s.SetPrivilege(ctx, rmcp.PrivilegeOperator)
+	_, err = s.SetPrivilege(ctx, ipmi.PrivilegeOperator)
 	testkit.Must(h.t, err)
 	p, err := s.Activate(ctx)
 	testkit.Must(h.t, err)

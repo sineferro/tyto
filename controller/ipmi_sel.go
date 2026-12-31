@@ -4,14 +4,13 @@ package controller
 
 import (
 	"cmp"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
 	"time"
 
-	"github.com/sineferro/roost/ipmi/sel"
+	"github.com/sineferro/libhootl/ipmi/sel"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/machine"
@@ -120,15 +119,15 @@ func recordOf(body []byte) (sel.Record, bool) {
 		e.SensorType = e.OemSensorType
 	}
 	at, err := time.Parse(time.RFC3339Nano, e.Created)
-	generator, told := sel.Hex(e.GeneratorID, 2)
-	kind, known := sel.SensorTypeOf(e.SensorType)
-	what, whole := sel.Hex(e.MessageID, 4)
+	v, whole := sel.EventOfMessage(e.MessageID)
+	var told, known bool
+	v.Generator, told = sel.GeneratorOf(e.GeneratorID)
+	v.SensorType, known = sel.SensorTypeOf(e.SensorType)
+	v.SensorNumber = *e.SensorNumber
 	if err != nil || !told || !known || !whole {
 		return sel.Record{}, false
 	}
-	r := sel.Event{Generator: binary.BigEndian.Uint16(generator), SensorType: kind, SensorNumber: *e.SensorNumber}.Record()
-	copy(r[12:], what)
-	return r.Logged(0, at), true
+	return v.Record().Logged(0, at), true
 }
 
 // oemSensor is DMTF's word for a type of sensor that it has no word for.
@@ -137,7 +136,7 @@ const oemSensor = "OEM"
 // record has e tell of r, where DMTF has the members for it.
 func (e *logEntry) record(r sel.Record) {
 	v := r.Event()
-	e.MessageID, e.EntryCode = fmt.Sprintf("0x%x", r[12:]), v.EntryCode()
+	e.MessageID, e.EntryCode = v.MessageID(), v.EntryCode()
 	if _, named := sel.SensorTypeName(v.SensorType); !named {
 		e.SensorType, e.OemSensorType = oemSensor, e.SensorType
 	}

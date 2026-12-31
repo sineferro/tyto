@@ -9,8 +9,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/sineferro/libhootl/qemu/child"
 	"github.com/sineferro/roost/platform"
-	"github.com/sineferro/tyto/internal/qemu"
 )
 
 const (
@@ -67,7 +67,8 @@ func uartArgs(r *platform.Recipe, dir string, args []string) ([]string, error) {
 	for range at - 1 {
 		args = append(args, "-serial", "none")
 	}
-	return append(args, "-chardev", "socket,id=host,path="+qemu.Quote(path)+",server=on,wait=off", "-serial", "chardev:host"), nil
+	return append(args, "-chardev", "socket,id=host,path="+child.Quote(path)+",server=on,wait=off",
+		"-serial", "chardev:host"), nil
 }
 
 // uartText is the host's text waiting for the firmware's port.

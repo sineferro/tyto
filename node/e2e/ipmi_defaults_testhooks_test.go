@@ -13,14 +13,12 @@ import (
 	"time"
 
 	"github.com/sineferro/libhootl/clock"
-	"github.com/sineferro/libhootl/net/rmcp"
+	proto "github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 	"github.com/sineferro/libhootl/net/wire"
-	proto "github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/node/blueprint"
 )
 
@@ -40,7 +38,7 @@ func TestIPMIDefaults(t *testing.T) {
 	t.Parallel()
 	r := modelServed(t, levelRig(t, "stored"))
 	l := lanOf(t, r)
-	s := l.As(replayAccount, rmcp.PrivilegeAdministrator)
+	s := l.As(replayAccount, proto.PrivilegeAdministrator)
 	wants := func(what string, netFn, command uint8, data []byte, code uint8, want ...byte) {
 		t.Helper()
 		if got := l.Answers(what, s, code, netFn, command, data...); !bytes.Equal(got, want) {
@@ -65,9 +63,9 @@ func TestIPMIDefaults(t *testing.T) {
 	wants("a record that is not there", storageFn, getLogEntry, []byte{0, 0, 2, 0, 0, 0xff}, 0xcb)
 	wants("under another reservation", storageFn, getLogEntry, []byte{9, 0, 1, 0, 0, 0xff}, 0xc5)
 
-	wants("the level of serial over LAN", ipmitable.NetFnTransport, getSerial, []byte{1, 2, 0, 0}, 0, 0x11, 0xc2)
-	wants("100 ms to accumulate, and a threshold of 1", ipmitable.NetFnTransport, getSerial, []byte{1, 3, 0, 0}, 0, 0x11, 20, 1)
-	wants("7 retries, each 100 ms", ipmitable.NetFnTransport, getSerial, []byte{1, 4, 0, 0}, 0, 0x11, 7, 10)
+	wants("the level of serial over LAN", proto.NetFnTransport, getSerial, []byte{1, 2, 0, 0}, 0, 0x11, 0xc2)
+	wants("100 ms to accumulate, and a threshold of 1", proto.NetFnTransport, getSerial, []byte{1, 3, 0, 0}, 0, 0x11, 20, 1)
+	wants("7 retries, each 100 ms", proto.NetFnTransport, getSerial, []byte{1, 4, 0, 0}, 0, 0x11, 7, 10)
 	wants("the end of none", proto.NetFnApp, deactivatePayload, []byte{1, 1, 0, 0, 0, 0}, 0x80)
 	p := l.Activates("serial over LAN", s)
 	silent := func(what string) {
@@ -84,7 +82,7 @@ func TestIPMIDefaults(t *testing.T) {
 		t.Errorf("typed to a host that is off: %+v, %v, want it acknowledged whole", m, err)
 	}
 	other := lanOf(t, r)
-	other.Runs("its end by another", other.As(replayAccount, rmcp.PrivilegeAdministrator), 0, deactivatePayload,
+	other.Runs("its end by another", other.As(replayAccount, proto.PrivilegeAdministrator), 0, deactivatePayload,
 		1, 1, 0, 0, 0, 0)
 	silent("ended by another")
 }

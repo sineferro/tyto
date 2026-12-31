@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/sineferro/tyto/machine/vm"
-	"github.com/sineferro/tyto/operator"
+	"github.com/sineferro/tyto/nodeapi/bodies"
 )
 
 // A computer that a card's choice keeps from running has its virtual machine ended at the reset that realises it, and the
@@ -39,7 +39,7 @@ func TestChoiceHalts(t *testing.T) {
 		t.Errorf("the computer is %q, halted by %q; want it on, and the choice named", held["host.power"], held["host.halted"])
 	}
 	var seen []string
-	for _, c := range adminRead[operator.MachineChanges](t, n, fmt.Sprintf("machine/changes?after=%d", was.Seq)).Changes {
+	for _, c := range adminRead[bodies.MachineChanges](t, n, fmt.Sprintf("machine/changes?after=%d", was.Seq)).Changes {
 		if k := strings.TrimPrefix(c.Key, "card.mode."); k != c.Key || c.Key == "host.halted" {
 			if c.Gone {
 				k += " gone"

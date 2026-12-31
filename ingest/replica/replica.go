@@ -21,10 +21,10 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
-	"github.com/sineferro/libhootl/files/jsondoc"
+	"github.com/sineferro/libhootl/encoding/jsondoc"
+	"github.com/sineferro/libhootl/hwid"
 	"github.com/sineferro/roost/identity"
 	"github.com/sineferro/roost/platform/statekey"
-
 	"github.com/sineferro/roost/sanitize/classed"
 	"github.com/sineferro/roost/start/importer"
 	"github.com/sineferro/tyto/ingest/recorded"
@@ -165,8 +165,8 @@ func Places(s recorded.Store) []Place {
 		case identity.Serial:
 			known[[2]string{string(v.Class), v.Value}] = true
 		case identity.UUID, identity.MAC:
-			if digits := identity.Digits(v.Value); digits != "" {
-				known[[2]string{string(v.Class), digits}] = true
+			if digits := hwid.Read(v.Value); digits != "" {
+				known[[2]string{string(v.Class), string(digits)}] = true
 			}
 		}
 	}
@@ -206,17 +206,17 @@ func numbersIn(text string) []Place {
 			hex++
 		}
 	}
-	if hex < identity.MACDigits {
+	if hex < hwid.MACDigits {
 		return out
 	}
-	if _, mac, _ := identity.In(text, identity.MACDigits); mac != "" {
-		out = append(out, Place{Class: identity.MAC, Number: identity.Digits(mac)})
+	if mac := hwid.ReadIn(text, hwid.MACDigits); mac != "" {
+		out = append(out, Place{Class: identity.MAC, Number: string(mac)})
 	}
-	if hex < identity.UUIDDigits {
+	if hex < hwid.UUIDDigits {
 		return out
 	}
-	if _, uuid, _ := identity.In(text, identity.UUIDDigits); uuid != "" {
-		out = append(out, Place{Class: identity.UUID, Number: identity.Digits(uuid)})
+	if uuid := hwid.ReadIn(text, hwid.UUIDDigits); uuid != "" {
+		out = append(out, Place{Class: identity.UUID, Number: string(uuid)})
 	}
 	return out
 }
@@ -331,11 +331,11 @@ func replicas(f found, d Nodes) ([]*replica, error) {
 	for k, v := range f.values {
 		captured[k] = v.Value
 	}
-	taken, stated, addresses := map[[2]string]bool{}, map[[2]string]bool{}, map[string]bool{}
+	taken, stated, addresses := map[[2]string]bool{}, map[[2]string]bool{}, map[hwid.Digits]bool{}
 	for _, numbers := range d.Stated {
 		for k, text := range numbers {
 			if c, number := d.Parts.Number(k, text); number != "" {
-				stated[c.Held(number)], addresses[machine.AddressOf(number)] = true, true
+				stated[c.Held(number)], addresses[machine.AddressOf(hwid.Read(number))] = true, true
 			}
 		}
 	}
@@ -351,21 +351,21 @@ func replicas(f found, d Nodes) ([]*replica, error) {
 				return nil, err
 			}
 		}
-		mine := map[string]bool{}
+		mine := map[hwid.Digits]bool{}
 		for _, p := range drew {
-			mine[machine.AddressOf(p)] = true
+			mine[machine.AddressOf(hwid.Read(p))] = true
 		}
-		numbers := d.Parts.Numbers(d.Stated[i], d.Drawn, replicaKey(d.Deployment, i, 0), func(address string) bool {
+		numbers := d.Parts.Numbers(d.Stated[i], d.Drawn, replicaKey(d.Deployment, i, 0), func(address hwid.Digits) bool {
 			return addresses[address] || mine[address]
 		})
 		r := swapped(f, drew, d.Parts.Renames(numbers))
 		r.parts = numbers
 		for k, p := range r.shown {
-			taken[f.values[k].Class.Held(p)], addresses[machine.AddressOf(p)] = true, true
+			taken[f.values[k].Class.Held(p)], addresses[machine.AddressOf(hwid.Read(p))] = true, true
 		}
 		for k, text := range numbers {
 			_, number := d.Parts.Number(k, text)
-			addresses[machine.AddressOf(number)] = true
+			addresses[machine.AddressOf(hwid.Read(number))] = true
 		}
 		out = append(out, r)
 	}
@@ -508,7 +508,7 @@ func macs(member, v string) []string {
 		}
 	}
 	return slices.DeleteFunc(out, func(m string) bool {
-		h := identity.Hex(m)
+		h := hwid.Hex(m)
 		return strings.Trim(h, "0") == "" || strings.Trim(h, "f") == ""
 	})
 }

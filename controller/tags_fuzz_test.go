@@ -8,7 +8,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/sineferro/libhootl/files/jsondoc"
+	"github.com/sineferro/libhootl/encoding/jsondoc"
 )
 
 // FuzzBodyTag holds the rewrites of the tag a body repeats to JSON: a body that is one object keeps every other member

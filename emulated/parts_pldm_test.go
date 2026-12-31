@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/libhootl/qemu/devices/pldm"
 	"github.com/sineferro/roost/platform"
-	"github.com/sineferro/tyto/emulated/endpoint"
 )
 
 func pldmBoard() *platform.Recipe {
@@ -40,11 +40,11 @@ func TestFirmwareDevicePart(t *testing.T) {
 			}
 		})
 		t.Run("the part is the firmware device", func(t *testing.T) {
-			parts, err := newParts(pldmBoard(), nil, nil, nil, nil)
+			parts, err := newParts(pldmBoard(), nil, nil, nil, nil, nil)
 			if err != nil || len(parts) != 1 {
 				t.Fatalf("newParts = %v, %v", parts, err)
 			}
-			if _, ok := parts[0].Device.(*endpoint.Endpoint); !ok {
+			if _, ok := parts[0].Device.(*pldm.Device); !ok {
 				t.Errorf("part 0 is %T", parts[0].Device)
 			}
 		})

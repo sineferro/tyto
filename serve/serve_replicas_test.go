@@ -21,6 +21,7 @@ import (
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/inventory"
 	"github.com/sineferro/tyto/node/nodetest"
 )
 
@@ -117,7 +118,7 @@ func TestServeInventory(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var got []record
+		var got []inventory.Record
 		if err := json.Unmarshal(b, &got); err != nil || len(got) != 2 {
 			t.Fatalf("the inventory %q holds %d records (%v), want two", b, len(got), err)
 		}
@@ -250,7 +251,7 @@ func TestServeNodeNumber(t *testing.T) {
 	m := machines.Named(t, "plain")
 	dump := m.Capture(t, fixtures.CrawlDir, m.Tree(t))
 	t.Setenv("TYTO_TEST_FAMILY", m.Machine.Family)
-	served := func(n int, args ...string) (serials []string, nodes []record) {
+	served := func(n int, args ...string) (serials []string, nodes []inventory.Record) {
 		t.Helper()
 		path := filepath.Join(t.TempDir(), "nodes.json")
 		rf, _, _ := launchedNodes(t, dump, n, append(args, "--replay", "x", "--roost", m.Roost, "--deployment-id", "rack",
@@ -297,7 +298,7 @@ func TestServePlace(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &shown); err != nil || shown.Slot != 12 || shown.Rack != "R1" {
 		t.Errorf("the chassis shows %+v (%v), want the slot 12 given and the captured rack R1", shown, err)
 	}
-	var nodes []record
+	var nodes []inventory.Record
 	if b, err := os.ReadFile(path); err != nil || json.Unmarshal(b, &nodes) != nil || len(nodes) != 1 ||
 		string(nodes[0].Places["slot"]) != "12" || string(nodes[0].Places["rack"]) != `"R1"` {
 		t.Errorf("the inventory is %s (%v), want slot 12 of rack R1", b, err)

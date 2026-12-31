@@ -6,8 +6,8 @@ import (
 	"slices"
 	"strings"
 
+	proto "github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/net/rmcp"
-	proto "github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"
@@ -98,13 +98,13 @@ func ipmiConfig(p profile.IPMI, s platform.IPMI) ipmi.Config {
 		}
 	}
 	if len(p.CommandLevels.V) > 0 {
-		cfg.Levels = map[ipmi.Command]rmcp.Privilege{}
+		cfg.Levels = map[proto.Command]proto.Privilege{}
 	}
 	for _, c := range p.CommandLevels.V {
-		cfg.Levels[ipmi.Command{NetFn: *c.NetFn, Number: *c.Command}] = c.Level.Privilege()
+		cfg.Levels[proto.Command{NetFn: *c.NetFn, Number: *c.Command}] = c.Level.Privilege()
 	}
 	for _, c := range p.OEM.V {
-		row := ipmi.OEMCommand{OEMMatch: c.Match(), Level: c.Level.Privilege(), Code: c.Code, Runs: c.Act != "" || c.Write != nil}
+		row := ipmi.OEMCommand{Match: c.Match(), Level: c.Level.Privilege(), Code: c.Code, Runs: c.Act != "" || c.Write != nil}
 		if c.Guard != nil {
 			row.Guard = c.Guard.Code
 		}
@@ -114,8 +114,8 @@ func ipmiConfig(p profile.IPMI, s platform.IPMI) ipmi.Config {
 }
 
 // ipmiLevels are the levels of the roles of the family's profile p. A role that it does not name has no access.
-func ipmiLevels(p profile.IPMI) map[string]rmcp.Privilege {
-	out := map[string]rmcp.Privilege{}
+func ipmiLevels(p profile.IPMI) map[string]proto.Privilege {
+	out := map[string]proto.Privilege{}
 	for role, l := range p.Roles {
 		out[role] = l.V.Privilege()
 	}

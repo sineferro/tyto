@@ -13,7 +13,7 @@ import (
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/tyto/operator"
+	"github.com/sineferro/tyto/nodeapi"
 )
 
 func TestScheduleFires(t *testing.T) {
@@ -339,7 +339,7 @@ func TestScheduleAtOnce(t *testing.T) {
 		t.Run("an entry due at once has been made when its add answers", func(t *testing.T) {
 			n := serving(t, rootCfg(t, testkit.Loopback()))
 			id := scheduled(t, n, "0s", "clock-scale", scaleAct(4))
-			if e := slotOf(t, n, id); e.State != operator.StateFired || e.Status != 200 || scaleOf(t, n) != 4 {
+			if e := slotOf(t, n, id); e.State != nodeapi.Fired || e.Status != 200 || scaleOf(t, n) != 4 {
 				t.Errorf("the entry as its add answered is %+v and the scale %v, want fired, answered 200, and 4", e,
 					scaleOf(t, n))
 			}
@@ -347,7 +347,7 @@ func TestScheduleAtOnce(t *testing.T) {
 		t.Run("an entry with a wait has not been made when its add answers", func(t *testing.T) {
 			n := serving(t, rootCfg(t, testkit.Loopback()))
 			id := scheduled(t, n, "1ns", "clock-scale", scaleAct(4))
-			if e := slotOf(t, n, id); e.State != operator.StatePending || scaleOf(t, n) != 1 {
+			if e := slotOf(t, n, id); e.State != nodeapi.Pending || scaleOf(t, n) != 1 {
 				t.Errorf("the entry as its add answered is %+v and the scale %v, want pending, and 1", e, scaleOf(t, n))
 			}
 		})

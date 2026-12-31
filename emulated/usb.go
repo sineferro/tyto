@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"strconv"
 
+	"github.com/sineferro/libhootl/qemu/child"
 	"github.com/sineferro/roost/platform"
-	"github.com/sineferro/tyto/internal/qemu"
 )
 
 // usbSocket is where the emulator listens for the host that joins the exported port of its virtual hub.
@@ -22,14 +22,14 @@ func usbArgs(r *platform.Recipe, dir string) ([]string, error) {
 		return nil, nil
 	}
 	args := []string{"-device", "usb-export-hc,id=usbhc",
-		"-device", r.USB.Driver + ",vhub=" + qemu.Quote(r.USB.Hub) + ",bus=usbhc.0,port=1"}
+		"-device", r.USB.Driver + ",vhub=" + child.Quote(r.USB.Hub) + ",bus=usbhc.0,port=1"}
 	for port := 1; port <= r.USB.Ports; port++ {
 		path := usbSocket(dir, port)
 		if len(path) > maxSocket {
 			return nil, ErrSocketPath
 		}
 		id := "usb" + strconv.Itoa(port)
-		args = append(args, "-chardev", "socket,id="+id+",path="+qemu.Quote(path)+",server=on,wait=off",
+		args = append(args, "-chardev", "socket,id="+id+",path="+child.Quote(path)+",server=on,wait=off",
 			"-device", "usb-redir-export,hc=usbhc,port=1."+strconv.Itoa(port)+",chardev="+id)
 	}
 	return args, nil

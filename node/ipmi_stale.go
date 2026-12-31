@@ -3,7 +3,7 @@
 package node
 
 import (
-	proto "github.com/sineferro/roost/ipmi"
+	proto "github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/ipmitable"
 )

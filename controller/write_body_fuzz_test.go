@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/libhootl/files/jsondoc"
+	"github.com/sineferro/libhootl/encoding/jsondoc"
 )
 
 // FuzzPatched holds that each property a PATCH body is read to set is named by a pointer that finds, in the body,

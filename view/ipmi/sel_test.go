@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/libhootl/net/rmcp"
-	"github.com/sineferro/roost/ipmi/sel"
+	"github.com/sineferro/libhootl/ipmi"
+	"github.com/sineferro/libhootl/ipmi/sel"
 	"github.com/sineferro/tyto/controller/ipmitable"
 	view "github.com/sineferro/tyto/view/ipmi"
 )
@@ -136,7 +136,7 @@ func TestLogCommands(t *testing.T) {
 			t.Parallel()
 			d := logDeskOf()
 			r := tabled(t, d, view.Config{SEL: true})
-			m, err := r.raised(r.console(1), as("root"), rmcp.PrivilegeOperator).Command(r.ctx, storage, c.command, c.data...)
+			m, err := r.raised(r.console(1), as("root"), ipmi.PrivilegeOperator).Command(r.ctx, storage, c.command, c.data...)
 			wantErr(t, "the answer", err, code(c.code))
 			if !bytes.Equal(m.Data, c.out) {
 				t.Errorf("answered % x, want % x", m.Data, c.out)
@@ -167,7 +167,7 @@ func TestLogSettings(t *testing.T) {
 	t.Parallel()
 	d := logDeskOf()
 	r := tabled(t, d, view.Config{SEL: true, LogAddsDropped: true, LogReadsWhole: true, Codes: view.Codes{Field: 0xc9}})
-	s := r.raised(r.console(1), as("root"), rmcp.PrivilegeOperator)
+	s := r.raised(r.console(1), as("root"), ipmi.PrivilegeOperator)
 	for _, kind := range []byte{2, 0xc0} {
 		m, err := s.Command(r.ctx, storage, addLogEntry, record(kind)...)
 		if err != nil || !bytes.Equal(m.Data, []byte{0xff, 0xff}) || !slices.Equal(d.asked, []string{"drop"}) {
@@ -192,7 +192,7 @@ func TestLogReservation(t *testing.T) {
 	d := logDeskOf()
 	ended := uint64(0)
 	r := tabled(t, d, view.Config{SEL: true, Records: repositoryOf(t), Ended: func() uint64 { return ended }})
-	s := r.raised(r.console(1), as("root"), rmcp.PrivilegeOperator)
+	s := r.raised(r.console(1), as("root"), ipmi.PrivilegeOperator)
 	run := func(what string, want uint8, command uint8, data ...byte) []byte {
 		t.Helper()
 		m, err := s.Command(r.ctx, storage, command, data...)
@@ -250,12 +250,12 @@ func TestLogReservation(t *testing.T) {
 
 	third := run("a third", 0, reserveLog)
 	ended++
-	s = r.raised(r.console(2), as("root"), rmcp.PrivilegeOperator)
+	s = r.raised(r.console(2), as("root"), ipmi.PrivilegeOperator)
 	uses("every session having ended", 0xc5, third)
 	fourth := run("a fourth", 0, reserveLog)
 	uses("held again", 0, fourth)
 	r.engine.End()
-	s = r.raised(r.console(3), as("root"), rmcp.PrivilegeOperator)
+	s = r.raised(r.console(3), as("root"), ipmi.PrivilegeOperator)
 	uses("the engine having ended", 0xc5, fourth)
 }
 
@@ -263,7 +263,7 @@ func TestLogRefusals(t *testing.T) {
 	t.Parallel()
 	d := logDeskOf()
 	r := tabled(t, d, view.Config{SEL: true, Codes: view.Codes{Full: 0xd0, Length: 0xc8, Field: 0xc9}})
-	s := r.raised(r.console(1), as("root"), rmcp.PrivilegeOperator)
+	s := r.raised(r.console(1), as("root"), ipmi.PrivilegeOperator)
 	for _, c := range []struct {
 		err  error
 		code uint8
@@ -315,7 +315,7 @@ func FuzzLogCommands(f *testing.F) {
 		}
 		d := logDeskOf()
 		r := tabled(t, d, view.Config{SEL: true})
-		s := r.raised(r.console(1), as("root"), rmcp.PrivilegeOperator)
+		s := r.raised(r.console(1), as("root"), ipmi.PrivilegeOperator)
 		_, err := s.Command(r.ctx, storage, reserveLog)
 		wantErr(t, "a reservation", err, nil)
 		m, err := s.Command(r.ctx, storage, command, data...)

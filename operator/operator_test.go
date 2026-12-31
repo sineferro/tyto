@@ -22,6 +22,8 @@ import (
 	"github.com/sineferro/tyto/controller/pins"
 	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/nodeapi"
+	"github.com/sineferro/tyto/nodeapi/bodies"
 	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/view/fault"
 	"github.com/sineferro/tyto/view/https"
@@ -479,17 +481,17 @@ func watched(called *int) operator.Backend {
 		Schedule:       &planned{called: called},
 		Attestation:    &attested{called: called},
 		Power:          func() []operator.ComputerPower { *called++; return nil },
-		Machine:        func() operator.MachineState { *called++; return operator.MachineState{} },
-		Changes:        func(uint64) operator.MachineChanges { *called++; return operator.MachineChanges{} },
+		Machine:        func() bodies.MachineState { *called++; return bodies.MachineState{} },
+		Changes:        func(uint64) bodies.MachineChanges { *called++; return bodies.MachineChanges{} },
 		Ask: func(context.Context, string, string, map[string]any) (json.RawMessage, operator.Moment, error) {
 			*called++
 			return json.RawMessage(`{}`), operator.Moment{}, nil
 		},
-		Numbers:      func() operator.Numbers { *called++; return operator.Numbers{} },
-		Renumber:     func(operator.Numbers) (operator.Numbers, error) { *called++; return operator.Numbers{}, nil },
+		Numbers:      func() nodeapi.Numbers { *called++; return nodeapi.Numbers{} },
+		Renumber:     func(nodeapi.Numbers) (nodeapi.Numbers, error) { *called++; return nodeapi.Numbers{}, nil },
 		Structure:    func() operator.MachineStructure { *called++; return operator.MachineStructure{} },
 		Presentation: func() operator.MachinePresentation { *called++; return operator.MachinePresentation{} },
-		Clocks:       func() []operator.ControllerClock { *called++; return nil },
+		Clocks:       func() []nodeapi.ControllerClock { *called++; return nil },
 	}
 }
 
@@ -700,20 +702,20 @@ func TestMachineReads(t *testing.T) {
 	var asked []uint64
 	b := operator.Backend{
 		Seed: "0a1b", ReadGuard: guard,
-		Machine: func() operator.MachineState {
-			return operator.MachineState{Now: noon, Life: 2, Seq: 7, StructureDigest: "ab", PresentationDigest: "cd",
-				State: []operator.MachineValue{
+		Machine: func() bodies.MachineState {
+			return bodies.MachineState{Now: noon, Life: 2, Seq: 7, StructureDigest: "ab", PresentationDigest: "cd",
+				State: []bodies.MachineValue{
 					{Key: "host.power", Value: &text}, {Key: "q:card.temp", Validity: "unpowered"}}}
 		},
-		Changes: func(after uint64) operator.MachineChanges {
+		Changes: func(after uint64) bodies.MachineChanges {
 			asked = append(asked, after)
-			return operator.MachineChanges{Now: noon, Life: 2, Seq: 9, StructureDigest: "ab", PresentationDigest: "cd",
-				Whole: true, More: true, Changes: []operator.MachineChange{
-					{Seq: 8, At: noon, MachineValue: operator.MachineValue{Key: "host.power", Value: &text}},
-					{Seq: 9, At: noon, MachineValue: operator.MachineValue{Key: "f:card.absent"}, Gone: true}}}
+			return bodies.MachineChanges{Now: noon, Life: 2, Seq: 9, StructureDigest: "ab", PresentationDigest: "cd",
+				Whole: true, More: true, Changes: []bodies.MachineChange{
+					{Seq: 8, At: noon, MachineValue: bodies.MachineValue{Key: "host.power", Value: &text}},
+					{Seq: 9, At: noon, MachineValue: bodies.MachineValue{Key: "f:card.absent"}, Gone: true}}}
 		},
 		Structure: func() operator.MachineStructure {
-			return operator.MachineStructure{MachineState: operator.MachineState{Now: noon, Life: 2, Seq: 7,
+			return operator.MachineStructure{MachineState: bodies.MachineState{Now: noon, Life: 2, Seq: 7,
 				StructureDigest: "ab", PresentationDigest: "cd"},
 				Structure: operator.Structure{Links: []operator.StructureLink{{Component: "card", Width: 4}}}}
 		},
@@ -723,9 +725,9 @@ func TestMachineReads(t *testing.T) {
 				Numbers: []operator.MachineNumber{{Name: "serial", Owner: "node", OwnerKind: operator.OwnedByMachine, Value: "2",
 					Baseline: new(""), Keys: []string{}, Places: []operator.NumberPlace{{Path: "/a", Pointer: "/b"}}}}}
 		},
-		Clocks: func() []operator.ControllerClock {
-			return []operator.ControllerClock{{Controller: "bmc", Now: noon},
-				{Controller: "satellite", Reason: operator.ClockAbsent}}
+		Clocks: func() []nodeapi.ControllerClock {
+			return []nodeapi.ControllerClock{{Controller: "bmc", Now: noon},
+				{Controller: "satellite", Reason: nodeapi.ClockAbsent}}
 		},
 	}
 	at, _ := json.Marshal(noon)
@@ -756,12 +758,12 @@ func TestMachineReads(t *testing.T) {
 		refusedAs(t, q, send(handler(secret, b), "GET", "/admin/v1/machine/changes?"+q, ""), 400)
 	}
 	h = operator.Handler(bearing(secret), operator.Backend{
-		Machine: func() operator.MachineState { return operator.MachineState{} },
-		Changes: func(after uint64) operator.MachineChanges {
+		Machine: func() bodies.MachineState { return bodies.MachineState{} },
+		Changes: func(after uint64) bodies.MachineChanges {
 			asked = append(asked, after)
-			return operator.MachineChanges{}
+			return bodies.MachineChanges{}
 		},
-		Clocks: func() []operator.ControllerClock { return nil }})
+		Clocks: func() []nodeapi.ControllerClock { return nil }})
 	for path, want := range map[string]string{"machine": `"state":[]`, "machine/changes": `"changes":[]`,
 		"controller/clocks": `[]`} {
 		if w := send(h, "GET", "/admin/v1/"+path, ""); !strings.Contains(w.Body.String(), want) {

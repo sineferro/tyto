@@ -346,8 +346,8 @@ func ciGated(t *testing.T) []string {
 		}
 		return b
 	}
-	if n := len(regexp.MustCompile(`make gate-ci\b`).FindAll(read(".github/workflows/unit.yml"), -1)); n != 1 {
-		t.Fatalf("the unit workflow holds %d make gate-ci runs, want one", n)
+	if n := len(regexp.MustCompile(`make gate-ci\b`).FindAll(read(".github/workflows/ci.yml"), -1)); n != 1 {
+		t.Fatalf("the workflow ci holds %d make gate-ci runs, want one", n)
 	}
 	m := regexp.MustCompile(`(?m)^CIGATES +:= \$\(addprefix testing/gates/,([^)]+)\)$`).FindSubmatch(read("Makefile"))
 	if m == nil {
@@ -458,58 +458,64 @@ func TestRepoEmulatedScenarios(t *testing.T) {
 }
 
 // liveProblems are the disagreements between the suites of the live tests' gates file, the suites that the Makefile gives
-// each journey, and the journeys that the jobs of CI's workflow run: each suite is judged by one job, and one runs the
-// scenarios.
+// each journey, and the journeys that CI's workflow runs, by a target emulation-JOURNEY for each: each suite is judged by one
+// journey, and one runs the scenarios.
 func liveProblems(suites map[string]Suite, makefile, workflow string) []string {
 	given := map[string][]string{}
 	for _, m := range regexp.MustCompile(`(?m)^SUITES\.(\S+) += ([A-Z0-9 -]+)$`).FindAllStringSubmatch(makefile, -1) {
 		given[m[1]] = strings.Fields(m[2])
 	}
-	var jobs, scenarios []string
-	if m := regexp.MustCompile(`(?m)^ +journey: \[([a-z0-9, -]+)\]$`).FindStringSubmatch(workflow); m != nil {
-		jobs = strings.Split(m[1], ", ")
+	var journeys, scenarios []string
+	for _, line := range regexp.MustCompile(`(?m)^ +(?:journeys:|- run: make) .+$`).FindAllString(workflow, -1) {
+		for _, m := range regexp.MustCompile(` emulation-([a-z0-9-]+)`).FindAllStringSubmatch(line, -1) {
+			journeys = append(journeys, m[1])
+		}
 	}
 	if m := regexp.MustCompile(`(?m)^WITHSCENARIOS += \$\(filter ([^,]+),`).FindStringSubmatch(makefile); m != nil {
 		scenarios = strings.Fields(m[1])
 	}
 	var out []string
 	judged, runs := map[string]int{}, 0
-	for _, j := range jobs {
+	for _, j := range journeys {
 		for _, s := range given[j] {
 			judged[s]++
 		}
 		if slices.Contains(scenarios, j) {
 			runs++
 		} else if len(given[j]) == 0 {
-			out = append(out, "the job "+j+" judges no suite and runs no scenario")
+			out = append(out, "the journey "+j+" judges no suite and runs no scenario")
 		}
 	}
 	for _, s := range slices.Sorted(maps.Keys(suites)) {
 		if judged[s] != 1 {
-			out = append(out, fmt.Sprintf("the suite %s is judged by %d jobs, want one", s, judged[s]))
+			out = append(out, fmt.Sprintf("the suite %s is judged by %d journeys, want one", s, judged[s]))
 		}
 	}
 	if runs != 1 {
-		out = append(out, fmt.Sprintf("%d jobs run the scenarios, want one", runs))
+		out = append(out, fmt.Sprintf("%d journeys run the scenarios, want one", runs))
 	}
 	return out
 }
 
 func TestLiveProblems(t *testing.T) {
 	const makefile = "SUITES.x-a = XA\nSUITES.y   = Y\nWITHSCENARIOS = $(filter x x-s,$(JOURNEY))\n"
-	for name, c := range map[string]struct{ jobs, suites, want string }{
-		"each suite and the scenarios once": {"x-a, x-s, y", "XA Y", ""},
-		"a suite no journey is given":       {"x-a, x-s, y", "XA XB Y", "the suite XB is judged by 0 jobs, want one"},
-		"a part no job runs":                {"x-s, y", "XA Y", "the suite XA is judged by 0 jobs, want one"},
-		"a part two jobs run":               {"x-a, x-a, x-s, y", "XA Y", "the suite XA is judged by 2 jobs, want one"},
-		"no job of the scenarios":           {"x-a, y", "XA Y", "0 jobs run the scenarios, want one"},
-		"a job of nothing":                  {"x-a, x-s, y, z", "XA Y", "the job z judges no suite and runs no scenario"},
+	for name, c := range map[string]struct{ one, other, suites, want string }{
+		"each suite and the scenarios once": {"x-a x-s", "y", "XA Y", ""},
+		"a suite no journey is given":       {"x-a x-s", "y", "XA XB Y", "the suite XB is judged by 0 journeys, want one"},
+		"a part no job runs":                {"x-s", "y", "XA Y", "the suite XA is judged by 0 journeys, want one"},
+		"a part two jobs run":               {"x-a x-s", "x-a y", "XA Y", "the suite XA is judged by 2 journeys, want one"},
+		"no job of the scenarios":           {"x-a", "y", "XA Y", "0 journeys run the scenarios, want one"},
+		"a journey of nothing":              {"x-a x-s", "y z", "XA Y", "the journey z judges no suite and runs no scenario"},
 	} {
 		suites := map[string]Suite{}
 		for _, s := range strings.Fields(c.suites) {
 			suites[s] = Suite{}
 		}
-		if got := liveProblems(suites, makefile, "        journey: ["+c.jobs+"]\n"); strings.Join(got, "\n") != c.want {
+		targets := func(journeys string) string {
+			return " emulation-" + strings.ReplaceAll(journeys, " ", " emulation-") + "\n"
+		}
+		workflow := "            journeys:" + targets(c.one) + "      - run: make -k test" + targets(c.other)
+		if got := liveProblems(suites, makefile, workflow); strings.Join(got, "\n") != c.want {
 			t.Errorf("%s: problems %q, want %q", name, got, c.want)
 		}
 	}
@@ -518,7 +524,7 @@ func TestLiveProblems(t *testing.T) {
 // Every case of the live tests is judged by a job of CI's, however its journeys are split.
 func TestRepoLiveSuitesAreRun(t *testing.T) {
 	var texts []string
-	for _, p := range []string{"Makefile", ".github/workflows/emulation.yml"} {
+	for _, p := range []string{"Makefile", ".github/workflows/ci.yml"} {
 		b, err := os.ReadFile("../../../" + p)
 		if err != nil {
 			t.Fatal(err)

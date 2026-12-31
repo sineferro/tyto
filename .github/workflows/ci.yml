@@ -1,0 +1,270 @@
+name: ci
+# All that shows a change to be sound: on a pull request, at each push to it, and once for each commit that main gets, which a
+# release asks for. Its last job, ci, is the one check that branch protection requires.
+# A job is one machine, and there are as few as keep the run no longer than its longest test: what is short goes one after
+# another on one, and a step that needs nothing of those before it runs though one of them failed. The long tests do not run on
+# a pull request that changes documentation alone. Each of their jobs sees to that by itself, so that ci has its answer.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  # A newer push to a pull request ends the run before it. A run on main has a group of its own, as a release needs it.
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+# The name of a job begins with its group: lint runs no program of the project, unit has the Go tests, and functional runs what
+# is built.
+jobs:
+  lint:
+    name: lint
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # A cache's key is saved once, by the first job to end that has it. So each job names files that no other names.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            .golangci.yml
+      - run: make lint
+      - run: make lint-config
+        if: ${{ !cancelled() }}
+      - run: make spdx
+        if: ${{ !cancelled() }}
+      - run: make test-image-names test-docs-alone
+        if: ${{ !cancelled() }}
+      # Each system but linux whole, in both tag sets, and vetted with the test hooks, on amd64 alone: no file of tyto's own is
+      # constrained by architecture, and the untagged set differs only in the release files, which lint vets on linux. Linux
+      # needs none of it: the tests build every package with the hooks, and lint type-checks both sets.
+      - run: make cross CROSS_OS="darwin freebsd netbsd openbsd" CROSSVET=testhooks
+        if: ${{ !cancelled() }}
+  unit:
+    name: unit / tests
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The sums of the pinned clients too, so that the builds of their module trees that tests make are kept.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            testing/clients/bmclib/go.sum
+            testing/clients/goipmi/go.sum
+      # For the test that runs ipmitool, which fails where TYTO_TEST_IPMITOOL names none that runs, and would skip without it.
+      - name: install ipmitool
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ipmitool
+      # Uncached, so that the tagged pass is a full run that the gate cases can be judged from.
+      - run: make test COUNT=1 JSONDIR=timings
+        env:
+          TYTO_TEST_IPMITOOL: ipmitool
+          # A pinned client that cannot be fetched fails its tests, which would skip without it.
+          TYTO_TEST_FETCH: 1
+      - run: make gate-ci FROM=timings/test-hooks.json
+        if: ${{ !cancelled() }}
+      # The tests that run QEMU, once more under the reaper of the systems that are not Linux.
+      - run: make reaper COUNT=1
+        if: ${{ !cancelled() }}
+      # Every test's events, kept so that test times can be studied across runs: from a pull request too, where a slower
+      # suite first shows, and when the run fails.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: test-timings
+          path: timings/
+          retention-days: 14
+  race:
+    name: unit / race
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - name: does the change have code
+        id: change
+        run: scripts/docs-alone.sh | tee -a "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.change.outputs.docs == 'no'
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            testing/clients/bmclib/go.sum
+      # Two packages at a time: the race detector's memory on a hosted runner. TESTFLAGS takes the place of the Makefile's
+      # own, so it says too that no result comes from the cache the setup restored. A pinned client that cannot be
+      # fetched fails its tests, which would skip without the variable.
+      - run: make race TESTFLAGS="-count=1 -p=2" JSONDIR=timings
+        if: steps.change.outputs.docs == 'no'
+        env:
+          TYTO_TEST_FETCH: 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && steps.change.outputs.docs == 'no' }}
+        with:
+          name: race-timings
+          path: timings/
+          retention-days: 14
+  # The journeys are after what needs a clean tree and before the action, whose servers run until the job ends.
+  e2e:
+    name: functional / e2e, release (amd64)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - name: does the change have code
+        id: change
+        run: scripts/docs-alone.sh | tee -a "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            scripts/guest-kernel.sh
+      # Before anything writes a file that git does not ignore, as the version says whether the tree is clean.
+      - run: make dist PLATFORMS="linux/amd64 darwin/amd64 darwin/arm64 freebsd/amd64 netbsd/amd64 openbsd/amd64"
+        if: ${{ !cancelled() }}
+        id: dist
+      - run: make licenses
+        if: ${{ !cancelled() }}
+        id: licenses
+      # As the container workflow publishes it at a release, and not pushed.
+      - run: make test-container
+        if: ${{ !cancelled() && steps.dist.outcome == 'success' && steps.licenses.outcome == 'success' }}
+      # A guest of tyto's own in the project's QEMU. The packages of its kernel alone are kept, not what the script
+      # unpacks: a tree it finds unpacked it does not check again.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ !cancelled() && steps.change.outputs.docs == 'no' }}
+        with:
+          path: |
+            ${{ runner.temp }}/emulation/downloads
+            ${{ runner.temp }}/guest-kernel/*.deb
+          key: guest-${{ hashFiles('scripts/fetch-emulation.sh', 'scripts/guest-kernel.sh') }}
+      # Where the runner offers the host's virtualisation, the guest runs on it; without, it runs emulated.
+      - name: the QEMU of the guest
+        if: ${{ !cancelled() && steps.change.outputs.docs == 'no' }}
+        run: |
+          if [ -e /dev/kvm ]; then sudo chmod a+rw /dev/kvm; fi
+          mkdir -p "$RUNNER_TEMP/recordings"
+          scripts/fetch-emulation.sh "$RUNNER_TEMP/emulation" qemu >> "$GITHUB_ENV"
+      - run: make journeys
+        if: ${{ !cancelled() && steps.change.outputs.docs == 'no' }}
+        env:
+          KERNELDIR: ${{ runner.temp }}/guest-kernel
+          TYTO_TEST_RECORD: ${{ runner.temp }}/recordings
+          # The load that the check of a quiet host would see is of the builds that have just ended.
+          TYTO_TEST_ANY_LOAD: 1
+      # What the journeys recorded, which a developer copies over the committed recordings when the change is meant.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: recordings
+          path: ${{ runner.temp }}/recordings/
+          if-no-files-found: ignore
+          retention-days: 14
+      - run: make test-action
+        if: ${{ !cancelled() }}
+        id: built
+      # Before the action, as GitHub ends the steps in the reverse order.
+      - uses: ./.github/actions/nothing-left
+        if: ${{ !cancelled() && steps.built.outcome == 'success' }}
+      - uses: ./.github/actions/two-servers
+        if: ${{ !cancelled() && steps.built.outcome == 'success' }}
+  # What a machine of the other kind shows: the binary, the image and the action run there.
+  arm64:
+    name: functional / release (arm64)
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: make dist PLATFORMS=linux/arm64
+      - run: make licenses
+      - run: make test-container
+      - run: make test-action
+      - uses: ./.github/actions/nothing-left
+      - uses: ./.github/actions/two-servers
+  # The emulated controller: each journey boots its own public firmware image, and is judged against its suite of
+  # testing/gates/emulated-live.txt. Two run at a time on a machine, in the order given, as a board has two processors.
+  # sdk-flash is the longest test of the run, so it has only a short one beside it. A run that
+  # fails keeps the console of each live test.
+  emulation:
+    name: "functional / emulation: ${{ matrix.machine }}"
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - machine: flash
+            images: sdk
+            journeys: emulation-sdk-flash emulation-sdk-power
+          - machine: cpld
+            images: sdk cpld
+            journeys: emulation-cpld emulation-sdk-espi emulation-sdk-emulated
+          - machine: boards
+            images: sdk catalina romulus gb200nvl
+            journeys: emulation-catalina emulation-romulus emulation-gb200nvl emulation-sdk-scenarios
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - name: does the change have code
+        id: change
+        run: scripts/docs-alone.sh | tee -a "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.change.outputs.docs == 'no'
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            scripts/fetch-emulation.sh
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.change.outputs.docs == 'no'
+        with:
+          path: ${{ runner.temp }}/emulation/downloads
+          key: emulation-${{ matrix.machine }}-${{ hashFiles('scripts/fetch-emulation.sh') }}
+      - name: the QEMU and the images
+        if: steps.change.outputs.docs == 'no'
+        env:
+          IMAGES: ${{ matrix.images }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/consoles"
+          # shellcheck disable=SC2086 # one word for each image
+          scripts/fetch-emulation.sh "$RUNNER_TEMP/emulation" qemu $IMAGES >> "$GITHUB_ENV"
+      # -k has the others run though one failed, and the output of each is kept together.
+      - run: make -k -j2 -O ${{ matrix.journeys }}
+        if: steps.change.outputs.docs == 'no'
+        env:
+          TYTO_TEST_RECORD: ${{ runner.temp }}/consoles
+          # The second of two journeys starts beside the first, which the check of a quiet host would take for a busy one.
+          TYTO_TEST_ANY_LOAD: 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: consoles-${{ matrix.machine }}
+          path: ${{ runner.temp }}/consoles/
+          if-no-files-found: ignore
+          retention-days: 14
+  # A job that was skipped would count as passed, so this one runs whatever became of the others, and fails unless all passed.
+  ci:
+    needs: [lint, unit, race, e2e, arm64, emulation]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: make verdict
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}

@@ -15,10 +15,9 @@ import (
 	"time"
 
 	"github.com/sineferro/libhootl/clock"
-	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/libhootl/redfish"
-	"github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/platform/statekey"
@@ -200,7 +199,7 @@ func (b *booter) made(w bootWorld) (*controller.Sim, error) {
 			Profile: family.Sessions})}
 	if !w.noIPMI {
 		opts = append(opts, controller.WithIPMI(controller.IPMISettings{
-			Levels: map[string]rmcp.Privilege{"Administrator": rmcp.PrivilegeAdministrator},
+			Levels: map[string]ipmi.Privilege{"Administrator": ipmi.PrivilegeAdministrator},
 			Chassis: controller.Chassis{Computer: "host", Boot: w.store, Acts: map[ipmitable.ChassisControl]platform.ResetAct{
 				ipmitable.PowerDown: platform.ActOff, chassisUp: platform.ActOn, chassisReset: platform.ActRestart}}}))
 	}

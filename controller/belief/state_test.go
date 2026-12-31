@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/libhootl/files/jsonwalk"
+	"github.com/sineferro/libhootl/encoding/jsonwalk"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller/belief"

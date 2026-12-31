@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
@@ -245,8 +245,8 @@ func ipmiStale(t *testing.T) {
 	kept := controller.Account{UserName: "kept", Password: "kept-pw-0123", RoleID: "Operator"}
 	made := controller.Account{UserName: "made", Password: "made-pw-0123", RoleID: "Operator"}
 	r.Enrolled(t, kept)
-	s := l.As(replayAccount, rmcp.PrivilegeOperator)
-	admin := l.As(replayAccount, rmcp.PrivilegeAdministrator)
+	s := l.As(replayAccount, ipmi.PrivilegeOperator)
+	admin := l.As(replayAccount, ipmi.PrivilegeAdministrator)
 	name := func(id uint8) string {
 		t.Helper()
 		return string(bytes.TrimRight(l.Runs("a name", admin, 0, getUserName, id), "\x00"))
@@ -295,7 +295,7 @@ func ipmiStale(t *testing.T) {
 func ipmiStaleLimit(t *testing.T) {
 	r := modelServed(t, levelRig(t, "surface", ipmiWithLife))
 	l := lanOf(t, r)
-	admin, other := l.As(replayAccount, rmcp.PrivilegeAdministrator), l.As(replayAccount, rmcp.PrivilegeAdministrator)
+	admin, other := l.As(replayAccount, ipmi.PrivilegeAdministrator), l.As(replayAccount, ipmi.PrivilegeAdministrator)
 	shows := func(what string, active, kept byte) {
 		t.Helper()
 		for which, want := range map[byte]byte{0x80: active, 0x40: kept} {
@@ -309,8 +309,8 @@ func ipmiStaleLimit(t *testing.T) {
 	l.Runs("a limit kept", admin, 0, setChannelAccess, 1, 0, 0x42)
 	shows("stale", 4, 4)
 	for what, s := range map[string]*rmcptest.Session{"that wrote": admin, "beside it": other,
-		"opened since": l.As(replayAccount, rmcp.PrivilegeAdministrator)} {
-		if got := l.Level(s); got != rmcp.PrivilegeAdministrator {
+		"opened since": l.As(replayAccount, ipmi.PrivilegeAdministrator)} {
+		if got := l.Level(s); got != ipmi.PrivilegeAdministrator {
 			t.Errorf("stale: the session %s is at level %d, want 4", what, got)
 		}
 	}
@@ -318,10 +318,10 @@ func ipmiStaleLimit(t *testing.T) {
 	shows("up", 3, 2)
 	for what, s := range map[string]*rmcptest.Session{"that wrote": admin, "beside it": other,
 		"opened since": l.In(replayAccount)} {
-		if got := l.Level(s); got > rmcp.PrivilegeOperator {
+		if got := l.Level(s); got > ipmi.PrivilegeOperator {
 			t.Errorf("up: the session %s is at level %d, want 3 at most", what, got)
 		}
-		if _, err := s.SetPrivilege(l.Ctx, rmcp.PrivilegeAdministrator); !errors.Is(err, rmcptest.CompletionError(0x81)) {
+		if _, err := s.SetPrivilege(l.Ctx, ipmi.PrivilegeAdministrator); !errors.Is(err, rmcptest.CompletionError(0x81)) {
 			t.Errorf("up: the session %s raised: %v, want the code 0x81", what, err)
 		}
 	}

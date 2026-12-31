@@ -17,7 +17,8 @@ import (
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/operator"
+	"github.com/sineferro/tyto/nodeapi"
+	"github.com/sineferro/tyto/nodeapi/bodies"
 )
 
 func adminRead[T any](t *testing.T, n *Node, path string) T {
@@ -37,7 +38,7 @@ func TestMachineReads(t *testing.T) {
 				n.Machine().View().Seq())
 		}
 		adminWant(t, n, 204, "POST", "/admin/v1/machine/ac-loss", feedA)
-		got := adminRead[operator.MachineChanges](t, n, fmt.Sprintf("machine/changes?after=%d", was.Seq))
+		got := adminRead[bodies.MachineChanges](t, n, fmt.Sprintf("machine/changes?after=%d", was.Seq))
 		if !got.Whole || got.Life != was.Life || len(got.Changes) == 0 || got.Changes[0].Seq != was.Seq+1 {
 			t.Fatalf("the changes are %+v, want them whole, of life %d, from %d", got, was.Life, was.Seq+1)
 		}
@@ -50,7 +51,7 @@ func TestMachineReads(t *testing.T) {
 		if got.Seq != now.Seq || held["host.power"] != "off" || fmt.Sprint(held) != fmt.Sprint(want) {
 			t.Errorf("the changes to %d give %v, want at %d %v", got.Seq, held, now.Seq, want)
 		}
-		if rest := adminRead[operator.MachineChanges](t, n, fmt.Sprintf("machine/changes?after=%d", now.Seq)); !rest.Whole ||
+		if rest := adminRead[bodies.MachineChanges](t, n, fmt.Sprintf("machine/changes?after=%d", now.Seq)); !rest.Whole ||
 			rest.Seq != now.Seq || len(rest.Changes) != 0 {
 			t.Errorf("the changes since the last are %+v, want none, whole, at %d", rest, now.Seq)
 		}
@@ -65,8 +66,8 @@ func TestMachineReads(t *testing.T) {
 		last, read, pages := r.n.Machine().View().Seq(), was.Seq, 0
 		var at time.Time
 		for more := true; more; pages++ {
-			got := adminRead[operator.MachineChanges](t, r.n, fmt.Sprintf("machine/changes?after=%d", read))
-			if !got.Whole || len(got.Changes) == 0 || len(got.Changes) > operator.MaxChanges ||
+			got := adminRead[bodies.MachineChanges](t, r.n, fmt.Sprintf("machine/changes?after=%d", read))
+			if !got.Whole || len(got.Changes) == 0 || len(got.Changes) > nodeapi.MaxChanges ||
 				got.Changes[0].Seq != read+1 || got.Changes[0].At.Equal(at) {
 				t.Fatalf("page %d after %d: %d changes, whole %t; want the next instants", pages, read, len(got.Changes),
 					got.Whole)
@@ -83,13 +84,13 @@ func TestMachineReads(t *testing.T) {
 		for i := range 4000 {
 			n.Machine().Do(machine.Command{From: byOperator(), Act: machine.Feed{Feed: "feed-a", On: i%2 == 1}})
 		}
-		got := adminRead[operator.MachineChanges](t, n, fmt.Sprintf("machine/changes?after=%d", was.Seq))
+		got := adminRead[bodies.MachineChanges](t, n, fmt.Sprintf("machine/changes?after=%d", was.Seq))
 		if got.Whole || !got.More || len(got.Changes) != 0 || got.Seq != was.Seq {
 			t.Fatalf("%d changes to %d, whole %t, more %t; want none, not whole, to %d, and more", len(got.Changes), got.Seq,
 				got.Whole, got.More, was.Seq)
 		}
 		now, _ := machineHolds(t, n)
-		on := adminRead[operator.MachineChanges](t, n, fmt.Sprintf("machine/changes?after=%d", now.Seq))
+		on := adminRead[bodies.MachineChanges](t, n, fmt.Sprintf("machine/changes?after=%d", now.Seq))
 		if !on.Whole || on.More {
 			t.Errorf("the changes after the state are %+v, want them whole, and no more", on)
 		}
@@ -102,7 +103,7 @@ func TestMachineReads(t *testing.T) {
 				n.Machine().Do(machine.Command{From: byOperator(), Act: machine.Condition{Component: "bmc", Health: health}})
 			}
 		}
-		got := adminRead[operator.MachineChanges](t, n, fmt.Sprintf("machine/changes?after=%d", was.Seq))
+		got := adminRead[bodies.MachineChanges](t, n, fmt.Sprintf("machine/changes?after=%d", was.Seq))
 		if got.Whole || got.Life != was.Life || len(got.Changes) == 0 || got.Changes[0].Seq <= was.Seq+1 ||
 			got.Seq != got.Changes[len(got.Changes)-1].Seq {
 			t.Errorf("the changes after %d are %d to %d of life %d, whole %t; want the kept ones of life %d, not whole",
@@ -112,7 +113,7 @@ func TestMachineReads(t *testing.T) {
 	t.Run("changes past what the machine has are not whole", func(t *testing.T) {
 		n := servedMachine(t, machines.Named(t, "levels"), bundleStep{Bundle: "b1"}, epoch).r.n
 		was, _ := machineHolds(t, n)
-		got := adminRead[operator.MachineChanges](t, n, "machine/changes?after=99999")
+		got := adminRead[bodies.MachineChanges](t, n, "machine/changes?after=99999")
 		if got.Whole || len(got.Changes) != 0 || got.Life != was.Life || got.Seq != 99999 {
 			t.Errorf("the changes are %+v, want none, not whole, of life %d, at 99999", got, was.Life)
 		}
@@ -129,7 +130,7 @@ func TestMachineReads(t *testing.T) {
 		r, l := clocked(t)
 		clocks := func() time.Time {
 			t.Helper()
-			got := adminRead[[]operator.ControllerClock](t, r.n, "controller/clocks")
+			got := adminRead[[]nodeapi.ControllerClock](t, r.n, "controller/clocks")
 			if len(got) != 1 || got[0].Controller != "bmc" {
 				t.Fatalf("the clocks are %+v, want the bmc's", got)
 			}
@@ -147,7 +148,7 @@ func TestMachineReads(t *testing.T) {
 		n := modelServed(t, levelRig(t, "relay")).n
 		is := func(what string, out ...string) {
 			t.Helper()
-			got := adminRead[[]operator.ControllerClock](t, n, "controller/clocks")
+			got := adminRead[[]nodeapi.ControllerClock](t, n, "controller/clocks")
 			if len(got) != 2 || got[0].Controller != "bmc" || got[1].Controller != "satellite" {
 				t.Fatalf("%s: the clocks are %+v, want those of the two controllers", what, got)
 			}

@@ -6,8 +6,9 @@ import (
 	"errors"
 	"time"
 
+	"github.com/sineferro/libhootl/ipmi"
+	"github.com/sineferro/libhootl/ipmi/records"
 	"github.com/sineferro/libhootl/net/rmcp"
-	"github.com/sineferro/roost/ipmi/records"
 	"github.com/sineferro/tyto/controller/ipmitable"
 )
 
@@ -26,8 +27,8 @@ type Config struct {
 	GUID [16]byte
 	// Channel is the number of the LAN channel served, 1 to 11. The default is 1.
 	Channel uint8
-	// Limit is the highest level the channel allows. The default is rmcp.PrivilegeAdministrator.
-	Limit rmcp.Privilege
+	// Limit is the highest level the channel allows. The default is ipmi.PrivilegeAdministrator.
+	Limit ipmi.Privilege
 	// Suites are the cipher suites offered, in order. The default is 3 and 17, each at every level. A suite without integrity,
 	// 0, 1, 6 or 15, lets anyone who knows a session's id send in it.
 	Suites []Suite
@@ -47,7 +48,7 @@ type Config struct {
 	Statuses  Statuses
 	Codes     Codes
 	// Levels overrides the level that commands need. One whose command is not served changes nothing.
-	Levels map[Command]rmcp.Privilege
+	Levels map[ipmi.Command]ipmi.Privilege
 	// Device is what Get Device ID tells, beside the revision that Table gives. The default is of no number, maker or product,
 	// and supports nothing.
 	Device ipmitable.Device
@@ -78,7 +79,7 @@ type Config struct {
 	// that the engine or a Handler serves is never one of them. The default is none of them.
 	OEM []OEMCommand
 	// Handlers are the commands served beside the engine's own, which they may not replace.
-	Handlers map[Command]Handler
+	Handlers map[ipmi.Command]Handler
 	// Table, where set, gives what the user, channel, device, chassis, record, sensor and FRU commands read and write, and
 	// has them served. It is asked for each time, and it and what it gives are called as a Handler is. How the channel may be
 	// used is then as Table says, and not as Limit does: a datagram outside a session is dropped while the channel takes no
@@ -90,7 +91,7 @@ type Config struct {
 	// Came, where set, is told of each request as it comes, before anything is done for it. It says whether the request is
 	// served at all, and gives the fault that applies to it, the zero Fault for none and a FaultExpire only for one in a
 	// session. It is called as a Handler is. The messages of a login, a ping and a datagram that is dropped are no requests.
-	Came func(c Command, inSession bool) (Fault, bool)
+	Came func(c ipmi.Command, inSession bool) (Fault, bool)
 	// Later is given what a FaultLatency holds back, and is set where Came is. It calls answer once, after d has passed, as
 	// Handle is called and with whether the request is served still, and sends what that gives as Handle's answer.
 	Later func(d time.Duration, answer func(served bool) []byte)
@@ -110,8 +111,8 @@ type Config struct {
 type Ran struct {
 	Channel uint8
 	Session uint32         // 0 outside a session
-	Level   rmcp.Privilege // the session's as the request came, 0 outside one
-	Command Command
+	Level   ipmi.Privilege // the session's as the request came, 0 outside one
+	Command ipmi.Command
 	Code    uint8     // the completion code
 	Length  int       // how many bytes of data came
 	At      time.Time // when it came, or when its FaultLatency was over
@@ -124,7 +125,7 @@ type Suite struct {
 	ID uint8
 	// Limit is the highest level the suite may be used at, zero being every level, which is told as that of an administrator.
 	// It is held to only under Config.SuiteLimits.
-	Limit rmcp.Privilege
+	Limit ipmi.Privilege
 }
 
 // Capabilities is what Get Channel Authentication Capabilities reports beside the support of RMCP+. Neither field changes
@@ -189,7 +190,7 @@ const (
 type User struct {
 	ID    uint8 // the user id, up to 63
 	Key   rmcp.Key
-	Limit rmcp.Privilege // the highest level it may have, zero being no access
+	Limit ipmi.Privilege // the highest level it may have, zero being no access
 	// Login is told of the login that the user was looked up for, once: whether the console proved that it holds the
 	// password. What it returns is whether the user is let in. Where it is not though the password was right, since its
 	// account was locked, disabled or changed meanwhile, the login is refused with Statuses.Disabled. Under cipher suite 0,
@@ -198,5 +199,5 @@ type User struct {
 	// Standing is the highest level that a session this user opened may have now, zero where it is to end: the account is
 	// gone, disabled, of another password or of no access. It is asked of every open session as each datagram comes, before
 	// the datagram is read. A session whose limit it lowered keeps the lower one.
-	Standing func() rmcp.Privilege
+	Standing func() ipmi.Privilege
 }

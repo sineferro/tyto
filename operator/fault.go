@@ -11,6 +11,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"github.com/sineferro/tyto/nodeapi/bodies"
 	"github.com/sineferro/tyto/view/fault"
 	"github.com/sineferro/tyto/view/https"
 	"github.com/sineferro/tyto/view/ipmi"
@@ -282,10 +283,7 @@ func (b faultBody) redfishFault(r fault.Rule, delay time.Duration) https.Fault {
 }
 
 // clearBody is which faults to clear: one by its id, or all.
-type clearBody struct {
-	ID  *int  `json:"id,omitempty"`
-	All *bool `json:"all,omitempty"`
-}
+type clearBody bodies.Clear
 
 type (
 	clearByID struct {

@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/sineferro/libhootl/clock"
-	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 	"github.com/sineferro/roost/start/admission"
 	"github.com/sineferro/roost/testing/machines"
@@ -88,7 +88,7 @@ func TestIPMIBoot(t *testing.T) {
 	t.Run("T-IPMI-023", func(t *testing.T) {
 		r := booting(t, "{}", "")
 		l := lanOf(t, r)
-		s := l.As(replayAccount, rmcp.PrivilegeAdministrator)
+		s := l.As(replayAccount, ipmi.PrivilegeAdministrator)
 		l.wantFlags("as captured", s, bootSpent, toNone)
 		l.chassis("begin", s, 0, setBootOptions, bootProgress, 1)
 		l.wantOption("begun", s, bootProgress, 1)
@@ -118,13 +118,13 @@ func TestIPMIBoot(t *testing.T) {
 		t.Run("cleared after 60 s", func(t *testing.T) {
 			r := booting(t, "{}", expiring)
 			l := lanOf(t, r)
-			s := l.As(replayAccount, rmcp.PrivilegeOperator)
+			s := l.As(replayAccount, ipmi.PrivilegeOperator)
 			l.setsFlags("PXE once", s, onceUEFI, toPXE)
 			advancedBy(t, r.n, "59s")
 			l.wantFlags("after 59 s", s, onceUEFI, toPXE)
 			wantOverride(t, r, "after 59 s", "Once Pxe UEFI")
 			advancedBy(t, r.n, "1s")
-			l.wantFlags("after 60 s", l.As(replayAccount, rmcp.PrivilegeOperator), bootSpent, toPXE)
+			l.wantFlags("after 60 s", l.As(replayAccount, ipmi.PrivilegeOperator), bootSpent, toPXE)
 			wantOverride(t, r, "after 60 s", "Disabled Pxe UEFI")
 			if strings.Contains(snapshotOf(t, r.n), "ipmiBoot") {
 				t.Error("flags that have expired are kept as IPMI's")
@@ -143,7 +143,7 @@ func TestIPMIBoot(t *testing.T) {
 			t.Run(name, func(t *testing.T) {
 				r := booting(t, "{}", c.family)
 				l := lanOf(t, r)
-				s := l.As(replayAccount, rmcp.PrivilegeOperator)
+				s := l.As(replayAccount, ipmi.PrivilegeOperator)
 				code := uint8(0)
 				if strings.Contains(c.family, "unserved") {
 					code = unserved
@@ -156,7 +156,7 @@ func TestIPMIBoot(t *testing.T) {
 				l.setsFlags("PXE once", s, onceUEFI, toPXE)
 				l.chassis("what clears the flags", s, code, setBootOptions, bootClearing, c.keep)
 				advancedBy(t, r.n, "10m")
-				s = l.As(replayAccount, rmcp.PrivilegeOperator)
+				s = l.As(replayAccount, ipmi.PrivilegeOperator)
 				if code == 0 {
 					l.wantOption("after ten minutes", s, bootClearing, c.keep)
 				}
@@ -189,7 +189,7 @@ func TestIPMIBoot(t *testing.T) {
 					t.Error("the status does not list the store")
 				}
 				l := lanOf(t, r)
-				s := l.As(replayAccount, rmcp.PrivilegeOperator)
+				s := l.As(replayAccount, ipmi.PrivilegeOperator)
 				l.setsFlags("PXE over IPMI", s, onceUEFI, toPXE)
 				wantOverride(t, r, "set over IPMI", "Disabled None UEFI")
 				overrides(t, r, "Once", "Hdd", "Legacy")
@@ -297,7 +297,7 @@ func TestIPMIBootOptionsKept(t *testing.T) {
 	t.Parallel()
 	r := booting(t, "{}", "")
 	l := lanOf(t, r)
-	s := l.As(replayAccount, rmcp.PrivilegeAdministrator)
+	s := l.As(replayAccount, ipmi.PrivilegeAdministrator)
 	l.chassis("flags", s, 0, setBootOptions, bootFlags, onceUEFI, toPXE, 0x40, 0, 0)
 	l.chassis("clear", s, 0, setBootOptions, bootClearing, 0x15)
 	l.chassis("acknowledge", s, 0, setBootOptions, bootAcknowledge, 0x1f, 0x12)

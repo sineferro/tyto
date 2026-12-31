@@ -8,10 +8,9 @@ import (
 	"regexp"
 
 	"github.com/danielgtaylor/huma/v2"
-)
 
-// reasonForm is what a reason is: a short lower-case word, hyphenated.
-const reasonForm = `[a-z0-9][a-z0-9-]{0,47}`
+	"github.com/sineferro/tyto/nodeapi/bodies"
+)
 
 // The forms of the names by which a refusal says which number it is about: any other name is left out, whoever sent it.
 const (
@@ -20,9 +19,9 @@ const (
 )
 
 var (
-	reasonRE = regexp.MustCompile("^" + reasonForm + "$")
+	reasonRE = regexp.MustCompile("^" + bodies.ReasonForm + "$")
 	// reasonJSON is the one body a refusal may have.
-	reasonJSON = regexp.MustCompile(`^\{"reason":"(` + reasonForm + `)"(?:,"part":"` + nameForm + `")?(?:,"resource":"` +
+	reasonJSON = regexp.MustCompile(`^\{"reason":"(` + bodies.ReasonForm + `)"(?:,"part":"` + nameForm + `")?(?:,"resource":"` +
 		pathForm + `")?(?:,"name":"` + nameForm + `")?\}\n$`)
 	nameRE = regexp.MustCompile("^" + nameForm + "$")
 	pathRE = regexp.MustCompile("^" + pathForm + "$")
@@ -37,12 +36,7 @@ func givesReason(status int) bool {
 }
 
 // reasonBody is the body of a refusal that gives a reason.
-type reasonBody struct {
-	Reason   string `json:"reason"`
-	Part     string `json:"part,omitempty"`
-	Resource string `json:"resource,omitempty"`
-	Name     string `json:"name,omitempty"`
-}
+type reasonBody bodies.Refused
 
 // members are the members of a refusal's body that say where at is.
 func (at NumberAt) members() string {
@@ -73,7 +67,7 @@ func (r reasoned) Error() string { return r.err.Error() }
 func (r reasoned) Unwrap() error { return r.err }
 
 // Conflict is ErrConflict that is answered with the reason word, joined with the causes, which are never answered. A
-// word that is not a reason (see reasonForm) is answered as "conflict".
+// word that is not a reason (see bodies.ReasonForm) is answered as "conflict".
 func Conflict(word string, causes ...error) error {
 	return errors.Join(append([]error{reasoned{ErrConflict, word}}, causes...)...)
 }

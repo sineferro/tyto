@@ -16,8 +16,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/sineferro/libhootl/files/jsondoc"
-	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/encoding/jsondoc"
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/libhootl/redfish"
 	"github.com/sineferro/roost/platform/profile"
@@ -654,7 +654,7 @@ func (s *Sim) ranked(t *table, c SavedAccount) bool {
 	if t == s.table {
 		return c.Level == 0 && s.knownRole(c.RoleID)
 	}
-	return c.RoleID == "" && c.Level <= rmcp.PrivilegeOEM
+	return c.RoleID == "" && c.Level <= ipmi.PrivilegeOEM
 }
 
 // shifted is t by d, or none where t is none.

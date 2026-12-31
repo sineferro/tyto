@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"net"
 	"net/http"
@@ -171,6 +172,7 @@ type Controller struct {
 
 	read map[int][sha256.Size]byte // the digest of each held flash, by its place in the storage, as last read; ReadHeld's
 
+	espiTold   [2]bool        // the log says so of espi.ErrFrame and of espi.ErrVersion; the runs' chipset's of them alone
 	portless   bool           // the log says that the emulator has no port for POST codes; the runs' writer's of them alone
 	renewed    bool           // the storage is still to be built for the controller that Renew put in; the loop's alone
 	wg         sync.WaitGroup // every goroutine but the teller
@@ -213,7 +215,8 @@ func Open(cfg Config) (*Controller, error) {
 	}
 	var c *Controller
 	reconfigured := make(chan struct{}, 1)
-	parts, err := newParts(cfg.Recipe, cfg.Time, cfg.TimeSet, func(s string) { c.logLine(s) }, func() { signal(reconfigured) })
+	parts, err := newParts(cfg.Recipe, cfg.Clock, cfg.Time, cfg.TimeSet, slog.New(lineHandler(func(s string) { c.logLine(s) })),
+		func() { signal(reconfigured) })
 	if err != nil {
 		return nil, err
 	}

@@ -33,7 +33,6 @@ import (
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/emulated/cpld"
 	"github.com/sineferro/tyto/emulated/emutest"
-	"github.com/sineferro/tyto/emulated/pldm"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -355,8 +354,8 @@ func TestLiveCPLD(t *testing.T) {
 			return target != ""
 		})
 		u := configured(t, f)
-		device := []pldmDescriptor{{pldm.DescriptorIANA, binary.LittleEndian.AppendUint32(nil, u.iana)},
-			{vendorDescriptor, append(append([]byte{pldm.StringASCII, byte(len(u.compatible))}, u.compatible...), 0)}}
+		device := []pldmDescriptor{{ianaDescriptor, binary.LittleEndian.AppendUint32(nil, u.iana)},
+			{vendorDescriptor, append(append([]byte{asciiString, byte(len(u.compatible))}, u.compatible...), 0)}}
 		update := func(usercode uint32, pages int) string {
 			version := fmt.Sprintf("%08x", usercode)
 			fill := sha256.Sum256([]byte(version))[0]

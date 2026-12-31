@@ -6,9 +6,9 @@ package main
 import (
 	"os"
 
+	"github.com/sineferro/libhootl/process/group"
 	"github.com/sineferro/roost/program/version"
 	"github.com/sineferro/tyto/internal/command"
-	"github.com/sineferro/tyto/internal/qemu"
 	"github.com/sineferro/tyto/machine/software"
 )
 
@@ -16,7 +16,7 @@ import (
 var stamped string
 
 func main() {
-	qemu.Reaper() // before anything else: a reaper is this binary run again
+	group.Reaper() // before anything else: a reaper is this binary run again
 	software.Reaper()
 	version.Set(stamped)
 	os.Exit(command.Main(os.Args[1:], os.Stdout, os.Stderr))

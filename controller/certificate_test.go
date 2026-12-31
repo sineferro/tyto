@@ -21,7 +21,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/libhootl/files/jsonwalk"
+	"github.com/sineferro/libhootl/encoding/jsonwalk"
 )
 
 // bundleOf is a certificate made for key, and the key, each as PEM.

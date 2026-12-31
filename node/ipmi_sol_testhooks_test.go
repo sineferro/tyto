@@ -12,9 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/roost/testing/machines"
-	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/node/nodetest"
 )
 
@@ -24,7 +23,7 @@ func TestIPMISerialLeft(t *testing.T) {
 	r := modelServed(t, levelRig(t, "levels", append(nodetest.WithAccounts("levels"), machines.Replace(
 		"platforms/levels/controllers/bmc/L1.yaml", "stated:", "ipmi: {sol: {}}\nstated:"))...))
 	c := lanOf(t, r)
-	c.Activates("as opened", c.As(replayAccount, rmcp.PrivilegeAdministrator))
+	c.Activates("as opened", c.As(replayAccount, ipmi.PrivilegeAdministrator))
 	l := r.n.lifeNow()
 	left := func(what string, ctx context.Context) {
 		t.Helper()
@@ -111,8 +110,8 @@ func TestIPMISerialRows(t *testing.T) {
 	}
 	snap := snapshotOf(t, r.n)
 	l := lanOf(t, r)
-	s := l.As(replayAccount, rmcp.PrivilegeAdministrator)
-	l.Answers("the retries", s, 0, ipmitable.NetFnTransport, setSerial, 1, 4, 2, 10)
+	s := l.As(replayAccount, ipmi.PrivilegeAdministrator)
+	l.Answers("the retries", s, 0, ipmi.NetFnTransport, setSerial, 1, 4, 2, 10)
 	changed := slices.Clone(defaults)
 	changed[6] = "retries=2 client"
 	want(r.n, "set by a client", changed...)

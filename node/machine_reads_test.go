@@ -8,11 +8,11 @@ import (
 
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/operator"
+	"github.com/sineferro/tyto/nodeapi"
 )
 
 func TestAPageOfChangesEndsWithAnInstant(t *testing.T) {
-	const most = operator.MaxChanges
+	const most = nodeapi.MaxChanges
 	type batch struct{ second, changes, marks int } // the marks come last
 	type page struct {
 		changes     int

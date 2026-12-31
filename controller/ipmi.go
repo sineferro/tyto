@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/net/rmcp"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/tyto/controller/ipmitable"
@@ -32,7 +33,7 @@ type IPMISettings struct {
 	// SplitUsers says that the users are a table of their own, which starts as the accounts are.
 	SplitUsers bool
 	// Levels are the highest level of an account of each role. A role not named has no access.
-	Levels map[string]rmcp.Privilege
+	Levels map[string]ipmi.Privilege
 	// Locks has a login count for the lockout of its account: a failed one toward it, and a right one clears the count.
 	Locks bool
 	// BadPasswords has the LAN configuration tell the policy of that lockout.
@@ -156,7 +157,7 @@ type IPMIUser struct {
 	// over a crash, a level move and a restore. Only a snapshot that holds no id for it has it given another.
 	ID    uint8
 	Name  string
-	Limit rmcp.Privilege // the highest level it may have over a LAN; zero for none
+	Limit ipmi.Privilege // the highest level it may have over a LAN; zero for none
 	// Key is zero for an account that IPMI may not use: its password is over 20 bytes, or it has none, or a restore lost the
 	// key.
 	Key  rmcp.Key
@@ -200,7 +201,7 @@ func (i *IPMI) Login(u IPMIUser, right bool) bool {
 }
 
 // levelOf is the level of a: its role's, or its own where it has no role. It requires t.mu held.
-func (t *table) levelOf(a *account) rmcp.Privilege {
+func (t *table) levelOf(a *account) ipmi.Privilege {
 	if a.role == "" {
 		return a.level
 	}
@@ -208,10 +209,10 @@ func (t *table) levelOf(a *account) rmcp.Privilege {
 }
 
 // limitOf is the highest level that a may have over a LAN, which is no callback connection. It requires t.mu held.
-func (t *table) limitOf(a *account) rmcp.Privilege {
+func (t *table) limitOf(a *account) ipmi.Privilege {
 	limit := t.levelOf(a)
 	if a.access&ipmitable.AccessCallback != 0 {
-		return min(limit, rmcp.PrivilegeCallback)
+		return min(limit, ipmi.PrivilegeCallback)
 	}
 	return limit
 }
@@ -219,7 +220,7 @@ func (t *table) limitOf(a *account) rmcp.Privilege {
 // Standing is the highest level that the account of u may have now, for a session that u opened, and zero where the
 // session may not go on: once the account is gone, renamed or disabled, or may not use IPMI messaging, or once its password
 // was set to another, even where it has the first again. A lock ends no session, as over Redfish.
-func (i *IPMI) Standing(u IPMIUser) rmcp.Privilege {
+func (i *IPMI) Standing(u IPMIUser) ipmi.Privilege {
 	if u.was == nil || i.users == nil {
 		return 0
 	}

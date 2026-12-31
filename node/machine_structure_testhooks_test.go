@@ -20,6 +20,7 @@ import (
 
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
+	"github.com/sineferro/tyto/nodeapi/bodies"
 	"github.com/sineferro/tyto/operator"
 )
 
@@ -120,7 +121,7 @@ func digestsRead(t *testing.T, n *Node) [2]string {
 	t.Helper()
 	s, _ := machineHolds(t, n)
 	m, p := machineMade(t, n), machineShown(t, n)
-	c := adminRead[operator.MachineChanges](t, n, fmt.Sprintf("machine/changes?after=%d", s.Seq))
+	c := adminRead[bodies.MachineChanges](t, n, fmt.Sprintf("machine/changes?after=%d", s.Seq))
 	is := [2]string{s.StructureDigest, s.PresentationDigest}
 	for _, other := range [][2]string{{m.StructureDigest, m.PresentationDigest}, {p.StructureDigest, p.PresentationDigest},
 		{c.StructureDigest, c.PresentationDigest}} {
@@ -132,7 +133,7 @@ func digestsRead(t *testing.T, n *Node) [2]string {
 }
 
 // texts are the values of a state by key, or in brackets why one cannot be read.
-func texts(state []operator.MachineValue) map[string]string {
+func texts(state []bodies.MachineValue) map[string]string {
 	held := map[string]string{}
 	for _, v := range state {
 		if held[v.Key] = "(" + v.Validity + ")"; v.Value != nil {
@@ -163,7 +164,7 @@ func TestMachineStructure(t *testing.T) {
 		if held["host.power"] != "on" || !reflect.DeepEqual(got.MachineState, state) {
 			t.Errorf("the state beside the structure is %+v, want %+v", got.MachineState, state)
 		}
-		if c := adminRead[operator.MachineChanges](t, n, "machine/changes"); got.Seed == "" || got.Seed != c.Seed {
+		if c := adminRead[bodies.MachineChanges](t, n, "machine/changes"); got.Seed == "" || got.Seed != c.Seed {
 			t.Errorf("the seed is %q, want that of the changes, %q", got.Seed, c.Seed)
 		}
 	})
@@ -197,10 +198,10 @@ func TestMachineStructure(t *testing.T) {
 			} {
 				before := maps.Clone(followed)
 				adminWant(t, n, 204, "POST", "/admin/v1/"+c.act, c.body)
-				got := adminRead[operator.MachineChanges](t, n, fmt.Sprintf("machine/changes?after=%d", seq))
+				got := adminRead[bodies.MachineChanges](t, n, fmt.Sprintf("machine/changes?after=%d", seq))
 				for _, x := range got.Changes {
 					if delete(followed, x.Key); !x.Gone {
-						maps.Copy(followed, texts([]operator.MachineValue{x.MachineValue}))
+						maps.Copy(followed, texts([]bodies.MachineValue{x.MachineValue}))
 					}
 				}
 				now := machineMade(t, n)
@@ -284,7 +285,7 @@ func TestMachineStructure(t *testing.T) {
 			}
 			seq := machineMade(t, n).Seq
 			boot()
-			told := adminRead[operator.MachineChanges](t, n, fmt.Sprintf("machine/changes?after=%d", seq))
+			told := adminRead[bodies.MachineChanges](t, n, fmt.Sprintf("machine/changes?after=%d", seq))
 			second := machineShown(t, n)
 			if told.StructureDigest != was[0] || told.PresentationDigest == was[1] || told.Life == first.Life ||
 				told.PresentationDigest != second.PresentationDigest {

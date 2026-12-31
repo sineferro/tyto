@@ -9,7 +9,7 @@ import (
 
 	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/tyto/operator"
+	"github.com/sineferro/tyto/nodeapi"
 )
 
 func scaleTo(f string) Entry {
@@ -34,8 +34,8 @@ func TestPreload(t *testing.T) {
 			}
 			for _, e := range got {
 				fired := e.ID != 2
-				if fired != (e.State == operator.StateFired) || fired && (e.Status != 200 || !e.At.Equal(epoch)) ||
-					!fired && (e.State != operator.StatePending || !e.Due.Equal(epoch.Add(time.Minute))) {
+				if fired != (e.State == nodeapi.Fired) || fired && (e.Status != 200 || !e.At.Equal(epoch)) ||
+					!fired && (e.State != nodeapi.Pending || !e.Due.Equal(epoch.Add(time.Minute))) {
 					t.Errorf("entry %d is %+v, want the first and third fired at the load and the second pending", e.ID, e)
 				}
 			}
@@ -52,7 +52,7 @@ func TestPreload(t *testing.T) {
 			if got := n.clk.Scale(); got != 4 {
 				t.Errorf("the scale after the load is %v, want 4", got)
 			}
-			if e := n.sched.List().Entries; len(e) != 1 || e[0].State != operator.StateFired {
+			if e := n.sched.List().Entries; len(e) != 1 || e[0].State != nodeapi.Fired {
 				t.Errorf("the schedule is %+v, want the one entry fired", e)
 			}
 		})
@@ -82,7 +82,7 @@ func TestPreload(t *testing.T) {
 			n.Close()
 			testkit.Must(t, n.clk.Advance(time.Hour))
 			n.sched.fire() // what a timer that fired would have begun
-			if e := n.sched.List().Entries; len(e) != 1 || e[0].State != operator.StatePending || e[0].At != nil {
+			if e := n.sched.List().Entries; len(e) != 1 || e[0].State != nodeapi.Pending || e[0].At != nil {
 				t.Errorf("the schedule after the close is %+v, want the one entry still pending", e)
 			}
 			if got := n.clk.Scale(); got != 1 {

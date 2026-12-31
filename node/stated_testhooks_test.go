@@ -12,6 +12,7 @@ import (
 
 	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/machine"
@@ -150,17 +151,17 @@ func TestStatedRefused(t *testing.T) {
 		"a part that is not there":    {given{1: {"nic9": {"mac.P1": secret}}}, ErrNoPart, `node 1, "nic9": `},
 		"a name that no row gives":    {card("mac.P2", secret), machine.ErrNoRow, `node 1, "nic1", "mac.P2": `},
 		"a name that is no number's":  {card("firmware", secret), machine.ErrNoRow, `node 1, "nic1", "firmware": `},
-		"a text that is no address":   {card("mac.P1", "PLANTED"), machine.ErrNumber, `node 1, "nic1", "mac.P1": `},
-		"zeros":                       {card("mac.P1", "00:00:00:00:00:00"), machine.ErrNumber, `node 1, "nic1", "mac.P1": `},
-		"a GUID's place, an address":  {card("guid", secret), machine.ErrNumber, `node 1, "nic1", "guid": `},
-		"a group's address":           {card("mac.P1", "3d:6d:66:00:30:01"), machine.ErrGroup, `node 1, "nic1", "mac.P1": `},
-		"a line break in a serial number": {card("serial", "PLANTED\nB"), machine.ErrControl,
+		"a text that is no address":   {card("mac.P1", "PLANTED"), statekey.ErrNumber, `node 1, "nic1", "mac.P1": `},
+		"zeros":                       {card("mac.P1", "00:00:00:00:00:00"), statekey.ErrNumber, `node 1, "nic1", "mac.P1": `},
+		"a GUID's place, an address":  {card("guid", secret), statekey.ErrNumber, `node 1, "nic1", "guid": `},
+		"a group's address":           {card("mac.P1", "3d:6d:66:00:30:01"), statekey.ErrGroup, `node 1, "nic1", "mac.P1": `},
+		"a line break in a serial number": {card("serial", "PLANTED\nB"), statekey.ErrControl,
 			`node 1, "nic1", "serial": `},
-		"a serial number too long": {card("serial", "PLANTED"+strings.Repeat("x", 4090)), machine.ErrLong,
+		"a serial number too long": {card("serial", "PLANTED"+strings.Repeat("x", 4090)), statekey.ErrLong,
 			`node 1, "nic1", "serial": `},
-		"a GUID made from a group's address": {card("guid.P1", "3d6d660300003001"), machine.ErrGroup,
+		"a GUID made from a group's address": {card("guid.P1", "3d6d660300003001"), statekey.ErrGroup,
 			`node 1, "nic1", "guid.P1": `},
-		"a blank serial number": {card("serial", " "), machine.ErrNumber, `node 1, "nic1", "serial": `},
+		"a blank serial number": {card("serial", " "), statekey.ErrNumber, `node 1, "nic1", "serial": `},
 		"one address of two nodes": {given{1: {"nic1": {"mac.P1": secret}}, 2: {"nic1": {"mac.P1": secret}}}, ErrTwice,
 			`node 2, "nic1", "mac.P1": `},
 		"one as an address and a GUID": {given{1: {"nic1": {"mac.P1": secret}}, 2: {"nic1": {"guid": "3c6d660300003001"}}},

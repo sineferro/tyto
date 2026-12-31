@@ -9,8 +9,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sineferro/libhootl/files/jsondoc"
-	"github.com/sineferro/roost/identity"
+	"github.com/sineferro/libhootl/encoding/jsondoc"
+	"github.com/sineferro/libhootl/hwid"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/ingest/recorded"
@@ -84,7 +84,7 @@ func statedAtPath(of replica.Nodes, bp *blueprint.Blueprint, t *recorded.Tree, p
 	}
 	r, _ := t.Store().Resource(path)
 	shown, _ := jsondoc.Fields(r.Body, x.Pointer)
-	if err := machine.Fits(x.Key, shown[x.Pointer].Text, text); err != nil {
+	if err := machine.KindOf(x.Key).Fits(shown[x.Pointer].Text, text); err != nil {
 		return "", "", err
 	}
 	text = machine.Bare(x.Key, text)
@@ -104,7 +104,7 @@ func statedNumbers(of replica.Nodes, given map[int]map[string]map[string]string,
 		kind statekey.NumberKind
 		key  statekey.Key
 	}
-	out, held := map[int]map[statekey.Key]string{}, map[string]holder{}
+	out, held := map[int]map[statekey.Key]string{}, map[hwid.Digits]holder{}
 	for _, node := range slices.Sorted(maps.Keys(given)) {
 		if node < of.First || node >= of.First+of.Count {
 			return nil, &StatedError{Node: node, Err: ErrNoNode}
@@ -129,15 +129,15 @@ func statedNumbers(of replica.Nodes, given map[int]map[string]map[string]string,
 				kind := machine.KindOf(k)
 				if _, number := of.Parts.Number(k, text); err == nil && kind != statekey.SerialKind && kind != statekey.UUIDKind {
 					// One port's GUID may be the card's own too, and is made from the port's address.
-					a, ok := identity.CardAddressIn(number, number)
+					address := machine.AddressOf(hwid.Digits(number))
 					owner, _, _ := k.Identity()
 					by := holder{node, owner, kind, k}
-					was, twice := held[a.String()]
+					was, twice := held[address]
 					if twice && (was.node != node || was.key != k && (was.part != owner || was.kind == kind)) {
 						err = ErrTwice
 					}
-					if ok {
-						held[a.String()] = by
+					if address != "" {
+						held[address] = by
 					}
 				}
 				if errors.Is(err, machine.ErrNoRow) && !resource {

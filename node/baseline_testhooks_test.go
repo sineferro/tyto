@@ -15,7 +15,7 @@ import (
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/operator"
+	"github.com/sineferro/tyto/nodeapi/bodies"
 )
 
 const (
@@ -135,8 +135,8 @@ func TestBaselineOfNode(t *testing.T) {
 		before := snapshotOf(t, r.n)
 		was, held := machineHolds(t, r.n)
 		seq := was.Seq
-		told := func() []operator.MachineChange {
-			return adminRead[operator.MachineChanges](t, r.n, fmt.Sprintf("machine/changes?after=%d", seq)).Changes
+		told := func() []bodies.MachineChange {
+			return adminRead[bodies.MachineChanges](t, r.n, fmt.Sprintf("machine/changes?after=%d", seq)).Changes
 		}
 		adminWant(t, r.n, 204, "POST", baselineAt, `{}`)
 		got := told()
@@ -169,9 +169,9 @@ func TestBaselineOfNode(t *testing.T) {
 			t.Errorf("at another bundle it is told as %q", holds[settled])
 		}
 		to(t, r, "b1")
-		seq = adminRead[operator.MachineState](t, r.n, "machine").Seq
+		seq = adminRead[bodies.MachineState](t, r.n, "machine").Seq
 		adminWant(t, r.n, 204, "POST", "/admin/v1/restore", before)
-		if got := told(); !slices.ContainsFunc(got, func(c operator.MachineChange) bool { return c.Key == settled && c.Gone }) {
+		if got := told(); !slices.ContainsFunc(got, func(c bodies.MachineChange) bool { return c.Key == settled && c.Gone }) {
 			t.Errorf("a machine that is set up again is told as %+v", got)
 		}
 	})

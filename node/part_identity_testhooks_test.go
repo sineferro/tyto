@@ -17,13 +17,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/roost/identity"
+	"github.com/sineferro/libhootl/hwid"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/machine/vm"
 	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/operator"
+	"github.com/sineferro/tyto/nodeapi/bodies"
 )
 
 // The places that the integrity machine shows its network card's and its accelerator's numbers at, by their keys.
@@ -60,8 +60,8 @@ func numbersAt(t *testing.T, r *replay) map[string]string {
 			}
 			text, _ := body.(string)
 			was, seen := out[key]
-			digits := identity.Digits(text)
-			if text == "" || seen && text != was && (digits == "" || digits != identity.Digits(was)) {
+			digits := hwid.Read(text)
+			if text == "" || seen && text != was && (digits == "" || digits != hwid.Read(was)) {
 				t.Fatalf("%s: %q, and %q elsewhere", place, text, was)
 			}
 			if !seen {
@@ -107,20 +107,20 @@ func TestPartIdentity(t *testing.T) {
 		}
 		first := numbersAt(t, r)
 		told(first)
-		before := adminRead[operator.MachineState](t, r.n, "machine").Seq
+		before := adminRead[bodies.MachineState](t, r.n, "machine").Seq
 		adminWant(t, r.n, 204, "POST", replace, `{"component":"nic1","serial":"SYN-NIC-0002"}`)
 		drawn := numbersAt(t, r)
 		apart(t, "a card replaced", first, drawn, cardsOwn...)
 		told(drawn)
 		// That the card is a new one is told to no one, and the changes go on past it.
 		const mark = "nic1.renewed"
-		state, changes := adminRead[operator.MachineState](t, r.n, "machine"),
-			adminRead[operator.MachineChanges](t, r.n, fmt.Sprintf("machine/changes?after=%d", before))
+		state, changes := adminRead[bodies.MachineState](t, r.n, "machine"),
+			adminRead[bodies.MachineChanges](t, r.n, fmt.Sprintf("machine/changes?after=%d", before))
 		guest, _ := fs.opened()[0].cfg.State()
 		_, held := r.n.Machine().View().Value(mark)
 		if _, tells := guest.All[mark]; !held || tells ||
-			slices.ContainsFunc(state.State, func(v operator.MachineValue) bool { return v.Key == mark }) ||
-			slices.ContainsFunc(changes.Changes, func(c operator.MachineChange) bool { return c.Key == mark }) ||
+			slices.ContainsFunc(state.State, func(v bodies.MachineValue) bool { return v.Key == mark }) ||
+			slices.ContainsFunc(changes.Changes, func(c bodies.MachineChange) bool { return c.Key == mark }) ||
 			len(changes.Changes) != len(cardsOwn) || changes.Seq != state.Seq {
 			t.Errorf("a new card's mark is held: %v, or is told: %+v up to %d", held, changes, state.Seq)
 		}
@@ -145,7 +145,7 @@ func TestPartIdentity(t *testing.T) {
 		r, twin := served(), served()
 		first, seen := numbersAt(t, r), map[string]bool{}
 		for i := range 3 {
-			was, seq := numbersAt(t, r), adminRead[operator.MachineState](t, r.n, "machine").Seq
+			was, seq := numbersAt(t, r), adminRead[bodies.MachineState](t, r.n, "machine").Seq
 			seen[was[serial]] = true
 			adminWant(t, r.n, 204, "POST", replace, `{"component":"nic1"}`)
 			now := numbersAt(t, r)
@@ -153,8 +153,8 @@ func TestPartIdentity(t *testing.T) {
 			if seen[now[serial]] || !regexp.MustCompile(`^[A-Z]{3}-[A-Z]{3}-\d{4}$`).MatchString(now[serial]) {
 				t.Errorf("card %d has the serial number %q, after %v", i, now[serial], seen)
 			}
-			told := adminRead[operator.MachineChanges](t, r.n, fmt.Sprintf("machine/changes?after=%d", seq)).Changes
-			if !slices.ContainsFunc(told, func(c operator.MachineChange) bool {
+			told := adminRead[bodies.MachineChanges](t, r.n, fmt.Sprintf("machine/changes?after=%d", seq)).Changes
+			if !slices.ContainsFunc(told, func(c bodies.MachineChange) bool {
 				return c.Key == serial && c.Value != nil && *c.Value == now[serial]
 			}) {
 				t.Errorf("the changes do not tell of %s: %+v", now[serial], told)
@@ -318,8 +318,7 @@ func TestCardFollowsPart(t *testing.T) {
 			reads("as it starts", own)
 			adminWant(t, r.n, 204, "POST", "/admin/v1/machine/replace", `{"component":"card1","serial":"S-2"}`)
 			v, _ := r.n.Machine().View().Value(statekey.MAC("card1", "a"))
-			_, number, _ := identity.In(v.Text, identity.MACDigits)
-			hw, err := hex.DecodeString(identity.Digits(number))
+			hw, err := hex.DecodeString(string(hwid.ReadIn(v.Text, hwid.MACDigits)))
 			testkit.Must(t, err)
 			if [6]byte(hw) == own {
 				t.Fatal("the new card has the old one's address")

@@ -11,9 +11,9 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/net/rmcp"
 	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
-	"github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/tyto/controller/ipmitable"
 	view "github.com/sineferro/tyto/view/ipmi"
 )
@@ -76,7 +76,7 @@ func (d *desk) TestPassword(id uint8, password string, wide bool) error {
 	return d.ask("test %d %q %v", id, password, wide)
 }
 
-func (d *desk) SetAccess(id uint8, bits *uint8, limit rmcp.Privilege) error {
+func (d *desk) SetAccess(id uint8, bits *uint8, limit ipmi.Privilege) error {
 	given := "kept"
 	if bits != nil {
 		given = fmt.Sprintf("%02x", *bits)
@@ -320,7 +320,7 @@ func TestTableRefusals(t *testing.T) {
 // The table asks, once it is a write's turn, whether the session that asks for it still may. One that has ended meanwhile is
 // given no answer, and one under the command's level, as the family may state it, is refused.
 func TestTableTurn(t *testing.T) {
-	own := view.Config{Levels: map[view.Command]rmcp.Privilege{{NetFn: app, Number: setUserName}: operator}}
+	own := view.Config{Levels: map[ipmi.Command]ipmi.Privilege{{NetFn: app, Number: setUserName}: operator}}
 	for _, c := range []struct {
 		what string
 		cfg  view.Config
@@ -376,7 +376,7 @@ func TestNoTable(t *testing.T) {
 		_, err := s.Command(r.ctx, app, command, 1)
 		wantErr(t, fmt.Sprintf("command %02x", command), err, code(0xc1))
 	}
-	taken := map[view.Command]view.Handler{{NetFn: app, Number: getUserName}: {Level: user, Run: r.probe(user)}}
+	taken := map[ipmi.Command]view.Handler{{NetFn: app, Number: getUserName}: {Level: user, Run: r.probe(user)}}
 	if _, err := view.New(view.Config{Handlers: taken}, r.users, r.clk); err != nil {
 		t.Errorf("a handler of a command that nothing else serves: %v", err)
 	}
@@ -452,7 +452,7 @@ func TestChannelLimitPutBack(t *testing.T) {
 		what string
 		data []byte
 		err  error
-		want rmcp.Privilege
+		want ipmi.Privilege
 	}{
 		{"kept alone", []byte{1, 0, 0x42}, nil, administrator},
 		{"refused", []byte{1, 0, 0x82}, ipmitable.ErrState, administrator},
@@ -548,7 +548,7 @@ func (s *strict) SetPassword(id uint8, password string, wide bool) error {
 	return s.desk.SetPassword(id, password, wide)
 }
 
-func (s *strict) SetAccess(id uint8, bits *uint8, limit rmcp.Privilege) error {
+func (s *strict) SetAccess(id uint8, bits *uint8, limit ipmi.Privilege) error {
 	if id > 63 || limit > oem || bits != nil && *bits&^ipmitable.AccessBits != 0 {
 		s.t.Errorf("a level of %d for the id %d", limit, id)
 	}

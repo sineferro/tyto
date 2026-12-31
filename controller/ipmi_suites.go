@@ -5,6 +5,7 @@ package controller
 import (
 	"slices"
 
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/net/rmcp"
 	"github.com/sineferro/tyto/controller/ipmitable"
 )
@@ -31,7 +32,7 @@ func (i *IPMI) takesLevels(k *SuiteLevels) bool {
 
 func validLevels(levels []byte) bool {
 	return len(levels) == rmcp.MostSuites/2 && !slices.ContainsFunc(levels, func(two byte) bool {
-		return rmcp.Privilege(max(two&0x0f, two>>4)) > rmcp.PrivilegeOEM
+		return ipmi.Privilege(max(two&0x0f, two>>4)) > ipmi.PrivilegeOEM
 	})
 }
 

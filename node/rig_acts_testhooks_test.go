@@ -13,6 +13,7 @@ import (
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/nodeapi/bodies"
 	"github.com/sineferro/tyto/operator"
 )
 
@@ -48,9 +49,9 @@ func awaitLog(t *testing.T, log *guardedBuffer, text string) {
 
 func byOperator() machine.Source { return machine.Source{Kind: machine.Operator} }
 
-func machineHolds(t *testing.T, n *Node) (operator.MachineState, map[string]string) {
+func machineHolds(t *testing.T, n *Node) (bodies.MachineState, map[string]string) {
 	t.Helper()
-	s, held := adminRead[operator.MachineState](t, n, "machine"), map[string]string{}
+	s, held := adminRead[bodies.MachineState](t, n, "machine"), map[string]string{}
 	for _, v := range s.State {
 		if v.Value != nil {
 			held[v.Key] = *v.Value

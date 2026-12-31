@@ -11,13 +11,13 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/sineferro/libhootl/qemu/devices/pldm"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/emulated/emutest"
-	"github.com/sineferro/tyto/emulated/endpoint"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/node/board"
 	"github.com/sineferro/tyto/node/nodetest"
@@ -35,7 +35,7 @@ func ownReset(t *testing.T, _ *emuNode, f *qemutest.Proc) {
 }
 
 // partFlashed is a node whose BMC's firmware has sent version 3.1 to a part of the board, which realises it by the rule.
-func partFlashed(t *testing.T, rule string) (*emuNode, *qemutest.Proc, endpoint.Part) {
+func partFlashed(t *testing.T, rule string) (*emuNode, *qemutest.Proc, pldm.Part) {
 	t.Helper()
 	p := qemutest.NewProgram(t)
 	img := filepath.Join(t.TempDir(), "image")
@@ -69,16 +69,16 @@ func TestEmulatedResetRealises(t *testing.T) {
 	} {
 		for _, c := range []struct {
 			what, rule  string
-			after, then endpoint.State
+			after, then pldm.State
 		}{
 			{"makes a waiting image active", "{realisedBy: controller-reset}",
-				endpoint.State{Active: "3.0", Pending: "3.1", Methods: 1 << 2}, endpoint.State{Active: "3.1", Methods: 1 << 2}},
+				pldm.State{Active: "3.0", Pending: "3.1", Methods: 1 << 2}, pldm.State{Active: "3.1", Methods: 1 << 2}},
 			{"leaves an image that waits for another reset", "{realisedBy: host-reset}",
-				endpoint.State{Active: "3.0", Pending: "3.1", Methods: 1 << 3},
-				endpoint.State{Active: "3.0", Pending: "3.1", Methods: 1 << 3}},
+				pldm.State{Active: "3.0", Pending: "3.1", Methods: 1 << 3},
+				pldm.State{Active: "3.0", Pending: "3.1", Methods: 1 << 3}},
 			{"leaves an apply under way", "{realisedBy: controller-reset, applyFor: 30s}",
-				endpoint.State{Active: "3.0", Applying: true, Methods: 1 << 2},
-				endpoint.State{Active: "3.0", Applying: true, Methods: 1 << 2}},
+				pldm.State{Active: "3.0", Applying: true, Methods: 1 << 2},
+				pldm.State{Active: "3.0", Applying: true, Methods: 1 << 2}},
 		} {
 			t.Run(name+" "+c.what, func(t *testing.T) {
 				e, f, d := partFlashed(t, c.rule)

@@ -24,8 +24,8 @@ import (
 
 	"github.com/sineferro/libhootl/api/endpoint"
 	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/encoding/jsondoc"
 	"github.com/sineferro/libhootl/files/bounded"
-	"github.com/sineferro/libhootl/files/jsondoc"
 	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/libhootl/redfish"
 	"github.com/sineferro/roost/capture"

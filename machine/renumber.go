@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/sineferro/libhootl/hwid"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/internal/framing"
 )
@@ -42,7 +43,7 @@ func (a Renumber) form(m *Core, _ Source) (scope, bool) {
 func (m *Core) placed(k statekey.Key, text string) bool {
 	_, signal := m.hw.Signals[k.Name()]
 	part, _, _ := k.Identity()
-	return !signal && part == "" && IsNumber(k) && Fits(k, text, text) == nil
+	return !signal && part == "" && IsNumber(k) && KindOf(k).Fits(text, text) == nil
 }
 
 func (a Renumber) do(m *Core, tx *txn, _ Source) Result {
@@ -60,7 +61,7 @@ func (a Renumber) do(m *Core, tx *txn, _ Source) Result {
 		}
 	}
 	key := framing.Seed([]byte(strconv.FormatUint(m.seed, 10)), "renumber")
-	maps.Copy(now, held.numbers(own, still, false, key, func(string) bool { return false }))
+	maps.Copy(now, held.numbers(own, still, false, key, func(hwid.Digits) bool { return false }))
 	setUp := map[statekey.Key]string{}
 	for _, k := range slices.Sorted(maps.Keys(now)) {
 		if v, has := m.head.Value(k); has && v.Text == now[k] {
@@ -172,10 +173,5 @@ func (p Parts) Takes(k statekey.Key, text string) error {
 // Is says whether text is the number that a part has at k already.
 func (p Parts) Is(k statekey.Key, text string) bool {
 	was, has := p.begun[k]
-	return has && Same(k, was.Text, text)
-}
-
-// Same says whether text is the number at k that was is, in whatever notation, and whatever blanks pad either.
-func Same(k statekey.Key, was, text string) bool {
-	return unpadded(WrittenAs(k, was, text)) == unpadded(was)
+	return has && KindOf(k).Same(was.Text, text)
 }

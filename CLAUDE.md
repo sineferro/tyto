@@ -9,9 +9,9 @@ scope and settled: no Windows code paths, shims, CI, install notes or review fin
 What reads and makes the data is in roost, `github.com/sineferro/roost`, which tyto imports and which never imports tyto:
 the capture, record and sanitize tools, the formats, and packages such as `yamlfile` and `exit`. What any program needs that
 stands in for hardware is in libhootl, `github.com/sineferro/libhootl`, which imports neither: the clock, HTTP/1.1 byte for byte
-(`wire`), IPMI over LAN (`rmcp`), a client of QEMU's monitor (`qmp`), the devices of an emulated controller's buses and the rest.
-A change to one of them is made there. To work on several, use a Go workspace outside them; never commit a `replace` or a
-`go.work`.
+(`wire`), IPMI over LAN (`rmcp`), what runs a QEMU (`child`) and a client of its monitor (`qmp`), the devices of an emulated
+controller's buses and the rest. A change to one of them is made there. To work on several, use a Go workspace outside them;
+never commit a `replace` or a `go.work`.
 
 Read `docs/concepts.md` first, then the package comment of the package you are changing. `CONTRIBUTING.md` is the human
 version of the rules below. Rules for this machine alone, if any, are in `CLAUDE.local.md` (git-ignored); read it too
@@ -76,14 +76,14 @@ files=$(git diff --name-only --diff-filter=d main -- "${pat[@]}"; git ls-files -
   cases and the packages they run in. A case line, `NAME T-X-007: scenario [scenario...]`, names one case that the
   scenarios carry, by their names in the test roost. An id has one carrier, never both. `make gate` runs the suites, and
   the scenarios the case lines name on the test roost, and judges each file against both; it runs `tools.txt` by
-  default. CI's unit workflow judges `tools.txt`, `replay.txt`, `model.txt`, `telemetry.txt`, `ipmi.txt`,
+  default. CI judges `tools.txt`, `replay.txt`, `model.txt`, `telemetry.txt`, `ipmi.txt`,
   `host.txt` and `emulated.txt` with one `make gate-ci FROM=<file>`, which takes the Go cases from the uncached tagged pass
   of `make test COUNT=1 JSONDIR=<dir>` (`<dir>/test-hooks.json`) instead of running them again. `make gate ROOST=<dir>`
   runs only the case lines, on that roost's scenarios of those names: a case whose scenarios the roost lacks is pending,
   which does not fail it, and a failing one fails. A scenario of the test roost that no case line of the CI files names
   fails `go test ./internal/dev/gatecheck`. `host-vm.txt` holds the cases only the host journeys carry, which need QEMU;
-  `make journeys` judges it, and the unit workflow does not. `emulated.txt` holds the cases of a controller that runs
-  its own firmware which need no emulator, and the unit workflow judges it too; `emulated-live.txt` holds those only the
+  `make journeys` judges it, and `make gate-ci` does not. `emulated.txt` holds the cases of a controller that runs
+  its own firmware which need no emulator, and `make gate-ci` judges it too; `emulated-live.txt` holds those only the
   live tests carry, a suite for each journey or part of one, which need QEMU and the public images and which
   `make emulation` judges.
 - `$PKGS` is each changed package `$t` (its import path) and every package that depends on it, directly or not, tests
@@ -94,15 +94,17 @@ files=$(git diff --name-only --diff-filter=d main -- "${pat[@]}"; git ls-files -
     awk -v p=$t '{for(i=2;i<=NF;i++) if($i==p){print $1;break}}'; } | grep -v '\.test$' | sort -u
   ```
 
-- `make check` (lint, spdx, test, race over the whole tree) runs before a merge, not on every change. CI checks lint and
-  the short tests on every push; the full tests (the untagged pass, `make test-release`, runs only the tests the tag
-  leaves out), the gates (judged from the full tests' tagged pass), the race run (two
-  parallel jobs, `make race PART=k/2`, only the packages whose test binaries start goroutines and those `RACEALSO`
-  names, with every e2e package named there or in `RACESKIP`) and the build (a job per target, building and checking the
-  release binary; the amd64 job of each system but linux also runs `make cross CROSS_OS=<os> CROSSVET=testhooks`) run on
-  every push to `main` and on every pull request. A release, which a pushed tag starts, re-runs none: its commit must be
-  on `main` and have passed them all. It calls the build with its version stamp and puts the seven binaries, with an SBOM
-  and an attestation each, on a draft release, which the owner publishes.
+- `make check` runs before a merge, not on every change. It is all that CI runs, the gates of `make gate-ci` and `make reaper`
+  among it, but what needs a container, a virtual machine or firmware, which it names at its end. CI runs on a pull request
+  and once for each commit that `main` gets, never for another branch. `ci.yml` has all that is required, on as few machines as
+  keep it no longer than its longest test, each named by its group: `lint` (also `make cross`), `unit / tests` (`make test`,
+  whose untagged pass runs only the tests the tag leaves out, `make gate-ci` judged from its tagged pass, and `make reaper`),
+  `unit / race` (only the packages whose test binaries start goroutines and those `RACEALSO` names, with every e2e package named
+  there or in `RACESKIP`), and `functional` (`make dist`, the image, the action and `make journeys` on amd64, all but the
+  journeys on arm64, and the emulation on three machines). Its last job, `ci`, judges them all and is the one required check.
+  `integration.yml` has the neighbours, and is not required. A release, which a pushed tag starts, re-runs none: its commit must
+  be on `main` and `ci` must have passed there. It builds the seven binaries once with its version stamp, and puts them, with an
+  SBOM and an attestation each, on a draft release, which the owner publishes.
 - A file only the release build compiles (`!testhooks`) is pinned by the untagged pass alone. `scripts/release-mutants.sh`
   breaks each such file in a copy of the tree and fails unless `make test-release` catches every break: run it when a
   `!testhooks` file changes, and give a new release file a mutant there.

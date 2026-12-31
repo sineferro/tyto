@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/pci"
+	"github.com/sineferro/libhootl/pcie/pci"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/backend"
 )

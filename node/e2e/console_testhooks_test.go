@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/operator"
+	"github.com/sineferro/tyto/nodeapi"
 )
 
 // TestConsole drives a host's console by the operator's acts, as a machine's reader and typist at the other end see it.
@@ -32,7 +32,7 @@ func TestConsole(t *testing.T) {
 			t.Errorf("the host wrote %q before the entry was due", got)
 		}
 		advancedBy(t, r.n, "1m")
-		if e := slotOf(t, r.n, id); e.State != operator.StateFired || e.Status != 204 || output(r) != "login: late" {
+		if e := slotOf(t, r.n, id); e.State != nodeapi.Fired || e.Status != 204 || output(r) != "login: late" {
 			t.Errorf("the entry is %+v and the host wrote %q, want it fired and its text written", e, output(r))
 		}
 		r.n.Machine().Type("host", []byte("root\r"))

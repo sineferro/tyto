@@ -15,7 +15,7 @@ import (
 	"github.com/sineferro/roost/testing/fixtures"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/operator"
+	"github.com/sineferro/tyto/nodeapi/bodies"
 	"github.com/sineferro/tyto/testing/local"
 )
 
@@ -112,10 +112,10 @@ func TestServeProvenance(t *testing.T) {
 }
 
 // served is the captures a node's status names, read from its operator API at admin.
-func served(t *testing.T, admin string) []operator.Captured {
+func served(t *testing.T, admin string) []bodies.Captured {
 	t.Helper()
 	var status struct {
-		Captures []operator.Captured `json:"captures"`
+		Captures []bodies.Captured `json:"captures"`
 	}
 	if err := json.Unmarshal([]byte(nodetest.AdminRead(t, nodetest.TCPAdmin(admin), "/admin/v1/status")), &status); err != nil {
 		t.Fatal(err)
@@ -147,24 +147,24 @@ func TestServeCaptures(t *testing.T) {
 		t.Setenv("TYTO_TEST_FAMILY", "")
 		const set = levelsSet
 		dir := machines.Crafted(t, levelsServing...)
-		digest := func(name string) operator.Captured {
+		digest := func(name string) bodies.Captured {
 			d, err := capturedOf(t, dir, name)
 			if err != nil {
 				t.Fatal(err)
 			}
-			return operator.Captured{Name: name, Digest: d}
+			return bodies.Captured{Name: name, Digest: d}
 		}
 		lv1, lv2 := digest("lv1"), digest("lv2")
 		t.Run("status names the capture a node serves, and each it moves to, once, in the order served", func(t *testing.T) {
 			redfish, admin, _ := launched(t, "", "--roost", dir, "--platform", "levels", "--bundle", "b1", "--addr",
 				"127.0.0.1:0", "--admin-addr", "127.0.0.1:0")
-			if got := served(t, admin); !slices.Equal(got, []operator.Captured{lv1}) {
+			if got := served(t, admin); !slices.Equal(got, []bodies.Captured{lv1}) {
 				t.Fatalf("status at b1 names %v, want %v", got, lv1)
 			}
 			n := listening{redfish, admin}
 			nodetest.AdminWant(t, n, 204, "POST", "/admin/v1/level", `{"bundle":"b2"}`)
 			nodetest.AdminWant(t, n, 204, "POST", "/admin/v1/level", `{"bundle":"b1"}`)
-			if got := served(t, admin); !slices.Equal(got, []operator.Captured{lv1, lv2}) {
+			if got := served(t, admin); !slices.Equal(got, []bodies.Captured{lv1, lv2}) {
 				t.Errorf("status after b2 and back names %v, want %v then %v", got, lv1, lv2)
 			}
 		})
@@ -188,7 +188,7 @@ func TestServeCaptures(t *testing.T) {
 				}
 				nodetest.AdminWant(t, n, 204, "POST", "/admin/v1/level", `{"bundle":"b1"}`)
 				got := served(t, admin)
-				if len(got) != 2 || got[0] != (operator.Captured{Name: "lv1", Digest: first}) || got[1].Name != "lv2" {
+				if len(got) != 2 || got[0] != (bodies.Captured{Name: "lv1", Digest: first}) || got[1].Name != "lv2" {
 					t.Errorf("status names %v, want lv1 at %s, then lv2", got, first)
 				}
 			})

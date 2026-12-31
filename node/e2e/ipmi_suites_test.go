@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/sineferro/libhootl/clock"
+	proto "github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/net/rmcp"
 	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 	"github.com/sineferro/roost/testing/machines"
@@ -25,7 +26,7 @@ func levelsOf(first, second byte) []byte { return []byte{0, first, second, 0, 0,
 func TestIPMISuiteLevels(t *testing.T) {
 	t.Parallel()
 	l := lanOf(t, modelServed(t, levelRig(t, "surface")))
-	s := l.As(replayAccount, rmcp.PrivilegeAdministrator)
+	s := l.As(replayAccount, proto.PrivilegeAdministrator)
 	l.WantLAN("before any was set", s, map[uint8][]byte{24: levelsOf(0x44, 0)})
 	set := []byte{0, 0x23, 0x50, 0, 0, 0, 0, 0, 0x15}
 	l.sets("levels, of places without a suite too", s, 0, 24, set...)
@@ -55,13 +56,13 @@ func TestIPMIUnserved(t *testing.T) {
 	}
 	r := modelServed(t, levelRig(t, "surface", stating("{id: 4}, {id: 17, limit: operator}, {id: 12}, {id: 3, limit: user}")))
 	l := lanOf(t, r)
-	s := l.As(replayAccount, rmcp.PrivilegeOperator)
+	s := l.As(replayAccount, proto.PrivilegeOperator)
 	l.WantLAN("of the suites served", s, map[uint8][]byte{22: {2}, 23: {0, 17, 3}, 24: levelsOf(0x23, 0)})
 	want := cipherSuite(3).AppendRecord(cipherSuite(17).AppendRecord(nil))
 	if got, err := l.C.CipherSuites(l.Ctx); err != nil || !bytes.Equal(got, want) {
 		t.Errorf("the suites offered are % x, %v, want % x", got, err, want)
 	}
-	if got, err := l.C.Capabilities(l.Ctx, rmcp.PrivilegeOperator); err != nil || got[3] != 2 {
+	if got, err := l.C.Capabilities(l.Ctx, proto.PrivilegeOperator); err != nil || got[3] != 2 {
 		t.Errorf("the versions of a session are told as % x, %v, want 2.0 alone", got, err)
 	}
 	if got := l.Runs("the device", s, 0, 0x01); got[1] != 3 {
@@ -102,7 +103,7 @@ func TestIPMISuiteLevelsKept(t *testing.T) {
 		"a reset of the controller": {func(t *testing.T, r *replay, _ *lan) { bmcReset(t, r.n) }, levelsOf(0x23, 0)},
 		"a restore": {func(t *testing.T, r *replay, l *lan) {
 			snap := snapshotOf(t, r.n)
-			l.sets("others", l.As(replayAccount, rmcp.PrivilegeAdministrator), 0, 24, levelsOf(0x11, 0)...)
+			l.sets("others", l.As(replayAccount, proto.PrivilegeAdministrator), 0, 24, levelsOf(0x11, 0)...)
 			adminWant(t, r.n, 204, "POST", "/admin/v1/restore", snap)
 		}, levelsOf(0x23, 0)},
 		"a factory default": {func(t *testing.T, r *replay, _ *lan) { bmcDefaulted(t, r.n) }, levelsOf(0x44, 0)},
@@ -115,7 +116,7 @@ func TestIPMISuiteLevelsKept(t *testing.T) {
 			if strings.Contains(before, "ipmiSuites") {
 				t.Error("the snapshot has levels that nothing set")
 			}
-			l.sets("levels", l.As(replayAccount, rmcp.PrivilegeAdministrator), 0, 24, levelsOf(0x23, 0)...)
+			l.sets("levels", l.As(replayAccount, proto.PrivilegeAdministrator), 0, 24, levelsOf(0x23, 0)...)
 			c.ends(t, r, l)
 			bmcBooted(t, r)
 			l.WantLAN("after "+name, l.Operates(), map[uint8][]byte{24: c.want})
@@ -130,7 +131,7 @@ func TestIPMISuiteLevelsRefused(t *testing.T) {
 	t.Parallel()
 	r := modelServed(t, levelRig(t, "surface"))
 	l := lanOf(t, r)
-	l.sets("levels", l.As(replayAccount, rmcp.PrivilegeAdministrator), 0, 24, levelsOf(0x23, 0)...)
+	l.sets("levels", l.As(replayAccount, proto.PrivilegeAdministrator), 0, 24, levelsOf(0x23, 0)...)
 	snap := snapshotOf(t, r.n)
 	const kept = `"ipmiSuites":{"ids":"0311","levels":"2300000000000000"}`
 	if !strings.Contains(snap, kept) {
@@ -178,7 +179,7 @@ func TestIPMISuiteLevelsMoved(t *testing.T) {
 			t.Parallel()
 			r := modelServed(t, levelsBooting(t, ipmi, c.second, c.more...))
 			l := lanOf(t, r)
-			l.sets("levels", l.As(replayAccount, rmcp.PrivilegeAdministrator), 0, 24, levelsOf(0x23, 0)...)
+			l.sets("levels", l.As(replayAccount, proto.PrivilegeAdministrator), 0, 24, levelsOf(0x23, 0)...)
 			adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"b2"}`)
 			if c.there != nil {
 				l.WantLAN("there", l.Operates(), map[uint8][]byte{24: c.there})
@@ -199,19 +200,19 @@ func TestIPMISuiteLevelsHeld(t *testing.T) {
 			l := lanOf(t, modelServed(t, levelRig(t, "surface", machines.Replace(plainFamily, "defaults:\n",
 				fmt.Sprintf("defaults:\n  ipmi: {cipherSuites: {value: [{id: 3}, {id: 17}, {id: 8, limit: user}], "+
 					"from: manual}, suiteLimits: {value: %v, from: manual}}\n", held)))))
-			open := l.As(replayAccount, rmcp.PrivilegeAdministrator)
+			open := l.As(replayAccount, proto.PrivilegeAdministrator)
 			l.sets("none, an operator's, and over the limit of the third", open, 0, 24, levelsOf(0x30, 4)...)
-			login := func(suite uint8, level rmcp.Privilege) error {
+			login := func(suite uint8, level proto.Privilege) error {
 				_, err := l.C.Login(l.Ctx, rmcptest.Login{Suite: cipherSuite(suite), Role: rmcp.Role(0x10 | level),
 					User: replayAccount.UserName, Password: replayAccount.Password})
 				return err
 			}
 			for _, c := range []struct {
 				suite uint8
-				level rmcp.Privilege
+				level proto.Privilege
 				holds bool // where the levels are held to
-			}{{3, rmcp.PrivilegeCallback, false}, {17, rmcp.PrivilegeOperator, true}, {17, rmcp.PrivilegeAdministrator, false},
-				{8, rmcp.PrivilegeAdministrator, true}} {
+			}{{3, proto.PrivilegeCallback, false}, {17, proto.PrivilegeOperator, true}, {17, proto.PrivilegeAdministrator, false},
+				{8, proto.PrivilegeAdministrator, true}} {
 				err := login(c.suite, c.level)
 				if want := c.holds || !held; (err == nil) != want {
 					t.Errorf("a login with suite %d at level %d: %v, want it to hold %v", c.suite, c.level, err, want)

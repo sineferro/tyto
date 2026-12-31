@@ -12,7 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/libhootl/files/jsonwalk"
+	"github.com/sineferro/libhootl/encoding/jsonwalk"
+	proto "github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/net/rmcp"
 	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/roost/testing/testkit"
@@ -25,9 +26,9 @@ var roomy = policyA.with("MinPasswordLength", 1, "MaxPasswordLength", 64)
 
 // levelsA are the levels of the roles over IPMI, and channelA how its channel may be used, until a test sets another.
 var (
-	levelsA = map[string]rmcp.Privilege{"Administrator": rmcp.PrivilegeAdministrator, "Operator": rmcp.PrivilegeOperator,
-		"ReadOnly": rmcp.PrivilegeUser}
-	channelA = ipmitable.ChannelAccess{Mode: 0x22, Limit: rmcp.PrivilegeAdministrator}
+	levelsA = map[string]proto.Privilege{"Administrator": proto.PrivilegeAdministrator, "Operator": proto.PrivilegeOperator,
+		"ReadOnly": proto.PrivilegeUser}
+	channelA = ipmitable.ChannelAccess{Mode: 0x22, Limit: proto.PrivilegeAdministrator}
 )
 
 // ipmiRig is an account rig whose controller serves IPMI, with more accounts configured after the rig's own.
@@ -36,7 +37,7 @@ func ipmiRig(t *testing.T, more ...controller.Account) *wrig {
 	return ipmiRigOf(t, levelsA, more...)
 }
 
-func ipmiRigOf(t *testing.T, levels map[string]rmcp.Privilege, more ...controller.Account) *wrig {
+func ipmiRigOf(t *testing.T, levels map[string]proto.Privilege, more ...controller.Account) *wrig {
 	t.Helper()
 	ss := sessionsFrom([]byte("seed-ipmi"), append(slices.Clone(configured), more...), families[0].rules)
 	is := controller.IPMISettings{Levels: levels, Channel: channelA, Locks: true}

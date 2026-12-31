@@ -1,0 +1,6 @@
+name: nothing left
+description: Fails at the end of the job where a step before it left a process or a file of the action. Give it before the action
+runs:
+  using: node24
+  main: index.js
+  post: index.js

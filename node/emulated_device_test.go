@@ -8,15 +8,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/qemu/devices/pldm"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/testing/machines"
-	"github.com/sineferro/tyto/emulated/endpoint"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node/board"
 )
 
-func deviceRig(t *testing.T, rule string) (*replay, endpoint.Part) {
+func deviceRig(t *testing.T, rule string) (*replay, pldm.Part) {
 	t.Helper()
 	r := modelServed(t, levelRig(t, "stepped", machines.Replace("platforms/stepped/hardware.yaml",
 		"bios.fw: {realisedBy: host-reset}", "bios.fw: "+rule)))
@@ -31,7 +31,7 @@ func TestEmulatedFirmwareDevice(t *testing.T) {
 	t.Run("a node's firmware device", func(t *testing.T) {
 		t.Run("a flash takes the rule's time, then waits for its reset", func(t *testing.T) {
 			r, d := deviceRig(t, "{realisedBy: host-reset, applyFor: 30s}")
-			if got := d.State(); got != (endpoint.State{Active: "3.0", Methods: 1 << 3}) {
+			if got := d.State(); got != (pldm.State{Active: "3.0", Methods: 1 << 3}) {
 				t.Fatalf("State = %+v", got)
 			}
 			if !d.Flash("3.1", stillWanted) {
@@ -60,7 +60,7 @@ func TestEmulatedFirmwareDevice(t *testing.T) {
 			if !d.Flash("3.1", stillWanted) {
 				t.Fatal("refused")
 			}
-			if got := d.State(); got != (endpoint.State{Active: "3.1", Methods: 1 << 0}) {
+			if got := d.State(); got != (pldm.State{Active: "3.1", Methods: 1 << 0}) {
 				t.Errorf("State = %+v", got)
 			}
 		})
@@ -77,9 +77,9 @@ func TestEmulatedFirmwareDevice(t *testing.T) {
 		}
 		for _, row := range []struct {
 			name, interrupted string
-			want              endpoint.State
+			want              pldm.State
 		}{
-			{"fallback", "fallback", endpoint.State{Active: "3.0", Methods: 1 << 3, FellBack: true}},
+			{"fallback", "fallback", pldm.State{Active: "3.0", Methods: 1 << 3, FellBack: true}},
 		} {
 			t.Run("an AC cut during the apply leaves "+row.name, func(t *testing.T) {
 				r, d := deviceRig(t, "{realisedBy: host-reset, applyFor: 30s, interrupted: "+row.interrupted+"}")

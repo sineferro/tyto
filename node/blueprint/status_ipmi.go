@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/sineferro/libhootl/net/rmcp"
-	"github.com/sineferro/roost/ipmi/records"
+	"github.com/sineferro/libhootl/ipmi"
+	"github.com/sineferro/libhootl/ipmi/records"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"
@@ -22,7 +22,7 @@ const channelLimit = "IPMI channel limit"
 
 // LimitInForce puts the channel's limit in force now in its row, with a client as its source where one set another than the
 // set's. It is none where the node moved to a level without IPMI meanwhile.
-func LimitInForce(rows []operator.Sourced, c platform.IPMIChannel, now rmcp.Privilege) {
+func LimitInForce(rows []operator.Sourced, c platform.IPMIChannel, now ipmi.Privilege) {
 	_, stated := c.InEffect()
 	i := slices.IndexFunc(rows, func(r operator.Sourced) bool { return r.Name == channelLimit })
 	if i >= 0 && now != 0 && now != stated.Privilege() {

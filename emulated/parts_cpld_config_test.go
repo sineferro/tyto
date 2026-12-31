@@ -28,7 +28,7 @@ func TestCPLDConfigPart(t *testing.T) {
 		pair(t, args, "-chardev", "socket,id=i2c7,path=/run/node/bmc/i2c7.sock,server=on,wait=off")
 		pair(t, args, "-device", "i2c-extern,chardev=i2c7,bus=aspeed.i2c.bus.14,address=0x43")
 		pair(t, args, "-device", "i2c-extern,chardev=i2c8,bus=aspeed.i2c.bus.14/pca954x[70]/i2c.2,address=0x4b")
-		parts, err := newParts(r, time.Now, func(time.Time) {}, func(string) {}, func() {})
+		parts, err := newParts(r, nil, time.Now, func(time.Time) {}, nil, func() {})
 		if err != nil || len(parts) != 9 {
 			t.Fatalf("newParts = %d parts, %v", len(parts), err)
 		}
@@ -62,7 +62,7 @@ func TestCPLDConfigPart(t *testing.T) {
 			t.Errorf("status byte 2 = %#x after the reset address was written", got)
 		}
 		r.I2C[0].Chip = "none"
-		if _, err := newParts(r, time.Now, func(time.Time) {}, func(string) {}, func() {}); err == nil {
+		if _, err := newParts(r, nil, time.Now, func(time.Time) {}, nil, func() {}); err == nil {
 			t.Error("a chip that is not played was accepted")
 		}
 	})

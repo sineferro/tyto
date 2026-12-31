@@ -7,8 +7,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/sineferro/libhootl/ipmi/records"
 	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
-	"github.com/sineferro/roost/ipmi/records"
 	"github.com/sineferro/tyto/controller/ipmitable"
 	view "github.com/sineferro/tyto/view/ipmi"
 )

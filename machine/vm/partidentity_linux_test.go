@@ -457,7 +457,9 @@ func TestSlotIdentity(t *testing.T) {
 		c.PartIdentity = func(string) PartIdentity {
 			reads = append(reads, "")
 			if len(reads) > 1 {
-				close(again)
+				if len(reads) == 2 { // the host that ends may ask once more before the next one does
+					close(again)
+				}
 				return PartIdentity{Serial: "S-2"}
 			}
 			close(reading)

@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/libhootl/files/jsonwalk"
-	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/encoding/jsonwalk"
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
@@ -19,9 +19,9 @@ import (
 
 // solA is how the controller of solRig serves serial over LAN until that is set, and solB another way.
 var (
-	solA = ipmitable.SOLSettings{Enabled: true, Level: rmcp.PrivilegeUser, Accumulate: 1, Threshold: 2, Retries: 3,
+	solA = ipmitable.SOLSettings{Enabled: true, Level: ipmi.PrivilegeUser, Accumulate: 1, Threshold: 2, Retries: 3,
 		RetryInterval: 4}
-	solB = ipmitable.SOLSettings{Level: rmcp.PrivilegeAdministrator, Accumulate: 5, Threshold: 6, Retries: 7, RetryInterval: 8}
+	solB = ipmitable.SOLSettings{Level: ipmi.PrivilegeAdministrator, Accumulate: 5, Threshold: 6, Retries: 7, RetryInterval: 8}
 )
 
 func solRig(t *testing.T) *wrig {

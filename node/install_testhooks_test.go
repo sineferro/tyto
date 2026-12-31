@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/sineferro/tyto/machine/vm"
-	"github.com/sineferro/tyto/operator"
+	"github.com/sineferro/tyto/nodeapi/bodies"
 )
 
 // An operator that follows the machine sees an install in its order, and the computer's virtual machine is ended for it and
@@ -26,7 +26,7 @@ func TestInstallFollowed(t *testing.T) {
 		`{"component":"disk","firmware":"os","version":"3.0"},{"component":"card","firmware":"nic","version":"41.0"}]}`)
 	r.clk.Advance(time.Hour)
 	var seen []string
-	for _, c := range adminRead[operator.MachineChanges](t, r.n, fmt.Sprintf("machine/changes?after=%d", was.Seq)).Changes {
+	for _, c := range adminRead[bodies.MachineChanges](t, r.n, fmt.Sprintf("machine/changes?after=%d", was.Seq)).Changes {
 		if !slices.Contains([]string{"disk.os.applying", "disk.os.active", "card.nic.pending", "host.halted",
 			"host.boot-progress"}, c.Key) {
 			continue

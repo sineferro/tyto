@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/sineferro/libhootl/clock"
-	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/ipmitable"

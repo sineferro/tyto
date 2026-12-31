@@ -5,7 +5,7 @@ package node
 import (
 	"testing"
 
-	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/controller/ipmitable"
 	"go.yaml.in/yaml/v3"
@@ -13,9 +13,9 @@ import (
 
 func TestSOLSettings(t *testing.T) {
 	for keys, want := range map[string]ipmitable.SOLSettings{
-		"{}": {Enabled: true, Level: rmcp.PrivilegeUser, Accumulate: 20, Threshold: 1, Retries: 7, RetryInterval: 10},
+		"{}": {Enabled: true, Level: ipmi.PrivilegeUser, Accumulate: 20, Threshold: 1, Retries: 7, RetryInterval: 10},
 		"{enabled: false, level: operator, accumulate: 50ms, sendThreshold: 96, retries: 2, retryInterval: 500ms, " +
-			"bitRate: 115200}": {Level: rmcp.PrivilegeOperator, Accumulate: 10, Threshold: 96, Retries: 2, RetryInterval: 50},
+			"bitRate: 115200}": {Level: ipmi.PrivilegeOperator, Accumulate: 10, Threshold: 96, Retries: 2, RetryInterval: 50},
 	} {
 		var s platform.IPMISOL
 		if err := yaml.Unmarshal([]byte(keys), &s); err != nil {

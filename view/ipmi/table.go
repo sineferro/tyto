@@ -6,7 +6,7 @@ import (
 	"bytes"
 	"errors"
 
-	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/tyto/controller/ipmitable"
 )
 
@@ -31,7 +31,7 @@ type Table interface {
 	TestPassword(id uint8, password string, wide bool) error
 	Enable(id uint8, on bool) error
 	// SetAccess sets the highest level of a user, zero for no access, and its access bits where they are not nil.
-	SetAccess(id uint8, bits *uint8, limit rmcp.Privilege) error
+	SetAccess(id uint8, bits *uint8, limit ipmi.Privilege) error
 	// Channel is how the channel may be used: now, and once the system is reset.
 	Channel() (active, kept ipmitable.ChannelAccess)
 	// SetChannel changes both at once; change says whether it wrote the one that is kept, if only to what it was. It gives
@@ -64,15 +64,15 @@ const (
 )
 
 // tableCommands are the commands that Config.Table serves; each of its other parts has a table of commands of its own.
-var tableCommands = map[Command]entry{
-	{netFnApp, 0x40}: {rmcp.PrivilegeAdministrator, (*call).setChannelAccess},
-	{netFnApp, 0x41}: {rmcp.PrivilegeUser, (*call).channelAccess},
-	{netFnApp, 0x42}: {rmcp.PrivilegeUser, (*call).channelInfo},
-	{netFnApp, 0x43}: {rmcp.PrivilegeAdministrator, (*call).setUserAccess},
-	{netFnApp, 0x44}: {rmcp.PrivilegeOperator, (*call).userAccess},
-	{netFnApp, 0x45}: {rmcp.PrivilegeAdministrator, (*call).setUserName},
-	{netFnApp, 0x46}: {rmcp.PrivilegeOperator, (*call).userName},
-	{netFnApp, 0x47}: {rmcp.PrivilegeAdministrator, (*call).setUserPassword},
+var tableCommands = map[ipmi.Command]entry{
+	{NetFn: netFnApp, Number: 0x40}: {ipmi.PrivilegeAdministrator, (*call).setChannelAccess},
+	{NetFn: netFnApp, Number: 0x41}: {ipmi.PrivilegeUser, (*call).channelAccess},
+	{NetFn: netFnApp, Number: 0x42}: {ipmi.PrivilegeUser, (*call).channelInfo},
+	{NetFn: netFnApp, Number: 0x43}: {ipmi.PrivilegeAdministrator, (*call).setUserAccess},
+	{NetFn: netFnApp, Number: 0x44}: {ipmi.PrivilegeOperator, (*call).userAccess},
+	{NetFn: netFnApp, Number: 0x45}: {ipmi.PrivilegeAdministrator, (*call).setUserName},
+	{NetFn: netFnApp, Number: 0x46}: {ipmi.PrivilegeOperator, (*call).userName},
+	{NetFn: netFnApp, Number: 0x47}: {ipmi.PrivilegeAdministrator, (*call).setUserPassword},
 }
 
 // onlyThisChannel says whether a channel number that a request writes with nothing beside it is the channel served.
@@ -173,10 +173,10 @@ func (c *call) setChannelAccess(s *session, data []byte) (uint8, []byte) {
 		return e.cfg.codes.Length, nil
 	}
 	mode, ofMode := data[1]&0x3f, data[1]>>6
-	limit, ofLimit := rmcp.Privilege(data[2]&0x0f), data[2]>>6
+	limit, ofLimit := ipmi.Privilege(data[2]&0x0f), data[2]>>6
 	const reserved = 3
 	if !e.onlyThisChannel(data[0]) || data[2]&0x30 != 0 || ofMode == reserved || ofLimit == reserved ||
-		ofLimit != 0 && (limit < rmcp.PrivilegeCallback || limit > rmcp.PrivilegeOEM) {
+		ofLimit != 0 && (limit < ipmi.PrivilegeCallback || limit > ipmi.PrivilegeOEM) {
 		return e.cfg.codes.Field, nil
 	}
 	if m := mode & ipmitable.ModeMask; ofMode != 0 && m != ipmitable.ModeDisabled && m != ipmitable.ModeAlwaysAvailable {
@@ -265,8 +265,8 @@ func (c *call) setUserAccess(s *session, data []byte) (uint8, []byte) {
 	if len(data) != 3 && len(data) != 4 {
 		return e.cfg.codes.Length, nil
 	}
-	limit := rmcp.Privilege(data[2])
-	if !e.thisChannel(data[0]) || data[1]&0xc0 != 0 || limit == 0 || limit > rmcp.PrivilegeOEM && limit != noAccess ||
+	limit := ipmi.Privilege(data[2])
+	if !e.thisChannel(data[0]) || data[1]&0xc0 != 0 || limit == 0 || limit > ipmi.PrivilegeOEM && limit != noAccess ||
 		len(data) == 4 && data[3] != 0 {
 		return e.cfg.codes.Field, nil
 	}

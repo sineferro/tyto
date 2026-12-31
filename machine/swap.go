@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/sineferro/libhootl/hwid"
 	"github.com/sineferro/roost/identity"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/internal/framing"
@@ -140,18 +141,18 @@ func (m *Core) NextSerial(part, first string) string {
 // first, follow one that is stated, and are locally administered where none is. None is one that taken says another has, or
 // that a part of the machine has or has in the baseline. The same serial number gives the same numbers.
 func (m *Core) Drawn(part, serial string, first, stated map[statekey.Key]string,
-	taken func(address string) bool) map[statekey.Key]string {
+	taken func(address hwid.Digits) bool) map[statekey.Key]string {
 	now := m.Compared()
 	key := framing.Seed([]byte(strconv.FormatUint(now.first.seed, 10)), "replace", part, serial)
-	had := map[string]bool{}
+	had := map[hwid.Digits]bool{}
 	for _, state := range []iter.Seq2[statekey.Key, Value]{now.view.all(), maps.All(now.first.parts.begun)} {
 		for k, v := range state {
 			if _, own := first[k]; !own && IsNumber(k) {
-				had[AddressOf(identity.Digits(Bare(k, v.Text)))] = true
+				had[AddressOf(hwid.Read(Bare(k, v.Text)))] = true
 			}
 		}
 	}
-	r := renewal{key: key, taken: func(address string) bool { return had[address] || taken(address) }}
+	r := renewal{key: key, taken: func(address hwid.Digits) bool { return had[address] || taken(address) }}
 	out := map[statekey.Key]string{}
 	addresses, alias := map[statekey.Key]Value{}, map[statekey.Key]statekey.Key{}
 	draw := func(begun map[statekey.Key]Value) {

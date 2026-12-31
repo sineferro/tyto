@@ -20,6 +20,9 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
+
+	"github.com/sineferro/tyto/nodeapi"
+	"github.com/sineferro/tyto/nodeapi/bodies"
 )
 
 // ErrConflict is a refusal that is the node's state, not the request: a 409. ErrUnavailable is a node that could not
@@ -43,14 +46,10 @@ const (
 	apiPrefix    = "/admin/v1/"
 	documentPath = apiPrefix + "openapi.json"
 	maxActBytes  = 4 << 10
-	// maxLinks is the most links one act sets, and maxLinksBytes the most its body holds: 64 bytes a link, which leaves a part's
-	// name over 30.
-	maxLinks      = 256
-	maxLinksBytes = maxLinks * 64
 	// maxEntryBytes is the most a schedule entry holds: the body of any act but of a change of more numbers than fit in
-	// maxLinksBytes, and what any act may take for the rest. The
+	// nodeapi.MaxLinksBody, and what any act may take for the rest. The
 	// entry's act still takes no more than the same act from outside does.
-	maxEntryBytes = maxLinksBytes + maxActBytes
+	maxEntryBytes = nodeapi.MaxLinksBody + maxActBytes
 )
 
 // refusal is an answer that is a status, and for one that gives a reason the one reason it gives, with the number that it
@@ -236,12 +235,14 @@ func (bl *builder) api() *api {
 
 func newAPI(register []func(huma.API)) *api {
 	installErrors()
+	schemas := huma.NewMapRegistry("#/components/schemas/", namer)
+	schemas.RegisterTypeAlias(reflect.TypeFor[bodies.ScheduleEntry](), reflect.TypeFor[scheduleEntry]())
 	cfg := huma.Config{
 		OpenAPI: &huma.OpenAPI{
 			OpenAPI: "3.1.0",
 			Info:    &huma.Info{Title: "tyto operator API", Version: "v1"},
 			Components: &huma.Components{
-				Schemas:         huma.NewMapRegistry("#/components/schemas/", namer),
+				Schemas:         schemas,
 				SecuritySchemes: map[string]*huma.SecurityScheme{"bearer": {Type: "http", Scheme: "bearer"}},
 			},
 		},

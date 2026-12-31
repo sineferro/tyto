@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/operator"
@@ -158,7 +158,7 @@ func (l *lan) adds(what string, s *rmcptest.Session, code uint8, record string) 
 // chassis is runs of a Chassis command.
 func (l *lan) chassis(what string, s *rmcptest.Session, code, command uint8, data ...byte) []byte {
 	l.T.Helper()
-	return l.Answers(what, s, code, ipmitable.NetFnChassis, command, data...)
+	return l.Answers(what, s, code, ipmi.NetFnChassis, command, data...)
 }
 
 // clears is a Clear SEL under a reservation, with the code wanted.
@@ -213,7 +213,7 @@ func (l *lan) revision(s *rmcptest.Session) [2]byte {
 // sets has the administrator's session set a parameter, which must be answered with the completion code.
 func (l *lan) sets(what string, s *rmcptest.Session, code, number uint8, data ...byte) {
 	l.T.Helper()
-	l.Answers(what, s, code, ipmitable.NetFnTransport, setLAN, append([]byte{0x0e, number}, data...)...)
+	l.Answers(what, s, code, ipmi.NetFnTransport, setLAN, append([]byte{0x0e, number}, data...)...)
 }
 
 func (l *lan) setsFlags(what string, s *rmcptest.Session, first, device byte) {

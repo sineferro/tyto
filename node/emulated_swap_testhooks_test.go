@@ -15,14 +15,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/qemu/devices/pldm"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/emulated"
-	"github.com/sineferro/tyto/emulated/endpoint"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/operator"
+	"github.com/sineferro/tyto/nodeapi"
+	"github.com/sineferro/tyto/nodeapi/bodies"
 	surf "github.com/sineferro/tyto/view/life"
 )
 
@@ -89,7 +90,7 @@ func TestEmulatedOutStaysOut(t *testing.T) {
 		"a scheduled reset": func(t *testing.T, e *emuNode) {
 			adminWant(t, e.n, 200, "POST", "/admin/v1/schedule/add", `{"after":"0s","act":"controller-reset","body":`+bmcBody+`}`)
 			rows := e.n.sched.List().Entries
-			if last := rows[len(rows)-1]; last.State != operator.StateFailed || last.Reason != "absent" {
+			if last := rows[len(rows)-1]; last.State != nodeapi.Failed || last.Reason != "absent" {
 				t.Errorf("the scheduled reset is %s for %q", last.State, last.Reason)
 			}
 		},
@@ -159,7 +160,7 @@ func TestEmulatedOutStaysOut(t *testing.T) {
 func TestEmulatedOutCutsUpdate(t *testing.T) {
 	t.Parallel()
 	for _, at := range []string{removeAt, reseatAt, replaceAt} {
-		for rule, want := range map[string]endpoint.State{
+		for rule, want := range map[string]pldm.State{
 			"{realisedBy: host-reset, applyFor: 30s}": {Active: "3.0", FellBack: true, Methods: 1 << 3},
 			"{realisedBy: host-reset}":                {Active: "3.0", Pending: "3.1", Methods: 1 << 3},
 		} {
@@ -234,7 +235,7 @@ func TestEmulatedReplaced(t *testing.T) {
 			_, was := machineHolds(t, e.n)
 			marks(t, bootFlash(cfg, 1))
 			before(t, e, f)
-			seq := adminRead[operator.MachineState](t, e.n, "machine").Seq
+			seq := adminRead[bodies.MachineState](t, e.n, "machine").Seq
 			adminWant(t, e.n, 204, "POST", replaceAt, theBMC)
 			processGone(t, f)
 			again := e.run(t)
@@ -248,7 +249,7 @@ func TestEmulatedReplaced(t *testing.T) {
 				t.Errorf("%v wait", got)
 			}
 			told := map[string]string{}
-			for _, c := range adminRead[operator.MachineChanges](t, e.n, fmt.Sprintf("machine/changes?after=%d", seq)).Changes {
+			for _, c := range adminRead[bodies.MachineChanges](t, e.n, fmt.Sprintf("machine/changes?after=%d", seq)).Changes {
 				if c.Value != nil {
 					told[c.Key] = *c.Value
 				}
@@ -455,7 +456,7 @@ func TestEmulatedHMCSwapped(t *testing.T) {
 			adminWant(t, e.n, 409, "POST", resetAt, hmcBody, "absent")
 			clocks := func() (reason string, listed bool) {
 				t.Helper()
-				for _, c := range adminRead[[]operator.ControllerClock](t, e.n, "controller/clocks") {
+				for _, c := range adminRead[[]nodeapi.ControllerClock](t, e.n, "controller/clocks") {
 					if c.Controller == "hmc" {
 						reason, listed = c.Reason, true
 					}

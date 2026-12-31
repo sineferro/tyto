@@ -8,19 +8,12 @@ import (
 	"net/http"
 
 	"github.com/danielgtaylor/huma/v2"
+
+	"github.com/sineferro/tyto/nodeapi"
 )
 
 // maxNumbersBytes is the most that a call to change numbers may hold: all that a large machine gives, sent back.
 const maxNumbersBytes = 1 << 20
-
-// Numbers are numbers of the machine's hardware by their names: those of its parts, by the part, and those that the resources of
-// its controllers show and no part has, by the path of the resource. Waiting has, of a controller that runs its firmware, the
-// names of the numbers that it gets at its next start, by the controller and the path: it states nothing where it is given.
-type Numbers struct {
-	Parts     map[string]map[string]string   `json:"parts,omitempty"`
-	Resources map[string]map[string]string   `json:"resources,omitempty"`
-	Waiting   map[string]map[string][]string `json:"waiting,omitempty"`
-}
 
 // NumberAt is where a number is: of a part or in a resource, and its name there.
 type NumberAt struct{ Part, Resource, Name string }
@@ -41,13 +34,13 @@ func (bl *builder) numbers() {
 	if bl.b.Numbers != nil {
 		op := openRead(path)
 		op.OperationID = "machine-identity-read"
-		add(bl, op, 0, func(context.Context, *struct{}) (*reply[Numbers], error) {
-			return &reply[Numbers]{bl.b.Numbers()}, nil
+		add(bl, op, 0, func(context.Context, *struct{}) (*reply[nodeapi.Numbers], error) {
+			return &reply[nodeapi.Numbers]{bl.b.Numbers()}, nil
 		})
 	}
 	if bl.b.Renumber != nil {
 		add(bl, huma.Operation{Method: http.MethodPatch, Path: path}, maxNumbersBytes,
-			func(_ context.Context, in *named[Numbers]) (*reply[Numbers], error) {
+			func(_ context.Context, in *named[nodeapi.Numbers]) (*reply[nodeapi.Numbers], error) {
 				if len(in.Body.Parts)+len(in.Body.Resources) == 0 {
 					return nil, ErrBody
 				}
@@ -62,7 +55,7 @@ func (bl *builder) numbers() {
 				if err != nil {
 					return nil, err
 				}
-				return &reply[Numbers]{now}, nil
+				return &reply[nodeapi.Numbers]{now}, nil
 			})
 	}
 }

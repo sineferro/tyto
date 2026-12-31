@@ -10,6 +10,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/net/rmcp"
 	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 	view "github.com/sineferro/tyto/view/ipmi"
@@ -21,7 +22,7 @@ func message(netFn, command uint8, data ...byte) []byte {
 }
 
 // raised is a session of the login at a level, or at the level it starts with where that is lower still.
-func (r *rig) raised(c *rmcptest.Client, l rmcptest.Login, level rmcp.Privilege) *rmcptest.Session {
+func (r *rig) raised(c *rmcptest.Client, l rmcptest.Login, level ipmi.Privilege) *rmcptest.Session {
 	r.t.Helper()
 	s := r.login(c, l)
 	if level > user {
@@ -39,7 +40,7 @@ func TestPrivilege(t *testing.T) {
 			r := serving(t, view.Config{Limit: oem, Codes: view.Codes{Privilege: 0xe4}})
 			r.users.users["root"] = view.User{ID: 2, Key: mustKey(t, passwordOf("root")), Limit: limit}
 			s := r.login(r.console(1), asking(0x15, as("root")))
-			runs := func(level rmcp.Privilege) {
+			runs := func(level ipmi.Privilege) {
 				t.Helper()
 				for need := callback; need <= oem; need++ {
 					m, err := s.Command(r.ctx, probes, uint8(need))
@@ -75,7 +76,7 @@ func TestPrivilege(t *testing.T) {
 		r := serving(t, view.Config{})
 		con := r.console(1)
 		low, high := r.login(con, as("root")), r.raised(con, as("root"), administrator)
-		for s, want := range map[*rmcptest.Session]rmcp.Privilege{low: user, high: administrator} {
+		for s, want := range map[*rmcptest.Session]ipmi.Privilege{low: user, high: administrator} {
 			if got, err := s.SetPrivilege(r.ctx, 0); err != nil || got != want {
 				t.Errorf("a session of two is at level %d, %v, want %d", got, err, want)
 			}
@@ -88,14 +89,14 @@ func TestPrivilege(t *testing.T) {
 		wantErr(t, "a level over the channel's", err, code(0x81))
 	})
 	t.Run("a level overridden", func(t *testing.T) {
-		r := serving(t, view.Config{Levels: map[view.Command]rmcp.Privilege{{NetFn: probes, Number: 4}: user,
+		r := serving(t, view.Config{Levels: map[ipmi.Command]ipmi.Privilege{{NetFn: probes, Number: 4}: user,
 			{NetFn: probes, Number: 1}: operator, {NetFn: app, Number: getSessionInfo}: operator,
 			{NetFn: 0x2c, Number: 1}: user}})
 		s := r.login(r.console(1), as("root"))
 		if _, err := s.Command(r.ctx, probes, 4); err != nil {
 			t.Errorf("a command lowered to the session's level: %v", err)
 		}
-		raised := []view.Command{{NetFn: probes, Number: 1}, {NetFn: app, Number: getSessionInfo}}
+		raised := []ipmi.Command{{NetFn: probes, Number: 1}, {NetFn: app, Number: getSessionInfo}}
 		for _, c := range raised {
 			_, err := s.Command(r.ctx, c.NetFn, c.Number, 0)
 			wantErr(t, "a command raised over it", err, code(0xd4))
@@ -117,9 +118,9 @@ func TestPrivilege(t *testing.T) {
 func TestSessionLimit(t *testing.T) {
 	for _, c := range []struct {
 		name           string
-		channel, suite rmcp.Privilege
+		channel, suite ipmi.Privilege
 		login          rmcptest.Login
-		start, limit   rmcp.Privilege
+		start, limit   ipmi.Privilege
 		held           bool // to the limit of the suite
 	}{
 		{"none under an administrator", 0, 0, as("root"), user, administrator, false},
@@ -134,7 +135,7 @@ func TestSessionLimit(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := serving(t, view.Config{Limit: c.channel, Suites: []view.Suite{{ID: 17, Limit: c.suite}}, SuiteLimits: c.held,
-				Levels: map[view.Command]rmcp.Privilege{{NetFn: app, Number: setLevel}: callback}})
+				Levels: map[ipmi.Command]ipmi.Privilege{{NetFn: app, Number: setLevel}: callback}})
 			open := c.login
 			open.Role = 0x12 // low enough for any suite, and asked for again in RAKP Message 1
 			u := r.begun(r.console(1), open, 1)
@@ -244,7 +245,7 @@ func TestHandlers(t *testing.T) {
 			return code, data
 		}
 	}
-	r := serving(t, view.Config{Channel: 4, Handlers: map[view.Command]view.Handler{
+	r := serving(t, view.Config{Channel: 4, Handlers: map[ipmi.Command]view.Handler{
 		{NetFn: 0x04, Number: 0x2d}: {Level: user, Run: run(0, 1, 2)},
 		{NetFn: 0x06, Number: 0x2d}: {Run: run(0xcb, 3)},
 	}})
@@ -329,7 +330,7 @@ func TestAnswerAddresses(t *testing.T) {
 // What a handler gives and no answer can carry is answered with that, in every framing.
 func TestLongAnswers(t *testing.T) {
 	for n, want := range map[int]uint8{247: 0, 248: 0xca, 70000: 0xca} {
-		r := serving(t, view.Config{Handlers: map[view.Command]view.Handler{{NetFn: probes, Number: 1}: {
+		r := serving(t, view.Config{Handlers: map[ipmi.Command]view.Handler{{NetFn: probes, Number: 1}: {
 			Run: func(view.Request) (uint8, []byte) { return 0, make([]byte, n) }}}})
 		con := r.console(1)
 		s := r.login(con, as("root"))

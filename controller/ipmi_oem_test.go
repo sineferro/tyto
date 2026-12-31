@@ -10,9 +10,9 @@ import (
 	"time"
 
 	"github.com/sineferro/libhootl/clock"
-	"github.com/sineferro/libhootl/files/jsondoc"
+	"github.com/sineferro/libhootl/encoding/jsondoc"
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/net/wire"
-	"github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/machine/machinetest"

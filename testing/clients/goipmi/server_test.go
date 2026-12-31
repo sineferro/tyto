@@ -17,6 +17,7 @@ import (
 	"github.com/bougou/go-ipmi/pkg/transport/udp"
 	"github.com/bougou/go-ipmi/pkg/types"
 	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/net/rmcp"
 	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 )
@@ -77,7 +78,7 @@ func TestServer(t *testing.T) {
 					t.Errorf("a ping answered with %+v, %v", pong, err)
 				}
 				// The second byte says that RMCP+ data follows, and the fourth that the channel speaks RMCP+.
-				if d, err := c.Capabilities(ctx, rmcp.PrivilegeAdministrator); err != nil || len(d) != 8 || d[1]&0x80 == 0 ||
+				if d, err := c.Capabilities(ctx, ipmi.PrivilegeAdministrator); err != nil || len(d) != 8 || d[1]&0x80 == 0 ||
 					d[3]&0x02 == 0 {
 					t.Errorf("capabilities %x, %v", d, err)
 				}
@@ -108,7 +109,7 @@ func TestServer(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if a, err := u.Open(ctx); err != nil || a.Privilege != rmcp.PrivilegeAdministrator {
+				if a, err := u.Open(ctx); err != nil || a.Privilege != ipmi.PrivilegeAdministrator {
 					t.Fatalf("Open Session Response %+v, %v", a, err)
 				}
 				if a, err := u.RAKP1(ctx); err != nil || a.SystemGUID != guid {
@@ -121,7 +122,7 @@ func TestServer(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				const most = rmcp.PrivilegeAdministrator
+				const most = ipmi.PrivilegeAdministrator
 				if level, err := session.SetPrivilege(ctx, most); err != nil || level != most {
 					t.Errorf("privilege level %d, %v", level, err)
 				}

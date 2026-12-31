@@ -25,7 +25,7 @@ import (
 	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/operator"
+	"github.com/sineferro/tyto/nodeapi"
 	surf "github.com/sineferro/tyto/view/life"
 )
 
@@ -262,7 +262,7 @@ func TestEmulatedLostReset(t *testing.T) {
 				adminWant(t, e.n, 200, "POST", "/admin/v1/schedule/add",
 					`{"after":"0s","act":"controller-`+act+`","body":`+body+`}`)
 				rows := e.n.sched.List().Entries
-				if last := rows[len(rows)-1]; last.State != operator.StateFailed || last.Reason != "controller-lost" {
+				if last := rows[len(rows)-1]; last.State != nodeapi.Failed || last.Reason != "controller-lost" {
 					t.Errorf("the scheduled %s is %s for %q, want failed for controller-lost", act, last.State, last.Reason)
 				}
 			}

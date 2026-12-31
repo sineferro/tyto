@@ -18,10 +18,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/libhootl/net/rmcp"
+	proto "github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 	"github.com/sineferro/libhootl/net/wire"
-	proto "github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
@@ -90,10 +89,10 @@ func TestIPMIChassisControl(t *testing.T) {
 		t.Run("as the controller boots", func(t *testing.T) {
 			r := modelServed(t, levelRig(t, "surface"))
 			l := lanOf(t, r)
-			s := l.As(replayAccount, rmcp.PrivilegeOperator)
+			s := l.As(replayAccount, proto.PrivilegeOperator)
 			done := since(r.n.Machine())
 			adminWant(t, r.n, 204, "POST", "/admin/v1/controller/reset", `{"controller":"bmc"}`)
-			l.unanswers("down", s, ipmitable.NetFnChassis, chassisControl, chassisDown)
+			l.unanswers("down", s, proto.NetFnChassis, chassisControl, chassisDown)
 			bmcBooted(t, r)
 			if got := powerState(t, r); got != "On" || len(done()) != 0 {
 				t.Errorf("the system is %s and the machine did %+v, want it on and nothing", got, done())
@@ -108,7 +107,7 @@ func cyclesOff(t *testing.T) {
 	for _, act := range []string{"dc-cycle", `"on"`, "button", "restart", "ac-cycle"} {
 		r := modelServed(t, levelRig(t, "surface", machines.Replace(surfaceSet, "ipmi: {}", "ipmi: {control: {cycle: "+act+"}}")))
 		l := lanOf(t, r)
-		s := l.As(replayAccount, rmcp.PrivilegeOperator)
+		s := l.As(replayAccount, proto.PrivilegeOperator)
 		resetAs(t, r, "ForceOff")
 		advancedBy(t, r.n, "2s")
 		done := since(r.n.Machine())
@@ -134,7 +133,7 @@ func managed() []machines.Change {
 func controlsLocked(t *testing.T) {
 	r := modelServed(t, levelRig(t, "surface", managed()...))
 	l := lanOf(t, r)
-	s := l.As(replayAccount, rmcp.PrivilegeAdministrator)
+	s := l.As(replayAccount, proto.PrivilegeAdministrator)
 	adminWant(t, r.n, 204, "POST", "/admin/v1/controller/lockdown", `{"controller":"bmc"}`)
 	l.chassis("down", s, 0, chassisControl, chassisDown)
 	advancedBy(t, r.n, "2s")
@@ -179,7 +178,7 @@ func controlsDo(t *testing.T) {
 				r := modelServed(t, levelRig(t, "surface", machines.Replace(surfaceSet, "ipmi: {}", "ipmi: "+m.control),
 					machines.Replace(surfaceHardware, "statechart:", "hosts: {host: {powerTime: 7s}}\nstatechart:")))
 				l := lanOf(t, r)
-				s := l.As(replayAccount, rmcp.PrivilegeOperator)
+				s := l.As(replayAccount, proto.PrivilegeOperator)
 				before, going, after := "On", "PoweringOff", "Off"
 				if n == chassisUp {
 					before, going, after = "Off", "PoweringOn", "On"
@@ -257,7 +256,7 @@ func controlsRefused(t *testing.T) {
 			t.Parallel()
 			r := modelServed(t, levelRig(t, "surface", append(c.changes, family)...))
 			l := lanOf(t, r)
-			s := l.As(replayAccount, rmcp.PrivilegeAdministrator)
+			s := l.As(replayAccount, proto.PrivilegeAdministrator)
 			c.stage(t, r)
 			done, state := since(r.n.Machine()), powerState(t, r)
 			l.chassis(c.name, s, 0xcd, chassisControl, c.control)
@@ -277,7 +276,7 @@ func TestIPMIColdReset(t *testing.T) {
 		made := controller.Account{UserName: "made", Password: "made-pw-0123", RoleID: "Operator"}
 		r.Enrolled(t, made)
 		for _, stuck := range []bool{false, true} {
-			s, other, token := l.As(replayAccount, rmcp.PrivilegeAdministrator), l.In(replayAccount), loginToken(t, r.n)
+			s, other, token := l.As(replayAccount, proto.PrivilegeAdministrator), l.In(replayAccount), loginToken(t, r.n)
 			if stuck {
 				wantSet(t, r.n, "stuck", "")
 			}
@@ -315,7 +314,7 @@ func TestIPMIColdReset(t *testing.T) {
 		l := lanOf(t, r)
 		token := loginToken(t, r.n)
 		for _, want := range []int{200, 401} {
-			s := l.As(replayAccount, rmcp.PrivilegeAdministrator)
+			s := l.As(replayAccount, proto.PrivilegeAdministrator)
 			if want == 401 {
 				wantSet(t, r.n, "stuck", "")
 			}
@@ -331,15 +330,15 @@ func TestIPMIColdReset(t *testing.T) {
 		r := modelServed(t, levelRig(t, "surface", machines.Replace(plainFamily, "defaults:\n",
 			"defaults:\n  ipmi: {warmReset: {value: controller-reset, from: manual}}\n")))
 		l := lanOf(t, r)
-		l.Runs("Warm Reset of an operator", l.As(replayAccount, rmcp.PrivilegeOperator), 0xd4, warmReset)
-		s := l.As(replayAccount, rmcp.PrivilegeAdministrator)
+		l.Runs("Warm Reset of an operator", l.As(replayAccount, proto.PrivilegeOperator), 0xd4, warmReset)
+		s := l.As(replayAccount, proto.PrivilegeAdministrator)
 		l.last("Warm Reset", s, proto.NetFnApp, warmReset)
 		l.wantSilent("as the controller boots", s)
 		bmcBooted(t, r)
 		l.Works("after the boot", l.In(replayAccount))
 
 		l = lanOf(t, modelServed(t, levelRig(t, "surface")))
-		s = l.As(replayAccount, rmcp.PrivilegeAdministrator)
+		s = l.As(replayAccount, proto.PrivilegeAdministrator)
 		l.Runs("Warm Reset that no family states", s, 0xc1, warmReset)
 		l.Works("after it", s)
 	})
@@ -348,7 +347,7 @@ func TestIPMIColdReset(t *testing.T) {
 			"  channel: {number: 8, limit: operator}", "  channel: {number: 8}"))
 		r := modelServed(t, rig)
 		l := lanOf(t, r)
-		s := l.As(replayAccount, rmcp.PrivilegeAdministrator)
+		s := l.As(replayAccount, proto.PrivilegeAdministrator)
 		advancedBy(t, r.n, "1m")
 		before := hostState(r)
 		l.last("Cold Reset", s, proto.NetFnApp, coldReset)
@@ -393,7 +392,7 @@ func TestIPMIStuckReset(t *testing.T) {
 				"  load: {scope: "+scope+", clears: ["+clears+"], last: {when: {requests: 2, within: 1h}, recovers: 0}}\n"+
 					"  stored-settings:"))...))
 		l := lanOf(t, r)
-		s := l.As(replayAccount, rmcp.PrivilegeAdministrator)
+		s := l.As(replayAccount, proto.PrivilegeAdministrator)
 		r.ReadsAs(t, replayAccount)
 		c, _ := nodetest.Answered(t, r.n)
 		nodetest.Sent(t, r.n.RedfishAddr().String(), "/redfish/v1", "") // the one that finds it stuck
@@ -438,7 +437,7 @@ func TestIPMIStuckReset(t *testing.T) {
 			t.Run("stuck by act, until "+what, func(t *testing.T) {
 				r := modelServed(t, levelRig(t, "surface", managed...))
 				l := lanOf(t, r)
-				s := l.As(replayAccount, rmcp.PrivilegeAdministrator)
+				s := l.As(replayAccount, proto.PrivilegeAdministrator)
 				c, _ := nodetest.Answered(t, r.n)
 				wantSet(t, r.n, "stuck", "")
 				ipmiSet(t, r.n, "stuck", 204)
@@ -479,8 +478,8 @@ func TestIPMIStuckReset(t *testing.T) {
 func TestIPMIControlACCycle(t *testing.T) {
 	r := modelServed(t, levelRig(t, "surface", machines.Replace(surfaceSet, "ipmi: {}", "ipmi: {control: {cycle: ac-cycle}}")))
 	l := lanOf(t, r)
-	s := l.As(replayAccount, rmcp.PrivilegeOperator)
-	l.last("cycle", s, ipmitable.NetFnChassis, chassisControl, chassisCycle)
+	s := l.As(replayAccount, proto.PrivilegeOperator)
+	l.last("cycle", s, proto.NetFnChassis, chassisControl, chassisCycle)
 	l.wantSilent("as the controller boots", s)
 	bmcBooted(t, r)
 	l.Ended("after the cycle", s)
@@ -493,7 +492,7 @@ func TestIPMIChassisStale(t *testing.T) {
 	r := updating(t, "", machines.Replace(updateSet, "  password-keeps-sessions: {}\n",
 		"  password-keeps-sessions: {}\n  surface-life: {ipmi: {restart: 30s}}\n"))
 	l := lanOf(t, r)
-	s := l.As(replayAccount, rmcp.PrivilegeAdministrator)
+	s := l.As(replayAccount, proto.PrivilegeAdministrator)
 	ipmiSet(t, r.n, "stale", 204)
 	l.chassis("down", s, 0, chassisControl, chassisDown)
 	l.chassis("identify", s, 0, chassisIdentify, 0, 1)
@@ -522,7 +521,7 @@ func TestIPMIChassisStale(t *testing.T) {
 func TestIPMIChassisFaults(t *testing.T) {
 	r := modelServed(t, levelRig(t, "surface"))
 	l := lanOf(t, r)
-	s := l.As(replayAccount, rmcp.PrivilegeAdministrator)
+	s := l.As(replayAccount, proto.PrivilegeAdministrator)
 	armed(t, r.n, `{"kind":"ipmi-code","netFn":0,"command":2,"code":195,"count":1}`)
 	l.wantChassis("a command that the fault does not name", s, 0x61, 0, 0x40, 0)
 	l.chassis("under the fault", s, 0xc3, chassisControl, chassisDown)
@@ -531,7 +530,7 @@ func TestIPMIChassisFaults(t *testing.T) {
 	}
 	faultsCleared(t, r.n)
 	armed(t, r.n, `{"kind":"ipmi-drop","netFn":6,"command":2,"count":1}`)
-	if _, err := s.Command(l.Ctx, ipmitable.NetFnChassis, chassisStatus); err != nil {
+	if _, err := s.Command(l.Ctx, proto.NetFnChassis, chassisStatus); err != nil {
 		t.Errorf("a command of another function: %v", err)
 	}
 	// The fence's ping comes after the command, to a controller that is down by then and drops it.
@@ -630,7 +629,7 @@ func underUpdate(t *testing.T, lock string, writes, reset uint8) {
 	runs(update.PhaseVerify)
 	advanced(t, r.n, 10*time.Second)
 	runs(update.PhaseApply)
-	s := l.As(replayAccount, rmcp.PrivilegeAdministrator)
+	s := l.As(replayAccount, proto.PrivilegeAdministrator)
 	l.chassis("an identify", s, writes, chassisIdentify, 0, 1)
 	l.chassis("boot flags", s, writes, setBootOptions, bootFlags, onceUEFI, toPXE, 0, 0, 0)
 	l.sets("LAN parameters being set", s, writes, 0, 1)
@@ -669,7 +668,7 @@ func TestIPMIIdentifyLost(t *testing.T) {
 				data []byte
 				want byte
 			}{{[]byte{200}, 0x40}, {[]byte{0, 1}, c.kept}} {
-				s := l.As(replayAccount, rmcp.PrivilegeOperator)
+				s := l.As(replayAccount, proto.PrivilegeOperator)
 				l.chassis("cycle", s, 0, chassisControl, chassisCycle)
 				l.chassis("set", s, 0, chassisIdentify, set.data...)
 				panicsOnce(t, 1, "redfish")
@@ -683,7 +682,7 @@ func TestIPMIIdentifyLost(t *testing.T) {
 	t.Run("a level move", func(t *testing.T) {
 		r := modelServed(t, levelsAccounts(t, "L1", "L2"))
 		l := lanOf(t, r)
-		l.chassis("set", l.As(replayAccount, rmcp.PrivilegeOperator), 0, chassisIdentify, 0, 1)
+		l.chassis("set", l.As(replayAccount, proto.PrivilegeOperator), 0, chassisIdentify, 0, 1)
 		adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"b2"}`)
 		l.wantChassis("after a move", l.In(replayAccount), 0x61, 0, 0x40, 0)
 	})
@@ -712,7 +711,7 @@ func TestIPMIControlSatisfied(t *testing.T) {
 	t.Parallel()
 	r := modelServed(t, levelRig(t, "surface"))
 	l := lanOf(t, r)
-	s := l.As(replayAccount, rmcp.PrivilegeOperator)
+	s := l.As(replayAccount, proto.PrivilegeOperator)
 	done := since(r.n.Machine())
 	l.chassis("up when on", s, 0, chassisControl, chassisUp)
 	resetAs(t, r, "ForceOff")

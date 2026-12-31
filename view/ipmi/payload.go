@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"math"
 
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/net/rmcp"
 	"github.com/sineferro/tyto/controller/ipmitable"
 )
@@ -28,17 +29,17 @@ const (
 )
 
 // solCommands are the commands that Config.SOL serves. The level to activate is a parameter.
-var solCommands = map[Command]entry{
-	{netFnApp, 0x48}:                 {rmcp.PrivilegeUser, (*call).activatePayload},
-	{netFnApp, 0x49}:                 {rmcp.PrivilegeUser, (*call).deactivatePayload},
-	{netFnApp, 0x4a}:                 {rmcp.PrivilegeUser, (*call).payloadStatus},
-	{netFnApp, 0x4b}:                 {rmcp.PrivilegeUser, (*call).payloadInstance},
-	{netFnApp, 0x4c}:                 {rmcp.PrivilegeAdministrator, (*call).setUserPayloads},
-	{netFnApp, 0x4d}:                 {rmcp.PrivilegeOperator, (*call).userPayloads},
-	{netFnApp, 0x4e}:                 {rmcp.PrivilegeUser, (*call).payloadSupport},
-	{netFnApp, 0x4f}:                 {rmcp.PrivilegeUser, (*call).payloadVersion},
-	{ipmitable.NetFnTransport, 0x21}: {rmcp.PrivilegeAdministrator, (*call).setSOLParameter},
-	{ipmitable.NetFnTransport, 0x22}: {rmcp.PrivilegeUser, (*call).solParameter},
+var solCommands = map[ipmi.Command]entry{
+	{NetFn: netFnApp, Number: 0x48}:            {ipmi.PrivilegeUser, (*call).activatePayload},
+	{NetFn: netFnApp, Number: 0x49}:            {ipmi.PrivilegeUser, (*call).deactivatePayload},
+	{NetFn: netFnApp, Number: 0x4a}:            {ipmi.PrivilegeUser, (*call).payloadStatus},
+	{NetFn: netFnApp, Number: 0x4b}:            {ipmi.PrivilegeUser, (*call).payloadInstance},
+	{NetFn: netFnApp, Number: 0x4c}:            {ipmi.PrivilegeAdministrator, (*call).setUserPayloads},
+	{NetFn: netFnApp, Number: 0x4d}:            {ipmi.PrivilegeOperator, (*call).userPayloads},
+	{NetFn: netFnApp, Number: 0x4e}:            {ipmi.PrivilegeUser, (*call).payloadSupport},
+	{NetFn: netFnApp, Number: 0x4f}:            {ipmi.PrivilegeUser, (*call).payloadVersion},
+	{NetFn: ipmi.NetFnTransport, Number: 0x21}: {ipmi.PrivilegeAdministrator, (*call).setSOLParameter},
+	{NetFn: ipmi.NetFnTransport, Number: 0x22}: {ipmi.PrivilegeUser, (*call).solParameter},
 }
 
 // theInstance says whether a request names the one payload that can be activated, in the one instance of it.
@@ -112,7 +113,7 @@ func (c *call) deactivatePayload(s *session, data []byte) (uint8, []byte) {
 	switch {
 	case p == nil:
 		return payloadInactive, nil
-	case p.s.user != s.user && s.level < rmcp.PrivilegeAdministrator:
+	case p.s.user != s.user && s.level < ipmi.PrivilegeAdministrator:
 		return codes.Privilege, nil
 	}
 	c.deactivate()
@@ -255,7 +256,7 @@ var solForms = map[uint8]solOption{
 		return data[0] <= 1
 	}, func(s ipmitable.SOLSettings) []byte { return flagByte(s.Enabled) }},
 	solAuthentication: {func(data []byte, s *ipmitable.SOLSettings) bool {
-		s.Level = rmcp.Privilege(data[0] &^ solForced)
+		s.Level = ipmi.Privilege(data[0] &^ solForced)
 		return data[0]&solForced == solForced
 	}, func(s ipmitable.SOLSettings) []byte { return []byte{solForced | byte(s.Level)} }},
 	solAccumulation: {func(data []byte, s *ipmitable.SOLSettings) bool {

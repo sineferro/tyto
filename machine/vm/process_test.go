@@ -3,6 +3,7 @@
 package vm
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -157,7 +158,7 @@ func TestProcessKeepsItsThread(t *testing.T) {
 func TestProcessGroup(t *testing.T) {
 	r := newRig(t)
 	f := r.start(r.open(), 1)
-	if f.PGID != f.PID || f.PGID == syscall.Getpgrp() {
+	if leads := f.PGID == f.PID; leads == underReaper || f.PGID == syscall.Getpgrp() { // else its reaper leads it
 		t.Errorf("the process %d is in group %d, of ours %d", f.PID, f.PGID, syscall.Getpgrp())
 	}
 }
@@ -180,12 +181,10 @@ func within(t *testing.T, what string, f func()) {
 	await.Within(t, done, what)
 }
 
-// A program that a script runs, or leaves running, ends with the script: in the proof of the settings, at a kill and at
-// Close, none of which hangs.
+// A program that a script runs ends with the script: in the proof of the settings, at a kill and at Close, none of which hangs.
 func TestWrappedProgram(t *testing.T) {
 	for name, line := range map[string]string{
 		"a script that waits for it":       `"$fake" "$@"; exit $?`,
-		"a script that leaves it running":  `"$fake" "$@" & exit 0`,
 		"a script that execs it as it may": `exec "$fake" "$@"`,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -268,4 +267,36 @@ func TestStartWithNoStreams(t *testing.T) {
 	v.Close()
 	<-f.Gone
 	noneLeft(t)
+}
+
+// The process that a script leaves is not the VM's, so a script that ends before its program ends that, and is lost.
+func TestScriptEndsFirst(t *testing.T) {
+	t.Run("in the proof of the settings", func(t *testing.T) {
+		r := newRig(t)
+		r.wrapped(`"$fake" "$@" & exit 0`)
+		within(t, "Open", func() {
+			if _, err := Open(r.settings(), r.config()); !errors.Is(err, ErrStart) {
+				t.Errorf("Open: %v, want %v", err, ErrStart)
+			}
+		})
+		noneLeft(t)
+	})
+	t.Run("as it runs the host", func(t *testing.T) {
+		r := newRig(t)
+		end := filepath.Join(r.root, "end")
+		r.wrapped(`"$fake" "$@" & while [ ! -e '` + end + `' ]; do sleep 0.01; done`)
+		v, err := Open(r.settings(), r.config())
+		if err != nil {
+			t.Fatalf("Open: %v", err)
+		}
+		t.Cleanup(v.Close)
+		<-r.next().Gone
+		f := r.start(v, 1)
+		if err := os.WriteFile(end, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		within(t, "the program's end", func() { <-f.Gone })
+		r.wantTold(v, lost(1))
+		v.settled(liveNone)
+	})
 }

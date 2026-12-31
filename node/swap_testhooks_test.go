@@ -17,7 +17,8 @@ import (
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/operator"
+	"github.com/sineferro/tyto/nodeapi"
+	"github.com/sineferro/tyto/nodeapi/bodies"
 )
 
 const (
@@ -168,7 +169,7 @@ func TestBMCNumbersStated(t *testing.T) {
 		return fmt.Sprintf(`{"component":"bmc","serial":%q,"resources":{%q:{%q:%q}}}`, serial, path, name, text)
 	}
 	r := partedRun(t)
-	seq := adminRead[operator.MachineState](t, r.n, "machine").Seq
+	seq := adminRead[bodies.MachineState](t, r.n, "machine").Seq
 	for name, c := range map[string][2]string{
 		"the UUID of the system, which its manager shows": {body("B-1", countedBMC, "uuid", unitUUID),
 			countedBMC + `","name":"uuid`},
@@ -190,7 +191,7 @@ func TestBMCNumbersStated(t *testing.T) {
 	for _, b := range []string{`{"component":"none"}`, `{"component":"none","serial":"S"}`} {
 		adminWant(t, r.n, 400, "POST", replaceAt, b)
 	}
-	if got := adminRead[operator.MachineState](t, r.n, "machine").Seq; got != seq {
+	if got := adminRead[bodies.MachineState](t, r.n, "machine").Seq; got != seq {
 		t.Errorf("the refused calls went from %d to %d", seq, got)
 	}
 	adminWant(t, r.n, 204, "POST", replaceAt, body("B-1", bmcNIC, "mac", "02:00:5e:00:40:01"))
@@ -200,12 +201,12 @@ func TestBMCNumbersStated(t *testing.T) {
 	if _, state := machineHolds(t, r.n); state[statekey.Serial("bmc").String()] != "B-1" {
 		t.Error("the machine does not hold the serial number of its BMC")
 	}
-	seq = adminRead[operator.MachineState](t, r.n, "machine").Seq
+	seq = adminRead[bodies.MachineState](t, r.n, "machine").Seq
 	twice := `{"reason":"contradicted","resource":"` + countedBMC + `","name":"serial"}` + "\n"
 	if code, got := adminSend(t, r.n, "POST", replaceAt, body("B-2", countedBMC, "serial", "B-3")); code != 400 || got != twice {
 		t.Errorf("two serial numbers for the one = %d %s, want 400 %s", code, got, twice)
 	}
-	if got := adminRead[operator.MachineState](t, r.n, "machine").Seq; got != seq {
+	if got := adminRead[bodies.MachineState](t, r.n, "machine").Seq; got != seq {
 		t.Errorf("the refused call went from %d to %d", seq, got)
 	}
 	adminWant(t, r.n, 204, "POST", replaceAt, body("B-3", countedBMC, "serial", " B-3 "))
@@ -216,7 +217,7 @@ func TestBMCNumbersStated(t *testing.T) {
 // What is wrong with a number of a new part has the answer that it has where the part keeps its place.
 func TestNumbersRefusedAlike(t *testing.T) {
 	r := modelServed(t, modelledCfg(t, machines.Named(t, "integrity"), "b1"))
-	seq := adminRead[operator.MachineState](t, r.n, "machine").Seq
+	seq := adminRead[bodies.MachineState](t, r.n, "machine").Seq
 	for what, c := range map[string][2]string{
 		"a control character in a serial number": {"serial", `A\u0001B`},
 		"a control character in a part number":   {"part-number", `A\u0001B`},
@@ -238,7 +239,7 @@ func TestNumbersRefusedAlike(t *testing.T) {
 			}
 		}
 	}
-	if got := adminRead[operator.MachineState](t, r.n, "machine").Seq; got != seq {
+	if got := adminRead[bodies.MachineState](t, r.n, "machine").Seq; got != seq {
 		t.Errorf("the refused calls went from %d to %d", seq, got)
 	}
 }
@@ -342,13 +343,13 @@ func TestBMCOutAndBack(t *testing.T) {
 func TestBMCReplacedByScheduleOnNodes(t *testing.T) {
 	t.Parallel()
 	r := partedRun(t)
-	before := adminRead[operator.MachineState](t, r.n, "machine").Seq
+	before := adminRead[bodies.MachineState](t, r.n, "machine").Seq
 	adminWant(t, r.n, 200, "POST", "/admin/v1/schedule/add", `{"after":"1s","act":"machine-replace","body":`+theBMC+`}`)
 	adminWant(t, r.n, 200, "POST", "/admin/v1/clock/advance", `{"by":"1s"}`)
 	boots(t, r.n)
 	mac := nodetest.ShownText(t, r, nodetest.TheOnlyLAN, "/MACAddress")
 	told := map[string]string{}
-	for _, c := range adminRead[operator.MachineChanges](t, r.n, fmt.Sprintf("machine/changes?after=%d", before)).Changes {
+	for _, c := range adminRead[bodies.MachineChanges](t, r.n, fmt.Sprintf("machine/changes?after=%d", before)).Changes {
 		if c.Value != nil {
 			told[c.Key] = *c.Value
 		}
@@ -469,7 +470,7 @@ func TestResetOfControllerOut(t *testing.T) {
 		for _, act := range []string{"controller-reset", "controller-factory-default"} {
 			adminWant(t, n, 200, "POST", "/admin/v1/schedule/add", `{"after":"0s","act":"`+act+`","body":`+who+`}`)
 			rows := n.sched.List().Entries
-			if last := rows[len(rows)-1]; last.State != operator.StateFailed || last.Reason != "absent" {
+			if last := rows[len(rows)-1]; last.State != nodeapi.Failed || last.Reason != "absent" {
 				t.Errorf("the scheduled %s is %s for %q", act, last.State, last.Reason)
 			}
 		}

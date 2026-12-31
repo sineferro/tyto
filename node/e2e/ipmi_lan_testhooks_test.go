@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/tyto/controller"
 )
 
@@ -18,13 +18,13 @@ import (
 // controller starts again over it.
 func TestIPMILANCrash(t *testing.T) {
 	r, l := wiredServed(t, everySettable)
-	s := l.As(replayAccount, rmcp.PrivilegeAdministrator)
+	s := l.As(replayAccount, ipmi.PrivilegeAdministrator)
 	l.sets("begin", s, 0, 0, 1)
 	l.sets("a VLAN", s, 0, 20, 43, 0x80)
 	l.sets("levels of the suites", s, 0, 24, levelsOf(0x23, 0)...)
 	wantPatched(t, r, theOnlyLAN, `{"IPv4Addresses":[]}`)
 	nodeCrashed(t, r)
-	l.WantLAN("after a crash", l.As(replayAccount, rmcp.PrivilegeOperator), map[uint8][]byte{0: {0}, 3: make([]byte, 4),
+	l.WantLAN("after a crash", l.As(replayAccount, ipmi.PrivilegeOperator), map[uint8][]byte{0: {0}, 3: make([]byte, 4),
 		20: {43, 0x80}, 24: levelsOf(0x23, 0)})
 }
 
@@ -33,7 +33,7 @@ func TestIPMILANCrash(t *testing.T) {
 func TestIPMILANStale(t *testing.T) {
 	t.Parallel()
 	r, l := wiredServed(t, everySettable, ipmiWithLife)
-	s := l.As(replayAccount, rmcp.PrivilegeAdministrator)
+	s := l.As(replayAccount, ipmi.PrivilegeAdministrator)
 	old := map[uint8][]byte{0: {0}, 3: {192, 0, 2, 10}, 6: {255, 255, 255, 0}, 20: {42, 0x80}, 24: levelsOf(0x44, 0)}
 	ipmiSet(t, r.n, "stale", 204)
 	l.sets("begin", s, 0, 0, 1)
@@ -61,7 +61,7 @@ func TestIPMILANStale(t *testing.T) {
 func TestIPMILANAsPatch(t *testing.T) {
 	t.Parallel()
 	byIPMI, l := wiredServed(t, everySettable)
-	s := l.As(replayAccount, rmcp.PrivilegeAdministrator)
+	s := l.As(replayAccount, ipmi.PrivilegeAdministrator)
 	l.sets("an address", s, 0, 3, 198, 51, 100, 20)
 	l.sets("a VLAN", s, 0, 20, 43, 0)
 	byRedfish, _ := wiredServed(t, everySettable)

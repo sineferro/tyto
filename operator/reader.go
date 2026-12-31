@@ -9,6 +9,7 @@ import (
 
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller/pins"
+	"github.com/sineferro/tyto/nodeapi/bodies"
 )
 
 // Tokens are those that the operator API takes at one moment: Admin may do everything, and each of Readers only read.
@@ -41,31 +42,31 @@ func secretive(key string) bool {
 }
 
 // ValuesFor is state as the request of ctx may read it. It leaves state as it is.
-func ValuesFor(ctx context.Context, state []MachineValue) []MachineValue {
+func ValuesFor(ctx context.Context, state []bodies.MachineValue) []bodies.MachineValue {
 	if mayDoEverything(ctx) {
 		return state
 	}
 	state = slices.Clone(state)
 	for i := range state {
-		state[i] = state[i].withheld()
+		state[i] = withheld(state[i])
 	}
 	return state
 }
 
-func (v MachineValue) withheld() MachineValue {
+func withheld(v bodies.MachineValue) bodies.MachineValue {
 	if v.Value != nil && secretive(v.Key) {
 		v.Value, v.Validity = nil, Withheld
 	}
 	return v
 }
 
-func changesFor(ctx context.Context, changes []MachineChange) []MachineChange {
+func changesFor(ctx context.Context, changes []bodies.MachineChange) []bodies.MachineChange {
 	if mayDoEverything(ctx) {
 		return changes
 	}
 	changes = slices.Clone(changes)
 	for i := range changes {
-		changes[i].MachineValue = changes[i].withheld()
+		changes[i].MachineValue = withheld(changes[i].MachineValue)
 	}
 	return changes
 }

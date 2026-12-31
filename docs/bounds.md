@@ -257,8 +257,8 @@ The operator is trusted: these bounds keep a mistake from exhausting the node.
   certificate stays in use.
 - The tokens that may only read: 64 (`secret.MaxTokens`), as each request is compared with all of them. Past it, the same.
 - A request body, for an act, a pin or a clock advance: 4 KiB (`operator.maxActBytes`). Past it, 413.
-- The links one `machine-links` sets: 256 (`operator.maxLinks`), past which it is a 400, in a body of 16 KiB
-  (`operator.maxLinksBytes`, 64 bytes a link). Past it, 413.
+- The links one `machine-links` sets: 256 (`nodeapi.MaxLinks`), past which it is a 400, in a body of 16 KiB
+  (`nodeapi.MaxLinksBody`, 64 bytes a link). Past it, 413.
 - The numbers of a `PATCH` of `machine/identity`: 1 MiB (`operator.maxNumbersBytes`), as the file of `--identity`. Past it, 413.
 - A `schedule-add`: 20 KiB (`operator.maxEntryBytes`, the body of `machine-links` and 4 KiB for the rest). Past it, 413. The body
   of the entry's act is held to that act's own bound, past which it is a 400. A longer `machine-identity` is not to be scheduled.
@@ -280,6 +280,12 @@ The operator is trusted: these bounds keep a mistake from exhausting the node.
   state). Past it, 413.
   A `restore/check` takes the same. One body of the two is held at a time, and the next is not read until then.
 - Pins: 256 (`pins.maxPins`), and 64 KiB of values in all (`pins.maxPinBytes`). Past either, 409.
+- What the client in Go reads of one answer, a snapshot included: 16 MiB (`nodeapi.MaxAnswer`). Past it, the error is an
+  `ErrTooBig`.
+- What the client waits for the answer to a call whose context has no deadline: 10 s (`nodeapi.defaultLimit`). Past it, the error
+  is an `ErrNoAnswer`.
+- The connections to a node that the client keeps open for its next requests: 16 (`nodeapi.keptOpen`). More are opened where they
+  are needed, and closed after.
 - One clock advance: 24 h (`operator.maxAdvance`).
 - Connections at once: 64. The next waits to be accepted. This limit, that of a head and the deadlines below, but for that of
   a `restore`, are those of libhootl's `net/httpserver`.

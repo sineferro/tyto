@@ -21,18 +21,12 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/sineferro/tyto/internal/qemu"
+	"github.com/sineferro/libhootl/process/group"
+	"github.com/sineferro/libhootl/qemu/child"
 )
 
 // The test binary stands in for the program: run by a name that a test linked it under, it plays a monitor on descriptor 3
 // and a console on 4, as the settings in the file beside it say, and is held by a connection to the test that started it.
-
-// The descriptors the fake finds its streams on, which are those the VM's command line gives.
-const (
-	MonitorFD = 3
-	ConsoleFD = 4
-	StateFD   = 5
-)
 
 // Conf says how the fake program behaves. The file is read afresh by each process, so a test may change it between starts.
 type Conf struct {
@@ -45,7 +39,7 @@ type Conf struct {
 	Silent    bool   // it tells of no reset that it was asked for, as the test does by Proc.Event if any is to be told
 	Deaf      bool   // it reads nothing of what is typed at its console until Proc.Listen
 	Stray     bool   // it leaves a process in a group of its own, which holds its standard error and outlives it
-	// StrayHolds is the descriptor, MonitorFD or ConsoleFD, that the process left holds instead of standard error.
+	// StrayHolds is the descriptor, child.MonitorFD or child.ConsoleFD, that the process left holds instead of standard error.
 	StrayHolds int
 	Keep       bool   // it tells of no device that it was asked to delete, as the test does by Proc.Event if any is to be told
 	Refuse     string // the command it answers with an error
@@ -81,7 +75,7 @@ const (
 // Main plays the fake program if this process is the test binary linked under its name, and never returns then;
 // otherwise it returns. Call it first in a TestMain.
 func Main() {
-	qemu.Reaper()
+	group.Reaper()
 	if filepath.Base(os.Args[0]) == "fake" {
 		fakeMain()
 	}
@@ -160,7 +154,7 @@ func fakeMain() {
 	}
 	stray := 0
 	if conf.Stray {
-		for _, fd := range []int{MonitorFD, ConsoleFD} {
+		for _, fd := range []int{child.MonitorFD, child.ConsoleFD} {
 			if fd != conf.StrayHolds {
 				syscall.CloseOnExec(fd)
 			}
@@ -177,12 +171,12 @@ func fakeMain() {
 	}
 	// Go 1.27 may miss a goroutine that enters a blocking read just as a garbage collection stops the program, which then
 	// stands still for up to a minute. Reads of these go through the runtime's poller instead.
-	for _, fd := range []int{MonitorFD, ConsoleFD} {
+	for _, fd := range []int{child.MonitorFD, child.ConsoleFD} {
 		if syscall.SetNonblock(fd, true) != nil {
 			os.Exit(9)
 		}
 	}
-	f := &fakeProc{ctl: ctl, qmp: os.NewFile(MonitorFD, "qmp"), con: os.NewFile(ConsoleFD, "console"),
+	f := &fakeProc{ctl: ctl, qmp: os.NewFile(child.MonitorFD, "qmp"), con: os.NewFile(child.ConsoleFD, "console"),
 		goOn: make(chan struct{}, 64), release: make(chan struct{}, 1), pins: map[string]bool{},
 		lpc: map[string]uint32{}, monitors: map[string]string{}}
 	dir, _ := os.Getwd()
@@ -410,8 +404,8 @@ func (f *fakeProc) port() *os.File {
 	f.gm.Lock()
 	defer f.gm.Unlock()
 	if f.state == nil {
-		_ = syscall.SetNonblock(StateFD, true) // where there is no port, its use fails
-		f.state = os.NewFile(StateFD, "state")
+		_ = syscall.SetNonblock(child.FilesFD, true) // where there is no port, its use fails
+		f.state = os.NewFile(child.FilesFD, "state")
 	}
 	return f.state
 }

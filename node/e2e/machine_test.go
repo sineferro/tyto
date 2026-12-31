@@ -18,7 +18,7 @@ import (
 	"time"
 
 	"github.com/sineferro/libhootl/clock"
-	"github.com/sineferro/roost/identity"
+	"github.com/sineferro/libhootl/hwid"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"
@@ -190,7 +190,7 @@ func TestModelledIdentity(t *testing.T) {
 		for k, r := range replicasOf(t, cfg, "deployment-211") {
 			own := strings.Trim(servedLiteral(t, r, nic, "/MACAddress"), `"`)
 			text := func(path, pointer string) string { return strings.Trim(servedLiteral(t, r, path, pointer), `"`) }
-			if len(identity.Hex(own)) != 12 || strings.Count(own, ":") != 5 || strings.EqualFold(own, plantedColon) {
+			if len(hwid.Hex(own)) != 12 || strings.Count(own, ":") != 5 || strings.EqualFold(own, plantedColon) {
 				t.Fatalf("replica %d: the NIC reads %q, want a MAC of its own in colon form", k+1, own)
 			}
 			macs = append(macs, own)

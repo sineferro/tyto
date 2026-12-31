@@ -15,7 +15,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/sineferro/tyto/internal/qemu"
+	"github.com/sineferro/libhootl/qemu/child"
 )
 
 // What a program in the guest depends on: the port's name, by which udev has it as /dev/virtio-ports/tyto.state, and the number
@@ -26,8 +26,8 @@ const (
 )
 
 const (
-	reportFD = 5       // the descriptor that the child finds its end of the port's stream on
-	reportID = "state" // the port's name in the program's events
+	reportFD = child.FilesFD // the descriptor that the child finds its end of the port's stream on
+	reportID = "state"       // the port's name in the program's events
 
 	redialEvery = 1000 // milliseconds between two tries of the program at the socket of a console or a port
 
@@ -131,7 +131,7 @@ type report struct {
 
 // newReport makes the stream of a port, and its other end, which the program is to inherit.
 func newReport() (*report, []*os.File, error) {
-	conn, theirs, err := qemu.Pair()
+	conn, theirs, err := child.Pair()
 	if err != nil {
 		return nil, nil, err
 	}

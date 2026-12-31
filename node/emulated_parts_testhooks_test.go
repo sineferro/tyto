@@ -227,7 +227,7 @@ func TestEmulatedClockChip(t *testing.T) {
 			for _, x := range w {
 				chip.Write(x)
 			}
-			chip.(*i2c.Clock).Stop()
+			chip.(*i2c.RTC).Stop()
 		}
 		by := set.Sub(e.n.clk.Now()).Round(time.Second)
 		if got := e.n.bmc.(*emulatedBMC).Date(); !got.Equal(set) {

@@ -4,13 +4,13 @@ package emulated
 
 import (
 	"bytes"
-	"io"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/qemu/child"
 	"github.com/sineferro/tyto/internal/qemu"
 )
 
@@ -35,33 +35,21 @@ func Traces(clk clock.Clock, path, event string, sandboxed bool, within time.Dur
 func lists(clk clock.Clock, path string, ask []string, sandboxed bool, within time.Duration) (string, bool) {
 	args := append([]string{"-no-user-config", "-display", "none"}, ask...)
 	if sandboxed {
-		args = append([]string{"-sandbox", qemu.Sandbox}, args...)
+		args = append([]string{"-sandbox", child.Sandbox}, args...)
 	}
-	p := qemu.New(path, args, nil)
-	defer p.HangUp()
 	var mu sync.Mutex
 	var list bytes.Buffer
-	p.Cmd.Stdout = qemu.Capped(&mu, &list, maxList)
 	bound := clk.NewTimer(within)
 	defer bound.Stop()
-	go p.Run()
-	<-p.Started
-	if p.Err != nil {
-		p.Kill()
+	p, err := qemu.Start(child.Command{Path: path, Args: args, Stdout: child.Capped(&mu, &list, maxList)})
+	if err != nil {
 		return "", false
 	}
-	// The program's end is all that ends this stream: nothing is written to it by one that only lists.
-	ended := make(chan struct{})
-	go func() {
-		defer close(ended)
-		_, _ = io.Copy(io.Discard, p.Monitor)
-	}()
+	defer p.Finish(clk, nil)
 	select {
-	case <-ended:
+	case <-p.Done():
+		return list.String(), true
 	case <-bound.C():
-		p.Kill()
 		return "", false
 	}
-	p.Kill() // the program is waited for, and its list is whole, only once this returns
-	return list.String(), true
 }

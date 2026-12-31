@@ -360,8 +360,10 @@ dependency cannot reach the release by accident.
 
 **tyto's interfaces are the command line, the operator API and the roost format.** Each is versioned on its own.
 A change one cannot absorb takes a new version and a migration path; none is promised forever. The Go packages carry
-none, so they can be reshaped for readers without a deprecation cycle. What holds of the formats and of the commands that
-come from roost is in [roost's page on compatibility][roost: compatibility.md].
+none, so they can be reshaped for readers without a deprecation cycle. That goes for `nodeapi` and `inventory` too, which
+[parliament](https://github.com/sineferro/parliament) imports: it names the release that it takes, and follows a change as it
+moves to the next. What holds of the formats and of the commands that come from roost is in
+[roost's page on compatibility][roost: compatibility.md].
 
 ## Unix only
 

@@ -12,12 +12,12 @@ import (
 	"strings"
 
 	"github.com/sineferro/libhootl/qemu/devices/i2c"
+	"github.com/sineferro/libhootl/qemu/devices/pldm"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/emulated/cpld"
-	"github.com/sineferro/tyto/emulated/endpoint"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -209,7 +209,7 @@ func (e *Controller) push(ctx context.Context, mo Machine) {
 			state, present := powerOf(x.RecipeI2C, view)
 			part.Set(state)
 			part.SetSilent(!present)
-		case *endpoint.Endpoint:
+		case *pldm.Device:
 			part.Changed()
 		case *cpld.Port:
 			cycled = e.pushCPLD(part, x.RecipeI2C, mo, &e.given[i]) || cycled

@@ -11,6 +11,7 @@ import (
 	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/node/nodetest"
+	"github.com/sineferro/tyto/nodeapi/bodies"
 	"github.com/sineferro/tyto/operator"
 )
 
@@ -149,7 +150,7 @@ func TestScheduleStops(t *testing.T) {
 			stop()
 			clk.Advance(time.Minute)
 			n.sched.fire()
-			var got operator.Entry
+			var got bodies.ScheduleEntry
 			for _, e := range n.sched.List().Entries {
 				if e.ID == id {
 					got = e
