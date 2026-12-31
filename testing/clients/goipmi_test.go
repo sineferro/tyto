@@ -26,7 +26,7 @@ import (
 	"github.com/sineferro/tyto/testing/gopin"
 )
 
-// TestGoIPMI runs the tests of the module that holds libhootl's rmcp, roost's ipmi and view/ipmi to go-ipmi, in place, since
+// TestGoIPMI runs the tests of the module that holds libhootl's rmcp and ipmi and view/ipmi to go-ipmi, in place, since
 // they read this one. They are skipped, as unfetched says, where their modules cannot be fetched, which only their build needs.
 //
 // The module replaces this one by the tree, so a bump of a dependency here asks it for newer indirect versions. Go runs

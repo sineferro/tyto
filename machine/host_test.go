@@ -1060,8 +1060,10 @@ func TestOSSet(t *testing.T) {
 
 type values map[statekey.Key]machine.Value
 
-func (values) Now() time.Time { return time.Time{} }
-func (values) Seq() uint64    { return 0 }
+func (values) Now() time.Time           { return time.Time{} }
+func (values) Seq() uint64              { return 0 }
+func (values) Alarms() []machine.Alarm  { return nil }
+func (values) Standing() []statekey.Key { return nil }
 func (v values) Value(k statekey.Key) (machine.Value, bool) {
 	x, ok := v[k]
 	return x, ok

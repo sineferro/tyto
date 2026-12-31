@@ -1,0 +1,30 @@
+# Coolant falls away in a tray whose GPUs are at work. It takes nobody to say how warm they get and how warm the coolant comes
+# back. A GPU passes its limit, which the health of its sensor and of the part, the event log and IPMI tell of, and is back once
+# the coolant is.
+apiVersion: roost/v1
+kind: Scenario
+needs: [ipmi, sensors, event-log]
+with: {sensors: /redfish/v1/Chassis/1/Sensors, log: /redfish/v1/Systems/1/LogServices/Events/Entries}
+require:
+  - {wait: {polls: 1, request: {method: GET, path: "{sensors}/Return"}, expect: {outcome: ok, at: {/Reading: 36.3}}}}
+steps:
+  - operator: {act: machine-inputs, body: {inputs: [
+      {signal: gpu1.load, value: "1"}, {signal: gpu2.load, value: "1"}, {signal: gpu3.load, value: "1"},
+      {signal: gpu4.load, value: "1"}]}}
+  - operator: {act: clock-advance, body: {by: 10m}}
+  - {request: {login: admin, method: GET, path: "{sensors}/Return", expect: {at: {/Reading: 42.4}}}}
+  - {request: {login: admin, method: GET, path: "{sensors}/GPU1_Temp", expect: {at: {/Reading: 58.1, /Status/Health: OK}}}}
+  - operator: {act: machine-input, body: {signal: host.flow-left, value: "0.5"}}
+  - operator: {act: clock-advance, body: {by: 10m}}
+  - {name: with a sixth of the coolant, request: {login: admin, method: GET, path: "{sensors}/Return", expect: {at: {/Reading: 78.5}}}}
+  - {request: {login: admin, method: GET, path: "{sensors}/GPU1_Temp", expect: {at: {/Reading: 71.8, /Status/Health: Critical}}}}
+  - {request: {login: admin, method: GET, path: /redfish/v1/Systems/1/Processors/GPU1, expect: {at: {/Status/Health: Critical}}}}
+  - {name: past the critical threshold, ipmi: {login: admin, level: user, netFn: 0x04, command: 0x2d, data: "30",
+      expect: {at: {2: {mask: "3f", equal: "10"}}}}}
+  - {request: {login: admin, method: GET, path: "{log}", save: [{name: hot, at: /Members/0/@odata.id}]}}
+  - {request: {login: admin, method: GET, path: "{$hot}", expect: {at: {/Severity: Critical}}}}
+  - operator: {act: machine-input, body: {signal: host.flow-left}} # taken back
+  - operator: {act: clock-advance, body: {by: 10m}}
+  - {name: the coolant is back, request: {login: admin, method: GET, path: "{sensors}/Return", expect: {at: {/Reading: 42.4}}}}
+  - {request: {login: admin, method: GET, path: "{sensors}/GPU1_Temp", expect: {at: {/Reading: 58.1, /Status/Health: OK}}}}
+  - {request: {login: admin, method: GET, path: /redfish/v1/Systems/1/Processors/GPU1, expect: {at: {/Status/Health: OK}}}}

@@ -36,7 +36,7 @@ func parse(t *testing.T, id uint16, r records.Record) *types.SDR {
 	return s
 }
 
-// TestRecords has go-ipmi read records that roost's ipmi/records writes.
+// TestRecords has go-ipmi read records that libhootl's ipmi/records writes.
 func TestRecords(t *testing.T) {
 	// Every flag alone, so that no two are swapped.
 	for n := range 8 {

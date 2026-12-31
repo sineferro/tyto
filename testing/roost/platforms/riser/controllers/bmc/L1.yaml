@@ -10,12 +10,10 @@ capabilities:
         full: stop
         entries:
           accel-out:
-            on: [{key: "f:accel1.absent"}]
             entryType: Event
             severity: Critical
             message: Accelerator removed
           accel-in:
-            on: [{key: "f:accel1.absent", gone: true}]
             entryType: Event
             severity: OK
             message: Accelerator reseated

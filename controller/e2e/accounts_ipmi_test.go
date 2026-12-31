@@ -741,3 +741,114 @@ func TestIPMILogged(t *testing.T) {
 		}
 	})
 }
+
+// withAccount is tree with an account captured, whose head has tag unless that is "" and whose body holds more.
+func withAccount(tree captured, tag, more string) captured {
+	at := acctsPath + "/1"
+	res := allowing("GET, PATCH", `{"@odata.id":"`+at+`","Id":"1","UserName":"captured"`+more+`}`)
+	if tag != "" {
+		res.Header = append(res.Header, wire.Header{Name: "ETag", Value: tag})
+	}
+	tree[at] = res
+	coll := tree[acctsPath]
+	coll.Body = []byte(strings.Replace(string(coll.Body), `"Members":[]`, `"Members":[{"@odata.id":"`+at+`"}]`, 1))
+	tree[acctsPath] = coll
+	return tree
+}
+
+// typesOf is the AccountTypes that the account at path reads.
+func (w *wrig) typesOf(path string) string {
+	w.t.Helper()
+	got, _ := valueAt(w.t, w.read(path), "/AccountTypes")
+	return got
+}
+
+// An account tells of IPMI where the controller serves that from the accounts and the account may use it: its name and its
+// password fit, its role has a level, and messaging is on. Whether it is enabled is told apart.
+func TestAccountTypes(t *testing.T) {
+	const password, redfish, both = "pw-types-0123", `["Redfish"]`, `["Redfish","IPMI"]`
+	w := ipmiRig(t)
+	at := w.enrolled("made", password, "Operator")
+	for _, c := range []struct {
+		what string
+		set  func() error
+		want string
+	}{
+		{"made", func() error { return nil }, both},
+		{"messaging off", func() error { return w.table().SetAccess(freeID, new(uint8(0)), proto.PrivilegeOperator) }, redfish},
+		{"messaging on", func() error {
+			return w.table().SetAccess(freeID, new(uint8(ipmitable.AccessMessaging)), proto.PrivilegeOperator)
+		}, both},
+		{"disabled", func() error { return w.table().Enable(freeID, false) }, both},
+		{"a password past IPMI's", func() error { w.changed("made", "pw-far-too-long-for-a-key"); return nil }, redfish},
+		{"one that fits", func() error { return w.table().SetPassword(freeID, password, false) }, both},
+	} {
+		testkit.Must(t, c.set())
+		if got := w.typesOf(at); got != c.want {
+			t.Errorf("%s: the account is of %s, want %s", c.what, got, c.want)
+		}
+	}
+	for what, who := range map[string][3]string{"a role with no level": {"no-level", password, "Auditor"},
+		"a name past IPMI's": {"a-name-of-17-byte", password, "Operator"}} {
+		if got := w.typesOf(w.enrolled(who[0], who[1], who[2])); got != redfish {
+			t.Errorf("%s: the account is of %s, want %s", what, got, redfish)
+		}
+	}
+	split := splitRig(t)
+	if got := split.typesOf(split.memberOf(viewer.UserName)); got != redfish {
+		t.Errorf("where IPMI has users of its own the account is of %s, want %s", got, redfish)
+	}
+	none := acctRig(t, families[0], acctTree(acctMap, acctRoles, policyA))
+	if got := none.typesOf(none.memberOf(viewer.UserName)); got != redfish {
+		t.Errorf("where no IPMI is served the account is of %s, want %s", got, redfish)
+	}
+}
+
+// The AccountTypes captured of an account stand, whatever it may use.
+func TestAccountTypesCaptured(t *testing.T) {
+	for _, c := range []struct{ captured, want string }{
+		{`,"AccountTypes":["Redfish"]`, `["Redfish"]`},
+		{`,"AccountTypes":["WebUI","Redfish"]`, `["WebUI","Redfish"]`},
+		{`,"AccountTypes":"Redfish"`, `["Redfish","IPMI"]`},
+		{`,"AccountTypes":null`, `["Redfish","IPMI"]`},
+		{"", `["Redfish","IPMI"]`},
+	} {
+		ss := sessionsFrom([]byte("seed-ipmi"), configured, families[0].rules)
+		w := writeRigOn(t, families[0], withAccount(acctTree(acctMap, acctRoles, roomy), "", c.captured),
+			controller.WithSessions(ss), controller.WithIPMI(controller.IPMISettings{Levels: levelsA, Channel: channelA}))
+		if got := w.typesOf(acctsPath + "/1"); got != c.want {
+			t.Errorf("captured with %q the account is of %s, want %s", c.captured, got, c.want)
+		}
+		if got := w.typesOf(acctsPath + "/2"); got != `["Redfish","IPMI"]` {
+			t.Errorf("beside one captured with %q another account is of %s, want both", c.captured, got)
+		}
+	}
+}
+
+// What is changed of an account over IPMI, and shows over Redfish, gives it another tag.
+func TestAccountTagOverIPMI(t *testing.T) {
+	w := ipmiRig(t)
+	at := w.enrolled("made", "pw-tagged-01", "Operator")
+	tag := func() string { return valueOf(w.read(at), "ETag") }
+	last := tag()
+	if last == "" || tag() != last {
+		t.Fatalf("the account is tagged %q, then %q, want one tag", last, tag())
+	}
+	tb := w.table()
+	for _, c := range []struct {
+		what string
+		set  func() error
+	}{
+		{"messaging off", func() error { return tb.SetAccess(freeID, new(uint8(0)), proto.PrivilegeOperator) }},
+		{"another level", func() error { return tb.SetAccess(freeID, nil, proto.PrivilegeUser) }},
+		{"disabled", func() error { return tb.Enable(freeID, false) }},
+		{"renamed", func() error { return tb.SetName(freeID, "again") }},
+	} {
+		testkit.Must(t, c.set())
+		if got := tag(); got == last || got == "" {
+			t.Errorf("%s: the tag is %q as before, or none", c.what, got)
+		} else {
+			last = got
+		}
+	}
+}

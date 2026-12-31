@@ -420,6 +420,26 @@ func TestStopOfItsOwn(t *testing.T) {
 	logged(3)
 }
 
+// A stop that the program refused is not one that it will tell of: the guest is not paused, and a stop that the program makes
+// later is its own.
+func TestRefusedPause(t *testing.T) {
+	r := newRig(t)
+	v := r.open()
+	r.configure(fakeConf{Refuse: "stop"})
+	f := r.start(v, 1)
+	v.Do(order(backend.Pause, 1))
+	v.Do(order(backend.Resume, 1))
+	if got, want := f.Sync(), []string{"stop"}; !slices.Equal(got, want) {
+		t.Errorf("the process was asked %v, want %v", got, want)
+	}
+	f.Event("STOP", "{}")
+	r.log.Await(t, "stopped the guest by itself")
+	v.Do(order(backend.Reset, 1))
+	if got, want := f.Sync(), []string{"system_reset", "cont"}; !slices.Equal(got, want) {
+		t.Errorf("the process was asked %v, want %v", got, want)
+	}
+}
+
 // What is attached to the computer is no business of the guest yet: its orders ask the process for nothing.
 func TestAttachedOrders(t *testing.T) {
 	r := newRig(t)

@@ -37,19 +37,22 @@ type EventLog struct {
 // ErrLog is a log or an entry the controller's model does not state, or a log the controller cannot grow.
 var ErrLog = errors.New("controller: a log or an entry its model does not state")
 
-// ErrLogEntry is an entry that the model of the log it is for does not state.
-var ErrLogEntry = errors.New("controller: an entry the log does not state")
+// ErrLogEntry is an entry that the model of the log it is for does not state, or that is written from a change of the machine,
+// of which an act has none.
+var ErrLogEntry = errors.New("controller: an entry that the log does not state, or that only a change of the machine can fill")
 
 // ErrNotLogged is an entry a log did not append: it is full and stops, or its controller is down.
 var ErrNotLogged = errors.New("controller: the log appended nothing")
 
 // AppendedEntry is one entry a log appended: its id, the entry of the model it is, or the Record that a client of IPMI gave in
-// place of one, and when, on the controller's clock.
+// place of one, and when, on the controller's clock. Of is what it says of an alarm, nil for one that
+// says the same whatever appends it.
 type AppendedEntry struct {
 	ID     int
 	Entry  string
 	At     time.Time
 	Record *sel.Record
+	Of     *AlarmEntry
 }
 
 // SavedLog is one log as a snapshot keeps it: how many of its captured entries it still holds, the newest of them, the
@@ -81,8 +84,10 @@ type logbook struct {
 	seq  uint64        // the last machine event the logs took
 	rtc  time.Duration // the offset of the machine clock as of seq
 	logs []*grown
-	sent *sender            // nil where the controller sends no events
+	sent *sender // nil where the controller sends no events
+	seen alarms
 	stop context.CancelFunc // ends what follows the machine for the controller; nil until it follows
+	ctx  context.Context    // and what tells that it ended
 
 	// The controller is down while it is booting until until, crashed, or without power: what the machine does
 	// meanwhile is lost to it. While it is held, the logs take nothing until it is released, which says whether it lost
@@ -115,6 +120,12 @@ type grown struct {
 	sel      *recorded // what makes it the system event log of IPMI, nil for any other
 }
 
+// states says whether the model of g has the entry that a is, where a does not say it by itself.
+func (g *grown) states(a AppendedEntry) bool {
+	e, ok := g.Model.Entries[a.Entry]
+	return a.Record != nil || a.Of != nil || ok && !e.Templated()
+}
+
 // newLogbook is the logs w names, each starting with its members captured, through its captured pages, and the event
 // service that sends what they append; nil where w names none. It refuses a log whose entries the capture does not
 // hold.
@@ -127,7 +138,8 @@ func (s *Sim) newLogbook(w *Writes) (*logbook, error) {
 	}
 	snap := s.m.View()
 	b := &logbook{m: s.m, clk: s.clk, clock: s.clock, seq: snap.Seq(), rtc: s.clock.offset(snap), absent: s.out,
-		unlit: acOff(snap), out: holds(snap, s.out)}
+		unlit: acOff(snap), out: holds(snap, s.out), seen: alarms{Alarms: w.Alarms}}
+	b.seen.look(snap)
 	for _, l := range w.Logs {
 		res, ok := s.src.Captured(l.Entries)
 		if !ok || res.Status/100 != 2 || !jsondoc.IsObject(res.Body) {
@@ -234,11 +246,21 @@ func lastSegment(p string) string {
 	return p[strings.LastIndexByte(p, '/')+1:]
 }
 
-// sync appends the entries the machine's events since the last it took name, in order, and sends each, where the
-// controller is up as each happens. Where the machine dropped those events from its history, or a restore is under way,
-// the logs take none of them. It gives the channel the machine closes once it has more, nil once it never will. It
+// sync has the logs take what the machine did, as take does, and the controller come up where its boot has ended by now. It
 // requires b.mu held.
 func (b *logbook) sync() <-chan struct{} {
+	more := b.take()
+	if !b.held {
+		b.up(b.clk.Now())
+	}
+	return more
+}
+
+// take appends the entries the machine's events since the last it took name, in order, and sends each, where the
+// controller is up as each happens. Where the machine dropped those events from its history, or a restore is under way,
+// the logs take none of them. It gives the channel the machine closes once it has more, nil once it never will. It
+// requires b.mu held, and the machine's writer may be waiting for that: nothing done with b.mu held may wait for the writer.
+func (b *logbook) take() <-chan struct{} {
 	batches, more, whole := b.m.Events(b.seq)
 	if b.held {
 		return more
@@ -247,12 +269,14 @@ func (b *logbook) sync() <-chan struct{} {
 		snap := b.m.View()
 		b.seq, b.rtc = snap.Seq(), b.clock.at(b.until).machine
 		b.unlit, b.out = acOff(snap), holds(snap, b.absent)
+		b.seen.look(snap)
 		b.up(b.clk.Now())
 		b.rtc = b.clock.offset(snap)
 		return more
 	}
 	for _, bt := range batches {
 		b.up(bt.At)
+		b.seen.pass(bt.Events)
 		for _, ev := range bt.Events {
 			if ev.Seq <= b.seq {
 				continue
@@ -269,19 +293,12 @@ func (b *logbook) sync() <-chan struct{} {
 			if rtc, set := machine.ClockOffsetIn(ev, b.clock.computer()); set {
 				b.rtc = rtc
 			}
-			for _, g := range b.logs {
-				for _, name := range slices.Sorted(maps.Keys(g.Model.Entries)) {
-					if !b.down() && slices.ContainsFunc(g.Model.Entries[name].On, func(t platform.LogTrigger) bool {
-						return fires(t, ev)
-					}) {
-						b.append(g, AppendedEntry{Entry: name}, bt.At)
-					}
-				}
+			if c, told := b.seen.follow(ev); told && !b.down() {
+				b.tells(ev.Key.Owner(), c, ev.Seq, bt.At, false)
 			}
 			b.seq = ev.Seq
 		}
 	}
-	b.up(b.clk.Now())
 	return more
 }
 
@@ -321,14 +338,18 @@ func (b *logbook) began(at time.Time) {
 
 func (b *logbook) down() bool { return b.booting || b.crashed || b.unlit || b.out }
 
-// up brings the controller up once its boot has ended by at, where it has power: the entries its reset names append,
-// dated as its boot ended, and its subscriptions are pushed to again. It requires b.mu held.
+// up brings the controller up once its boot has ended by at, where it has power: the entries its reset names append, then those
+// that stand for what the machine holds, dated as its boot ended, and its subscriptions are pushed to again. It requires b.mu
+// held.
 func (b *logbook) up(at time.Time) {
 	if !b.booting || b.crashed || b.unlit || b.out || at.Before(b.until) {
 		return
 	}
 	b.booting = false
 	b.fire("controller-reset", b.until)
+	for _, fact := range slices.Sorted(maps.Keys(b.seen.stand)) {
+		b.tells(fact.Owner(), b.seen.change(fact, b.seen.stand[fact], false), b.seq, b.until, true)
+	}
 	if b.sent != nil {
 		b.sent.resume()
 	}
@@ -413,17 +434,6 @@ func (b *logbook) halt() {
 	}
 }
 
-// fires says whether ev is the machine event t names.
-func fires(t platform.LogTrigger, ev machine.Event) bool {
-	switch {
-	case t.Key != string(ev.Key):
-		return false
-	case t.Gone:
-		return ev.Gone
-	}
-	return !ev.Gone && (t.To == "" || t.To == ev.Value.Text)
-}
-
 // fire appends the entries a controller's own event names, at at. It requires b.mu held.
 func (b *logbook) fire(event string, at time.Time) {
 	for _, g := range b.logs {
@@ -470,15 +480,15 @@ func (b *logbook) append(g *grown, a AppendedEntry, at time.Time) bool {
 		g.history.Added = a.At
 	}
 	g.added = append(g.added, a)
-	if b.sent != nil {
+	if b.sent != nil && !g.Model.Unsent {
 		b.sent.send(g, a)
 	}
 	return true
 }
 
 // AppendLog appends the entry its model names entry to the log named log, as an operator's act, with no cause: ErrLog
-// where the model does not state the log, ErrLogEntry where the log does not state the entry, and ErrNotLogged where the log
-// appends nothing.
+// where the model does not state the log, ErrLogEntry where the log does not state the entry or states one that only a change
+// of the machine can fill, and ErrNotLogged where the log appends nothing.
 func (s *Sim) AppendLog(log, entry string) error {
 	if s.book == nil {
 		return ErrLog
@@ -491,7 +501,7 @@ func (s *Sim) AppendLog(log, entry string) error {
 	if g == nil {
 		return ErrLog
 	}
-	if _, ok := g.Model.Entries[entry]; !ok {
+	if e, ok := g.Model.Entries[entry]; !ok || e.Templated() {
 		return ErrLogEntry
 	}
 	if b.down() || !b.append(g, AppendedEntry{Entry: entry}, s.clk.Now()) {
@@ -638,7 +648,12 @@ type logEntry struct {
 	SensorNumber *int     `json:"SensorNumber,omitempty"`
 	EntryCode    string   `json:"EntryCode,omitempty"`
 
-	OemSensorType string `json:"OemSensorType,omitempty"`
+	OemSensorType string    `json:"OemSensorType,omitempty"`
+	Links         *logLinks `json:"Links,omitempty"`
+}
+
+type logLinks struct {
+	OriginOfCondition map[string]string `json:"OriginOfCondition"`
 }
 
 // defaultLogEntryType is the OData type of an appended entry where a log names none.
@@ -657,6 +672,12 @@ func (g *grown) entry(a AppendedEntry) []byte {
 	}
 	if a.Record != nil {
 		e.record(*a.Record)
+	}
+	if a.Of != nil && a.Of.record != nil {
+		e.EntryCode = a.Of.record.Event().EntryCode()
+	}
+	if m.Origin != "" {
+		e.Links = &logLinks{map[string]string{"@odata.id": m.Origin}}
 	}
 	b, _ := jsonv2.Marshal(e)
 	return b
@@ -743,7 +764,8 @@ func (b *logbook) check(ks []SavedLog) error {
 		seen[k.Name] = true
 		last := 0
 		for _, e := range k.Entries {
-			if e.ID <= last || e.ID >= k.Next || e.At.IsZero() || e.Record != nil && (e.Entry != "" || !e.Record.OfEvent()) {
+			if e.ID <= last || e.ID >= k.Next || e.At.IsZero() || e.Record != nil && (e.Entry != "" || !e.Record.OfEvent()) ||
+				e.Of != nil && (e.Record != nil || !e.Of.sound()) {
 				return ErrDurable
 			}
 			last = e.ID
@@ -771,6 +793,7 @@ func (b *logbook) commit(ks []SavedLog) {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	snap := b.m.View()
 	for _, g := range b.logs {
 		g.reset()
 	}
@@ -780,10 +803,14 @@ func (b *logbook) commit(ks []SavedLog) {
 			continue
 		}
 		g.kept = min(k.Captured, len(g.captured))
-		g.added = slices.DeleteFunc(slices.Clone(k.Entries), func(a AppendedEntry) bool {
-			_, ok := g.Model.Entries[a.Entry]
-			return !ok && a.Record == nil
-		})
+		g.added = slices.DeleteFunc(slices.Clone(k.Entries), func(a AppendedEntry) bool { return !g.states(a) })
+		for i, a := range g.added {
+			if a.Of != nil {
+				of := *a.Of
+				of.seq, of.due = snap.Seq(), time.Time{}
+				g.added[i].Of = of.recorded()
+			}
+		}
 		over := g.kept + len(g.added) - g.Model.Capacity
 		if drop := min(max(over, 0), g.kept); drop > 0 {
 			g.kept -= drop
@@ -803,10 +830,10 @@ func (b *logbook) commit(ks []SavedLog) {
 			}
 		}
 	}
-	snap := b.m.View()
 	b.seq, b.restoring, b.booting = snap.Seq(), false, false
 	b.unlit, b.out = acOff(snap), holds(snap, b.absent)
 	b.rtc = b.clock.offset(snap)
+	b.seen.look(snap)
 	if b.sent != nil {
 		b.sent.dropped()
 	}
@@ -820,7 +847,7 @@ func (s *Sim) Follow(ctx context.Context) {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	s.book.mu.Lock()
-	s.book.stop = cancel
+	s.book.stop, s.book.ctx = cancel, ctx
 	if s.book.sent != nil {
 		s.book.sent.start(ctx, !s.book.down())
 	}
@@ -840,6 +867,42 @@ func (s *Sim) Follow(ctx context.Context) {
 			}
 		}
 	})
+}
+
+// LogHook is what has the logs take each step of the machine before its history can drop any of it, however far behind Follow is,
+// once the machine is given it under an id that sorts after the controller's own hook; nil for a controller that grows no log. It
+// does nothing more once what Follow began has ended.
+func (s *Sim) LogHook() machine.Hook {
+	if s.book == nil {
+		return nil
+	}
+	return logHook{s}
+}
+
+type logHook struct{ s *Sim }
+
+// Take follows machine.Hook: a log stands in the way of nothing.
+func (logHook) Take([]machine.Asked, time.Time) ([]int, func()) { return nil, nil }
+
+// Took follows machine.Hook.
+func (logHook) Took(machine.Command, time.Time, []statekey.Key, machine.Instant, func(machine.Command) machine.Result) {
+}
+
+// Shown follows machine.Hook. The controller does not come up by the clock here, which may be ahead of a machine that catches up.
+func (h logHook) Shown() {
+	b := h.s.book
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.crashed || b.ctx != nil && b.ctx.Err() != nil {
+		return
+	}
+	defer func() {
+		if p := recover(); p != nil {
+			b.crashed = true
+			go h.s.guard(func() { panic(p) }) // what takes the panic may wait for the writer, which this is on
+		}
+	}()
+	b.take()
 }
 
 // Stop ends what follows the machine for the controller, its pushes and its streams, as its crash does: it is down for

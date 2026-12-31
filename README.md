@@ -109,7 +109,9 @@ need to write into a git work tree: roost's own image has it. `make container` b
 
 Licensed under BSD-3-Clause (`LICENSE`). The DMTF data built into the binary keeps its own
 BSD-3-Clause license: that of [libhootl](https://github.com/sineferro/libhootl#licence), and the file that
-[roost's README](https://github.com/sineferro/roost#license) names.
+[roost's README](https://github.com/sineferro/roost#license) names. The binary also has packages of
+[updraft](https://github.com/sineferro/updraft) in it, which are under Apache-2.0. The `LICENSES.txt` of a release has the
+licenses of every module in it, and updraft's `NOTICE`: whoever gives the binary to others gives them with it.
 
 The container image also holds QEMU, which is under GPL-2.0, and the libraries built into it. Their licenses are in
 `/opt/qemu`, and their source is an archive of the [qemu-build](https://github.com/sineferro/qemu-build) release that the image is

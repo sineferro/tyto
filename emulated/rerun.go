@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 
-	"github.com/sineferro/tyto/internal/dirsync"
+	"github.com/sineferro/libhootl/files/wholefile"
 )
 
 // wiped says whether the boot environment no longer holds the file's variables, so that a start would write it. One that is
@@ -202,6 +202,6 @@ func swap(from, to string, old, fresh []string) error {
 			return err
 		}
 	}
-	_ = dirsync.Sync(to) // the files stand whatever this says
+	_ = wholefile.SyncDir(to) // the files stand whatever this says
 	return nil
 }

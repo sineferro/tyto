@@ -10,6 +10,8 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/sineferro/libhootl/ipmi"
 )
 
 func TestAskOver(t *testing.T) {
@@ -29,7 +31,7 @@ func TestAskOver(t *testing.T) {
 		bmc := r.playKCS(r.running(c), answerTo)
 		done, out := askingOver(c, 3, time.Minute)
 		r.drive(done, bmc)
-		if got := <-out; got.err != nil || got.reply.Code != 0 || !bytes.Equal(got.reply.Data, []byte{0x20, 1, 2, 3}) {
+		if got := <-out; got.err != nil || got.reply.Completion != 0 || !bytes.Equal(got.reply.Data, []byte{0x20, 1, 2, 3}) {
 			t.Errorf("the request: %+v", got)
 		}
 	})
@@ -39,7 +41,7 @@ func TestAskOver(t *testing.T) {
 		bmc := r.playKCS(r.running(c), answerTo) // it plays channel 3 only
 		done, out := askingOver(c, 2, time.Minute)
 		r.drive(done, bmc)
-		if got := <-out; !errors.Is(got.err, ErrUntaken) || got.reply.Code != CodeTimeout {
+		if got := <-out; !errors.Is(got.err, ErrUntaken) || got.reply.Completion != CodeTimeout {
 			t.Errorf("the request: %+v", got)
 		}
 		if codes := bmc.written(); !bytes.Equal(codes, []byte{kcsWriteStart}) {
@@ -63,7 +65,7 @@ func TestAskOver(t *testing.T) {
 				done, out := askingOver(rig, 3, c.patience)
 				r.held(done, bmc, 1500*time.Millisecond)
 				got := <-out
-				if c.answered && (got.err != nil || got.reply.Code != 0) {
+				if c.answered && (got.err != nil || got.reply.Completion != 0) {
 					t.Errorf("the request: %+v", got)
 				}
 				if !c.answered && (!errors.Is(got.err, ErrStalled) || errors.Is(got.err, ErrUntaken)) {
@@ -81,8 +83,8 @@ func TestAskOver(t *testing.T) {
 		r.running(c)
 		bmc := playSSIF(t, r, echoed)
 		bmc.set(func() { bmc.refuse["W"] = 1 << 20 })
-		over := func() (Reply, error) { return c.AskOver(context.Background(), 0, time.Minute, getDeviceID) }
-		if got := r.overSSIF(bmc, over); !errors.Is(got.err, ErrUntaken) || got.reply.Code != CodeTimeout {
+		over := func() (ipmi.Answer, error) { return c.AskOver(context.Background(), 0, time.Minute, getDeviceID) }
+		if got := r.overSSIF(bmc, over); !errors.Is(got.err, ErrUntaken) || got.reply.Completion != CodeTimeout {
 			t.Errorf("an address never taken: %+v", got)
 		}
 		bmc.set(func() { bmc.refuse["W"] = 0 })

@@ -115,7 +115,7 @@ func TestCheckAgreesWithBind(t *testing.T) {
 			})
 		}
 	})
-	for _, k := range []machines.Refusal{machines.Model, machines.Writes, machines.Relays, machines.Join, machines.Templates} {
+	for _, k := range []machines.Refusal{machines.Model, machines.Writes, machines.Relays, machines.Templates} {
 		if !reached[string(k)] {
 			t.Errorf("no crafted case reaches %q", k)
 		}

@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"net"
@@ -401,7 +402,8 @@ func (c *Controller) drain(p *child.Process, to *ring) {
 	}
 }
 
-// proof launches the emulator once, stopped, to see that it runs and greets, and ends it.
+// proof launches the emulator once, stopped, to see that it runs and greets and has the analog inputs of the
+// recipe, and to ask its version, and ends it.
 func (c *Controller) proof() error {
 	r, err := c.forwarded(false, 0)
 	if errors.Is(err, ErrForward) {
@@ -410,8 +412,31 @@ func (c *Controller) proof() error {
 	if r == nil {
 		return ErrStart
 	}
+	if err == nil {
+		c.version, err = versionOf(r)
+	}
+	if err == nil {
+		_, err = c.newAnalog(r)
+	}
 	c.finish(r)
 	return err
+}
+
+// versionOf asks the emulator of r for its version.
+func versionOf(r *run) (string, error) {
+	answer, err := r.client.Query(r.ctx, "query-version", nil)
+	var v struct {
+		QEMU    struct{ Major, Minor, Micro int }
+		Package string
+	}
+	if err != nil || json.Unmarshal(answer, &v) != nil {
+		return "", ErrStart
+	}
+	version := fmt.Sprintf("%d.%d.%d", v.QEMU.Major, v.QEMU.Minor, v.QEMU.Micro)
+	if v.Package != "" {
+		version += " (" + v.Package + ")"
+	}
+	return version, nil
 }
 
 // fail tells that the start of the number came to nothing, which leaves the controller lost.
@@ -487,6 +512,11 @@ func (c *Controller) launch(number uint64, restarts int, over, powered bool) {
 		c.lose(r)
 		return
 	}
+	inputs, err := c.newAnalog(r) // before the firmware runs, which measures the converter's offset as its driver loads
+	if err != nil {
+		c.lose(r)
+		return
+	}
 	k := &keeper{c: c, r: r}
 	if c.keepsDate() {
 		k.write() // before the firmware runs: detaching lets it, and so does the order after
@@ -497,6 +527,9 @@ func (c *Controller) launch(number uint64, restarts int, over, powered bool) {
 	}
 	if w != nil {
 		c.goroutine(r, func() { c.watch(r, w) })
+	}
+	if inputs != nil {
+		c.goroutine(r, func() { c.keepVolts(inputs) })
 	}
 	if c.cfg.Recipe.PostCodes {
 		c.goroutine(r, func() { c.writePosts(r) })

@@ -235,6 +235,7 @@ func TestAnswers(t *testing.T) {
 			Controller:     func(string, operator.Call) error { return err },
 			Log:            func(string, string, string) error { return err },
 			ApplyFails:     func(string, string) error { return err },
+			AlarmAct:       func(machine.Act) error { return err },
 			Desync:         &desyncing{err: err},
 			Updates:        (&updating{err: err}).backend().Updates,
 			Surfaces:       &surfacing{err: err},
@@ -260,7 +261,8 @@ func TestAnswers(t *testing.T) {
 	} {
 		h := handler(secret, failing(c.err))
 		for _, r := range routes {
-			if strings.Contains(r.path, "/machine") || r.path == graphqlAt || r.path == "/admin/v1/controller/clocks" ||
+			if strings.Contains(r.path, "/machine") || strings.Contains(r.path, "/alarms") && r.method == "GET" ||
+				r.path == graphqlAt || r.path == "/admin/v1/controller/clocks" ||
 				r.path == "/admin/v1/status" || strings.HasSuffix(r.path, "requests") ||
 				r.path == "/admin/v1/clock" || r.path == "/admin/v1/protocol/faults" || r.path == "/admin/v1/updates" ||
 				r.path == "/admin/v1/schedule" || r.path == "/admin/v1/attestation/root" {

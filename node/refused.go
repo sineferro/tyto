@@ -11,6 +11,7 @@ import (
 	"github.com/sineferro/tyto/controller/belief"
 	"github.com/sineferro/tyto/controller/pins"
 	"github.com/sineferro/tyto/controller/update"
+	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/view/fault"
 	"github.com/sineferro/tyto/view/https"
@@ -63,6 +64,7 @@ func (e *emulatedBMC) refuse(b *operator.Backend) {
 	b.Unpin = func(pins.Target) error { return errEmulatedRequest }
 	b.Log = func(string, string, string) error { return errEmulatedSimulated }
 	b.ApplyFails = func(string, string) error { return errEmulatedSimulated }
+	b.AlarmAct = func(machine.Act) error { return errEmulatedSimulated }
 	b.Snapshot = func() ([]byte, error) { return nil, errEmulatedSimulated }
 	b.Requests = func() ([]controller.LogEntry, error) { return nil, errEmulatedSimulated }
 	b.RedfishLog = b.Requests

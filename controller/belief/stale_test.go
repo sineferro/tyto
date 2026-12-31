@@ -17,8 +17,10 @@ import (
 // fixed is an instant of fixed values.
 type fixed map[statekey.Key]machine.Value
 
-func (fixed) Now() time.Time { return time.Time{} }
-func (fixed) Seq() uint64    { return 7 }
+func (fixed) Now() time.Time           { return time.Time{} }
+func (fixed) Seq() uint64              { return 7 }
+func (fixed) Alarms() []machine.Alarm  { return nil }
+func (fixed) Standing() []statekey.Key { return nil }
 func (h fixed) Value(k statekey.Key) (machine.Value, bool) {
 	v, ok := h[k]
 	return v, ok

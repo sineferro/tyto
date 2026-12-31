@@ -276,10 +276,12 @@ func nearLogged(t *testing.T) rig {
 	const svcs = "/redfish/v1/Managers/Near_0/LogServices"
 	const svc = svcs + "/Log"
 	return levelRig(t, "pair",
+		machines.Replace("platforms/pair/hardware.yaml", "statechart:\n",
+			"alarms:\n  gone: {when: {key: \"f:chassis.absent\"}, log: [{in: log, entry: gone}]}\nstatechart:\n"),
 		machines.Replace("platforms/pair/controllers/near/L1.yaml", "capabilities:\n",
 			"capabilities:\n  event-log:\n    logs:\n      log:\n        service: "+svc+"\n"+
 				"        capacity: 6\n        full: stop\n"+
-				"        entries:\n          gone: {on: [{key: \"f:chassis.absent\"}], entryType: Oem, severity: OK,"+
+				"        entries:\n          gone: {entryType: Oem, severity: OK,"+
 				" message: Chassis removed}\n"),
 		machines.Replace("machines/pair.yaml", "body: {Name: Near_0, ManagerType: BMC, FirmwareVersion: NEAR-L1}\n",
 			"body: {Name: Near_0, ManagerType: BMC, FirmwareVersion: NEAR-L1, LogServices: {\"@odata.id\": "+svcs+"}}\n"),

@@ -55,7 +55,8 @@ type Config struct {
 	// Slots are the writes of the pending slots that setting sets, by firmware key, takes on this controller: those of the
 	// slots it flashes.
 	Slots func(sets map[string]string) []machine.WriteSlot
-	// Requires is what must hold for an update to be taken, in order, judged before any of its image is read.
+	// Requires is what must hold for an update to be taken, in order, judged before any of its image is read and again once it
+	// has come.
 	Requires []Requirement
 	// Installs is the computer that an image for one of its parts installs, none where the controller installs none.
 	Installs Installs

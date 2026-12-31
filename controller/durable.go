@@ -58,7 +58,7 @@ type Durable struct {
 	Suites *SuiteLevels
 	// Boot is what the controller alone holds of the boot override, nil for nothing.
 	Boot *BootKept
-	// Sensors are the sensors of IPMI that are past a threshold. A crash loses them.
+	// Sensors are the sensors of IPMI that are past a threshold, which Save leaves out.
 	Sensors []SensorStatus
 }
 
@@ -108,7 +108,7 @@ type ReportValue struct {
 // ErrDurable is the error Restore returns for state this controller could not have saved.
 var ErrDurable = errors.New("controller: durable state this controller could not hold")
 
-// Save is the controller's durable state, of its boot options what a crash leaves.
+// Save is the controller's durable state as a crash leaves it: without what only its memory holds.
 func (s *Sim) Save() Durable { return s.save(false) }
 
 // Snapshot is the controller's durable state whole.
@@ -122,7 +122,9 @@ func (s *Sim) save(whole bool) Durable {
 	d.ClockAhead, d.Dated = s.clock.kept(s.m.View(), s.datedKeys())
 	d.Channel = s.ipmi.channel.held()
 	d.SOL = s.ipmi.serial.held()
-	d.Sensors = s.ipmi.sensors.held()
+	if whole {
+		d.Sensors = s.ipmi.sensors.held()
+	}
 	// The accounts are read first: a request holds the table while it lists an unmodelled write, which takes wmu.
 	if s.table != nil {
 		d.Accounts, d.NextAccount = s.table.saved()

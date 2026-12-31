@@ -26,7 +26,8 @@ func FuzzReadSnapshot(f *testing.F) {
 			`"accounts":[],"nextAccount":0}}}`,
 		`{"format":1,"machine":{},"controllers":{"bmc":` + strings.Replace(durable, `"nextAccount":2}`,
 			`"nextAccount":2,"logs":[{"name":"sel","captured":1,"next":3,"entries":[{"id":2,"entry":"e",`+
-				`"at":"2026-03-04T05:06:07Z"}]}]}`, 1) + `,"satellite":{"store":[],"reports":[],"lockdown":false,` +
+				`"at":"2026-03-04T05:06:07Z","of":{"key":"l:gpu1.temp0.upper-critical","text":"61.4","limit":"90",`+
+				`"gone":true}}]}]}`, 1) + `,"satellite":{"store":[],"reports":[],"lockdown":false,` +
 			`"accounts":[],"nextAccount":0}}}`,
 		`{"format":1,"machine":{},"controllers":{"bmc":` + strings.Replace(durable, `"nextAccount":2}`,
 			`"nextAccount":2,"clockAhead":-5000000000,"logs":[{"name":"sel","captured":0,"next":3,"entries":[{"id":2,`+

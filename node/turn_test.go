@@ -10,7 +10,7 @@ func TestTurnEndedWhileDraining(t *testing.T) {
 		defer func() { _ = recover() }()
 		turn.take()
 		defer turn.end()
-		turn.draining(true)
+		turn.draining(func() {})
 		panic("a wait for requests that crashes")
 	}()
 	turn.take()

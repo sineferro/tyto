@@ -240,6 +240,7 @@ func TestNetworkCheck(t *testing.T) {
 		{"an address of another scheme", Network{HTTP: "ftp://192.0.2.1/boot.efi"}, false},
 		{"an address with a login", Network{HTTP: "http://user:pw@192.0.2.1/boot.efi"}, false},
 		{"an address with no host", Network{HTTP: "http:///boot.efi"}, false},
+		{"an address with a port and no host", Network{HTTP: "http://:8080/boot.efi"}, false},
 		{"an address with a space", Network{HTTP: "http://192.0.2.1/a b"}, false},
 		{"an address of no ASCII", Network{HTTP: "http://192.0.2.1/caf\u00e9"}, false},
 		{"an address past the bound", Network{HTTP: "http://192.0.2.1/" + strings.Repeat("a", maxURL)}, false},

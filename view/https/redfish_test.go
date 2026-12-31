@@ -98,6 +98,32 @@ func TestServe(t *testing.T) {
 			}
 		}
 	})
+	t.Run("a status that has no body gets no length, and keeps the one its head has", func(t *testing.T) {
+		tag, length := wire.Header{Name: "ETag", Value: `"1"`}, wire.Header{Name: "content-length", Value: "512"}
+		for _, status := range []int{102, 204, 304} {
+			for _, header := range [][]wire.Header{{tag}, {length, tag}} {
+				ctl := &scripted{answer: controller.Answer{Status: status, Header: header}}
+				c := tlsDial(t, started(t, ctl))
+				br := bufio.NewReader(c)
+				var want []string
+				for _, h := range header {
+					want = append(want, h.Name+": "+h.Value)
+				}
+				for range 2 { // the second is framed where the first ended
+					send(t, c, "GET /x HTTP/1.1\r\n\r\n")
+					head := headOnly(t, br)
+					if !strings.Contains(head[0], strconv.Itoa(status)) || !slices.Equal(head[1:], want) {
+						t.Errorf("%d = %q, want its head alone, %q", status, head, want)
+					}
+				}
+			}
+		}
+		c := tlsDial(t, started(t, &scripted{answer: controller.Answer{Status: 205}}))
+		send(t, c, "GET /x HTTP/1.1\r\n\r\n")
+		if head := headOnly(t, bufio.NewReader(c)); !slices.Equal(head[1:], []string{"Content-Length: 0"}) {
+			t.Errorf("205 = %q, want a length of 0, which alone frames it", head)
+		}
+	})
 	t.Run("an answer in parts is written whole, framed by its whole length, and is done once written", func(t *testing.T) {
 		done := make(chan struct{}, 2)
 		parted := controller.Answer{Status: 200, Header: []wire.Header{{Name: "Content-Length", Value: "1"}},
@@ -1385,4 +1411,17 @@ func FuzzCoded(f *testing.F) {
 				len(got.Body), got.Header, err, want)
 		}
 	})
+}
+
+// An answer that its status ends at its head has no body on the wire, whatever the controller says: a client on a kept connection
+// would take it for the start of the next answer.
+func TestNoBodyPastTheHead(t *testing.T) {
+	c := tlsDial(t, started(t, &scripted{answer: controller.Answer{Status: 204, Body: []byte(`{"error":1}`)}}))
+	br := bufio.NewReader(c)
+	for range 2 {
+		send(t, c, "GET /x HTTP/1.1\r\n\r\n")
+		if head := headOnly(t, br); head[0] != "HTTP/1.1 204 No Content" {
+			t.Errorf("an answer begins %q", head[0])
+		}
+	}
 }

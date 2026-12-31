@@ -19,15 +19,20 @@ import (
 var added = []string{
 	"machines/card.yaml",
 	"platforms/card",
+	"scenarios/alarm-set.yaml",
 	"scenarios/card-boot.yaml",
 	"scenarios/card-mode.yaml",
 	"scenarios/fault-links.yaml",
+	"scenarios/heat-coolant.yaml",
+	"scenarios/heat-throttle.yaml",
+	"scenarios/limit-throttle.yaml",
 	"scenarios/os-install.yaml",
 	"scenarios/other-controller.yaml",
 	"scenarios/other-numbers.yaml",
 	"scenarios/port-link.yaml",
 	"scenarios/secure-boot.yaml",
 	"scenarios/stored-list.yaml",
+	"scenarios/threshold-changed.yaml",
 	"scenarios/update-restarts.yaml",
 }
 

@@ -27,7 +27,9 @@ func (a SetSignal) do(m *Core, tx *txn, _ Source) Result {
 		return Result{}
 	}
 	tx.put(k, a.Text)
-	tx.put(statekey.Quantity(a.Quantity), a.Text)
+	if !m.kept(tx, m.sig.ix[a.Quantity]) {
+		tx.put(statekey.Quantity(a.Quantity), a.Text)
+	}
 	return Result{}
 }
 
@@ -46,8 +48,8 @@ func (a Freeze) do(m *Core, tx *txn, _ Source) Result {
 }
 
 // Offset adds By, decimal text, to each reading the model gives a signal from the next tick, as a sensor reading out of
-// its range does; what reads the signal follows it. A counter takes none, and nor does a signal the offset could drive
-// past the range a number can be written in, from the value it was given where it is an input given one.
+// its range does; what reads the signal follows it. Neither a count nor a hysteresis takes one, nor a signal that the
+// offset could drive past the range a number can be written in, from the value it was given where it is an input given one.
 type Offset struct{ Quantity, By string }
 
 func (a Offset) form(m *Core, _ Source) (scope, bool) {
@@ -60,17 +62,46 @@ func (a Offset) do(m *Core, tx *txn, _ Source) Result {
 }
 
 // SetInput gives an input signal the value something outside the machine has it at, decimal text, to read from the next
-// tick until it is given another. It is no fault, and a hold, a freeze or an offset stands over it. It takes no value
-// that the signal's offset would drive past the range a number can be written in.
+// tick until it is given another. With no text it takes that value back, so that the signal reads its constant and the physics
+// go by what the machine itself makes of it. It is no fault, and a hold, a freeze or an offset stands over it. It takes nothing
+// by which the signal's offset would drive it past the range a number can be written in.
 type SetInput struct{ Quantity, Text string }
 
 func (a SetInput) form(m *Core, _ Source) (scope, bool) {
 	by := m.head.text(statekey.Biased(a.Quantity))
 	_, input := m.pl.known[statekey.Input(a.Quantity)]
-	return scope{}, input && m.sig.graph.Takes(a.Quantity, a.Text) && (by == "" || m.sig.graph.Shifts(a.Quantity, by, a.Text))
+	return scope{}, input && (a.Text == "" || m.sig.graph.Takes(a.Quantity, a.Text)) &&
+		(by == "" || m.sig.graph.Shifts(a.Quantity, by, a.Text))
 }
 
 func (a SetInput) do(m *Core, tx *txn, _ Source) Result {
-	tx.put(statekey.Input(a.Quantity), a.Text)
+	k := statekey.Input(a.Quantity)
+	if a.Text == "" {
+		tx.clear(k)
+		return Result{}
+	}
+	tx.put(k, a.Text)
+	return Result{}
+}
+
+// SetInputs sets many inputs at one instant, each as SetInput does: all of them, or none where one would be refused. No signal
+// is named twice.
+type SetInputs struct{ Inputs []SetInput }
+
+func (a SetInputs) form(m *Core, from Source) (scope, bool) {
+	named := map[string]bool{}
+	for _, in := range a.Inputs {
+		if _, ok := in.form(m, from); !ok || named[in.Quantity] {
+			return scope{}, false
+		}
+		named[in.Quantity] = true
+	}
+	return scope{}, len(named) > 0
+}
+
+func (a SetInputs) do(m *Core, tx *txn, from Source) Result {
+	for _, in := range a.Inputs {
+		in.do(m, tx, from)
+	}
 	return Result{}
 }

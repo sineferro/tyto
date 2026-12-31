@@ -239,12 +239,42 @@ func TestStreamedBodies(t *testing.T) {
 				}
 			}
 		})
-		t.Run("a chunked body on a path that is not streamed is closed unanswered, as before", func(t *testing.T) {
+		t.Run("a chunked write to a path that is not streamed is answered 411 too, and the connection ends", func(t *testing.T) {
+			s := &streamer{limit: limit}
+			addr, _ := served(t, s, defaults)
+			for _, method := range []string{"PATCH", "PUT", "POST", "DELETE"} {
+				c := tlsDial(t, addr)
+				br := bufio.NewReader(c)
+				send(t, c, method+" /other HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n")
+				if h, b := readAnswer(t, br); statusLine(h) != "HTTP/1.1 411 Length Required" || b != "" ||
+					!slices.Contains(h, "Connection: close") {
+					t.Errorf("%s: answered %q %q, want a bare 411 that closes", method, h, b)
+				}
+				closedUnanswered(t, br, "the connection after a chunked "+method)
+			}
+			if r := s.requests(); len(r) != 0 {
+				t.Errorf("the controller got %+v, want nothing", r)
+			}
+		})
+		t.Run("a write of no body needs no length off the upload path", func(t *testing.T) {
 			s := &streamer{limit: limit}
 			addr, _ := served(t, s, defaults)
 			c := tlsDial(t, addr)
-			send(t, c, "POST /other HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n")
-			closedUnanswered(t, c, "a chunked body off the upload path")
+			send(t, c, "DELETE /other HTTP/1.1\r\nHost: x\r\n\r\n")
+			if h, _ := readAnswer(t, bufio.NewReader(c)); statusLine(h) != "HTTP/1.1 200 OK" {
+				t.Errorf("answered %q, want the controller's answer", h)
+			}
+		})
+		t.Run("what else cannot be framed is closed unanswered", func(t *testing.T) {
+			for name, text := range map[string]string{
+				"a chunked read":     "GET /other HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
+				"a length of no use": "PATCH /other HTTP/1.1\r\nHost: x\r\nContent-Length: five\r\n\r\nhello",
+			} {
+				addr, _ := served(t, &streamer{limit: limit}, defaults)
+				c := tlsDial(t, addr)
+				send(t, c, text)
+				closedUnanswered(t, c, name)
+			}
 		})
 		t.Run("an upload that declares no bytes is handed over, an empty stream", func(t *testing.T) {
 			got := make(chan string, 1)
@@ -752,3 +782,32 @@ type chunked struct {
 }
 
 func (c *chunked) Read(p []byte) (int, error) { return c.r.Read(p[:min(len(p), c.n)]) }
+
+// A client that asks may hold back any body until it is told to go on, a login as well as an image.
+func TestContinueBeforeABodyReadWhole(t *testing.T) {
+	const head = "POST /redfish/v1/SessionService/Sessions HTTP/1.1\r\nHost: x\r\nExpect: 100-continue\r\nContent-Length: "
+	t.Run("a body to come", func(t *testing.T) {
+		ctl := &scripted{}
+		c := tlsDial(t, started(t, ctl))
+		br := bufio.NewReader(c)
+		send(t, c, head+"5\r\n\r\n")
+		line, err := br.ReadString('\n')
+		if blank, _ := br.ReadString('\n'); err != nil || line != "HTTP/1.1 100 Continue\r\n" || blank != "\r\n" {
+			t.Fatalf("the client read %q %q, %v; want the 100 Continue it waits for", line, blank, err)
+		}
+		send(t, c, "hello")
+		readAnswer(t, br)
+		if r := ctl.requests(); len(r) != 1 || r[0].body != "hello" {
+			t.Errorf("the controller was asked %+v, want one request with the body", r)
+		}
+	})
+	t.Run("none, or one over the limit", func(t *testing.T) {
+		for _, length := range []string{"0", strconv.Itoa(maxBody + 1)} {
+			c := tlsDial(t, started(t, &scripted{}))
+			send(t, c, head+length+"\r\n\r\n")
+			if head, _ := readAnswer(t, bufio.NewReader(c)); strings.Contains(statusLine(head), " 100 ") {
+				t.Errorf("a length of %s is told to go on: %q", length, head)
+			}
+		}
+	})
+}

@@ -30,8 +30,8 @@ const (
 
 // readable are the calls that a token which may only read is enough for. A call belongs here once someone has looked at what
 // its answer can hold: it changes nothing, and no secret is in what such a token is told.
-var readable = []string{"attestation-root", "clock", "controller-clocks", "graphql", "ipmi-requests", "machine",
-	"machine-changes", "machine-identity-read", "machine-power", "machine-presentation", "machine-structure",
+var readable = []string{"alarm", "alarms", "attestation-root", "clock", "controller-clocks", "graphql", "ipmi-requests",
+	"machine", "machine-changes", "machine-identity-read", "machine-power", "machine-presentation", "machine-structure",
 	"protocol-faults", "redfish-requests", "requests", "status", "updates"}
 
 // twoReaders are the tokens of a node that two others may read.

@@ -2,6 +2,8 @@
 
 package operator
 
+import "maps"
+
 // Texts that several members share.
 const (
 	aComputer    = "The name of the computer in the hardware file, such as `host`."
@@ -44,7 +46,8 @@ const (
 	anOwner             = "The computer or the part that the key is of, or `node`. Not here when that is not known."
 	aStateKey           = "The state key: a part or computer, and what of it."
 	aValidity           = "Why the value cannot be read: `unpowered`, `absent`, `failed` or `not-sampled`, or `withheld` for a " +
-		"token that may only read, of a setting or an image's address, which may be or have a password. Not here when it can."
+		"token that may only read, of a setting, an image's address or an alarm that was set, which may be or have a " +
+		"password. Not here when it can."
 	noDiffer      = "Null for none, and for a token that may only read where the key is of a setting or an image."
 	noSeed        = "Empty for a token that may only read."
 	anUpdateCtl   = "The controller that it is for. Any when left out."
@@ -63,6 +66,70 @@ const (
 
 // fieldTexts are the texts of the members of each body, by the name of its schema and then its own.
 var fieldTexts = map[string]map[string]string{
+	"Alarm": withRule(map[string]string{
+		"name": "The name of the alarm.", "enabled": "Whether it is on. One that is off tells nothing.",
+		"of": "`platform` for one that the hardware file has, `operator` for one that was set, `sensor` for a limit of a " +
+			"signal.",
+		"changed": "True for one of the platform's that is not as the node started with it, which is off with `--alarms=off`. " +
+			"`alarms-clear` gives that back. True for a limit whose number or hysteresis was changed, by an operator or by a " +
+			"client of the controller, and `limits-clear` gives that back.",
+		"limit": "What the reading is held to, of a limit. `limits-set` changes it.",
+		"parts": "The keys of the machine that it waits for. Each stands by itself.",
+	}),
+	"SetAlarm": withRule(map[string]string{
+		"name": "The name of the alarm, one of the platform's to change that.", "enabled": "False for one that tells nothing " +
+			"until it is turned on. True when left out.",
+	}),
+	"AlarmCause": {
+		"past": "The limit of a signal that has to be passed, such as `gpu{i}.temp0.upper-critical`. `{i}` is any number, " +
+			"and `{name*}` any text with no dot. Give this or `key`.",
+		"key": "The key of the machine that has to be there, such as `f:psu{n}.absent`.",
+		"is": "The value that the key has to have. Any when left out. For a token that may only read it is `withheld` " +
+			"where it may be a secret.",
+	},
+	"AlarmLimit": {
+		"number": "The number that the reading passes, by which the controller tells. Empty while a client of the controller " +
+			"has taken the threshold out.",
+		"hysteresis": "By more than how much the reading has to be back from the number. Not here for any.",
+		"metal": "The number of the hardware file or the capture where `number` is another now. What the limit does to the " +
+			"machine, such as a throttle, goes by this one.",
+	},
+	"SetLimit": {
+		"signal": "The signal, such as `gpu1.temp0`.",
+		"limit": "The limit, such as `upper-critical`, or `upper-hysteresis` or `lower-hysteresis` for that of all the limits " +
+			"of one side.",
+		"number": "The number, as a hardware file has one: with 9 digits before the point at the most, and 6 after it.",
+	},
+	"ClearLimits": {
+		"signal": "The signal, such as `gpu1.temp0`.",
+		"limit":  "The limit or the hysteresis, by the words of `limits-set`. All of the signal when left out.",
+	},
+	"AlarmHealth": {
+		"of": "The part or the computer, which may have the holes of the cause, such as `gpu{i}`.",
+		"is": "The health that it has at best.",
+	},
+	"AlarmLog": {
+		"in":       "The name of the log in the controller set.",
+		"entry":    "The entry that says that the alarm stands. Without `entry` and `clear` a message of DMTF does.",
+		"clear":    "The entry that says that it is over.",
+		"standing": "True to say it again as the controller comes up while the alarm stands.",
+	},
+	"AlarmProperty": {
+		"at": "The place, as the path of a resource, `#` and a JSON pointer. It may have the holes of the cause.",
+		"to": "The value, of the type that the property has.",
+	},
+	"AlarmPart": {
+		"key": aStateKey, "owner": "The part or the computer that the key is of. Not here for one of neither.",
+		"stands": "Whether the alarm stands by this key.", "since": "When it came to stand. Only while it stands.",
+		"value": "The value of the key as it came to stand, such as a reading. Not here for a key without one, or while it " +
+			"does not stand. A token that may only read gets none that may be a secret.",
+		"due": "When it will stand, where its cause is there and has not lasted long enough yet.",
+		"worsens": "The part or the computer whose health is worse while the alarm stands by this key, such as `gpu1` where " +
+			"the alarm has `gpu{i}`. Here also while it does not stand. Not here for an alarm with no `health`.",
+	},
+	"AlarmName":       {"name": "The name of the alarm."},
+	"EnableAlarm":     {"name": "The name of the alarm.", "enabled": "Whether it is on from now on."},
+	"EnableAllAlarms": {"all": "True, for every alarm that the machine has.", "enabled": "Whether they are on from now on."},
 	"AddSchedule": {
 		"act":   "The operation id of the act, such as `machine-button`.",
 		"after": "How long from now the act is due, up to `720h`. Give this or `at`.",
@@ -227,6 +294,9 @@ var fieldTexts = map[string]map[string]string{
 		"channel": anIPMIChannel, "code": anIPMICode, "command": anIPMICommand, "fault": anIPMIFault,
 		"length": anIPMILength, "netFn": anIPMINetFn, "privilege": anIPMILevel, "session": anIPMISession,
 	},
+	"Input": {"signal": aSignal, "value": "The value to have, as a decimal number in a text. When left out, the one " +
+		"that it was given is taken back."},
+	"Inputs": {"inputs": "The inputs to set, none of them twice."},
 	"Install": {"computer": aComputer, "images": "The versions that the image sets, one at least of the part that " +
 		"the hardware file has the install for."},
 	"InstallImage": {"component": aComponent, "firmware": aFirmware, "version": "The version that it has after the " +
@@ -239,7 +309,8 @@ var fieldTexts = map[string]map[string]string{
 		"key":      aStateKey,
 		"seq":      "The number of the change. A later change has a higher one.",
 		"validity": aValidity,
-		"value":    "The value from then on. Not here when it cannot be read, or the key is gone.",
+		"value": "The value from then on. Not here when it cannot be read, or the key is gone. The key of a limit that is no " +
+			"longer passed goes with the reading that is back from it.",
 	},
 	"MachineStructure": {
 		"seed":               "The node's seed, as `status` has it. " + noSeed,
@@ -485,6 +556,8 @@ var fieldTexts = map[string]map[string]string{
 		"part":     "The part whose number the refusal is about. Only `machine-identity` gives it, and the two below.",
 		"resource": "The resource whose number it is about.",
 		"name":     "The name of that number.",
+		"at":       "Where in the alarm the refusal is, as a JSON pointer. Only the acts on alarms give it, and the one below.",
+		"why":      "What is wrong there, in words that quote nothing of it.",
 	},
 	"RefuseUpdate": {
 		"component": anUpdatePart, "controller": anUpdateCtl, "count": aCountOfOne,
@@ -576,9 +649,15 @@ var fieldTexts = map[string]map[string]string{
 		"component": anUpdatePart, "controller": anUpdateCtl, "count": aCountOfOne,
 		"phase": "The phase to hold the updates in.", "window": aWindow,
 	},
+	"Emulated": {
+		"controller": aController, "emulator": "The version of the emulator, such as `11.2.0`.",
+		"image": "The SHA-256 of the firmware image, in hex.",
+		"level": "The firmware level that the image is run as, which chose its recipe in the emulation file.",
+	},
 	"Status": {
 		"captures":      "The captures of the roost that the node has served.",
 		"desync":        "Where controllers are out of step with the machine. Not here when none can be.",
+		"emulated":      "The controllers that run their firmware's own image in an emulator. Not here when all are simulated.",
 		"roostDigest":   "The digest of the roost that the node was started from. Not here when there was none.",
 		"roostRevision": "The revision of the roost, as the node was told it. Not here when it was not.",
 		"runValidity":   "What the answers of the node are worth.",
@@ -654,4 +733,16 @@ var fieldTexts = map[string]map[string]string{
 		"after": "How long after it was added it begins. Not here when that is at once.",
 		"for":   "How long it lasts from there. Not here when it has no end.",
 	},
+}
+
+// withRule is texts with those of what an alarm waits for and does.
+func withRule(texts map[string]string) map[string]string {
+	maps.Copy(texts, map[string]string{
+		"when":   "What the alarm waits for.",
+		"for":    "How long that has to last, by the node's clock, up to 24 hours. At once when left out.",
+		"health": "The health that it gives a part or a computer.",
+		"log":    "The logs that tell of it, at most 8.",
+		"set":    "The properties that have another value while it stands, at most 16.",
+	})
+	return texts
 }

@@ -476,3 +476,39 @@ func TestResetTransform(t *testing.T) {
 		}
 	}
 }
+
+// The count of a computer's resets moves as its power goes and as it is reset, and not by what a computer that is off already
+// goes through.
+func TestResetsAreOfWhatRuns(t *testing.T) {
+	acOff := with(standby(), hostResets, "5")
+	for _, c := range []struct {
+		name  string
+		state map[statekey.Key]machine.Value
+		acts  []machine.Command
+		want  string
+	}{
+		{"a loss of AC under a computer that runs", with(powered(), hostResets, "5"), []machine.Command{feedOff}, "6"},
+		{"a loss of AC under one that is off", acOff, []machine.Command{feedOff, feedOn}, "5"},
+		{"a loss of AC while a cycle has it off", with(powered(), hostResets, "5"),
+			[]machine.Command{reset(bmc, machine.DCCycle), feedOff}, "7"},
+		{"an AC cycle of one that is off", acOff, []machine.Command{reset(operator, machine.ACCycle)}, "5"},
+		{"an AC cycle of one that is to come back from a reset", with(powered(), hostResets, "5"),
+			[]machine.Command{reset(bmc, machine.DCCycle), reset(operator, machine.ACCycle)}, "8"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m := build(t, rigOpts{state: c.state, delays: map[string]machine.Delays{"host": {
+				Resets: map[machine.ResetClass]time.Duration{machine.DCCycle: time.Second}}}})
+			applied(t, m, c.acts...)
+			wantValue(t, m, hostResets, c.want, c.name)
+		})
+	}
+	t.Run("a chart that has the loss turn the computer off", func(t *testing.T) {
+		for power, want := range map[string]string{statekey.PowerOn: "6", statekey.PowerOff: "5"} {
+			hw := rigHardware()
+			hw.Statechart["host"].ParentEvents["ac-loss"] = "power-off"
+			m := build(t, rigOpts{hw: hw, state: with(with(powered(), hostResets, "5"), hostPower, power)})
+			applied(t, m, feedOff)
+			wantValue(t, m, hostResets, want, "a loss of AC under a computer that is "+power)
+		}
+	})
+}

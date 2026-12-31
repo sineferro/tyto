@@ -74,8 +74,12 @@ type Composition struct {
 }
 
 // Remark is what a roost states and the node does without: the set of Controller, where its capture makes no thing of it, or
-// Family, where no node serves it. Its Text is to be read after the name of the set or the family.
-type Remark struct{ Controller, Family, Text string }
+// Family, where no node serves it. With neither it is of the hardware file. Its Text is to be read after the name of the file.
+// Captured says that it is of the capture too, so that another of the same set may give none.
+type Remark struct {
+	Controller, Family, Text string
+	Captured                 bool
+}
 
 // Compose makes what a life of the start res is made of, from t, its capture as the node serves it: one controller for each
 // that answered in the capture, on its profile, and each relayed one behind the BMC. On the model mo they write through its
@@ -105,6 +109,7 @@ func Compose(res *admission.Resolved, t *recorded.Tree, mo *Model, life Life) (*
 			return nil, err
 		}
 		opts = append(opts, w)
+		c.Remarks = slices.Concat(c.Remarks, mo.loadless(), mo.contradicted(), mo.unrolled(), c.unread())
 	}
 	c.BMC = &Controller{own: own, errs: c.p.Errors, m: mo.machineFor(answerer.BMC, c.m), mo: mo, opts: opts,
 		tags: func() []byte { return framing.Seed(life.Seed, "etag", string(answerer.BMC)) }}
@@ -296,7 +301,7 @@ func (c *Composition) ipmi() ([]controller.Option, error) {
 			c.IPMI.Records = append(c.IPMI.Records, r.Stored)
 		}
 	}
-	return []controller.Option{controller.WithIPMI(controller.IPMISettings{LAN: mo.lanSwitch(),
+	return []controller.Option{controller.WithIPMI(controller.IPMISettings{Elsewhere: mo.ipmi() == nil, LAN: mo.lanSwitch(),
 		SplitUsers: c.res.SplitUsers(), Levels: ipmiLevels(p), Channel: mo.ipmiChannel(p),
 		Chassis: chassis, Sensors: sensors, Devices: devices, LANParameters: mo.ipmiLAN(), Locks: p.Lockout.V,
 		BadPasswords: p.BadPasswords.V, Suites: suiteIDs(p),

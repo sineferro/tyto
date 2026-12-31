@@ -24,6 +24,7 @@ import (
 	"github.com/sineferro/roost/platform/statekey"
 
 	"github.com/sineferro/tyto/nodeapi"
+	"github.com/sineferro/tyto/nodeapi/bodies"
 )
 
 // The keys and the names that every Node has. A link of Config shows its width at <component>.link-width, and a detector its
@@ -73,14 +74,18 @@ type Config struct {
 	Cards     []string          // the ports of its computer's network cards, whose cables may be out
 	Detectors []string          // the components with a health
 	Load      string            // the key of its load, "" for none
-	Input     string            // the signal that takes a value from outside, held at i:<signal> once given, "" for none
+	Inputs    []string          // the signals that take a value from outside, held at i:<signal> once given
 	Choice    string            // the choice of a part, as slot.perst, asserted or released at <choice>.active, "" for none
 	Numbers   map[string]string // by key, as q:card.serial, what tells its parts apart. One with a serial number can be replaced
 	Shows     map[string]string // by the place in Redfish, as /redfish/v1/Card#/SerialNumber, which of Numbers it shows
-	Old       bool              // it is of a tyto that can neither change its numbers nor take a baseline or a question
-	Guest     bool              // it runs a guest, so it refuses every change of its clock's scale
-	Bare      bool              // it models no machine to take a snapshot of
-	Seats     bool              // the parts of its links can be taken out, and <component>.link-set is what each is set to
+	Alarms    []bodies.SetAlarm // those of its platform, by name
+	// Limits are those of its signals, each by its name in the list, as gpu1.temp0.upper-critical. One is passed while a test has
+	// Set its key.
+	Limits map[string]bodies.AlarmLimit
+	Old    bool // it is of a tyto that has no other numbers, baseline, question or alarm
+	Guest  bool // it runs a guest, so it refuses every change of its clock's scale
+	Bare   bool // it models no machine to take a snapshot of
+	Seats  bool // the parts of its links can be taken out, and <component>.link-set is what each is set to
 }
 
 // Node starts with AC and its computer on. While an entry is pending and its clock runs it holds one timer of the base clock,

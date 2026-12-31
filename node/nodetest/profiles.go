@@ -211,7 +211,7 @@ func SessionCapture(timeout int) Answers {
 	}
 }
 
-// WithRules is sessionFamily's profile with nodeRules for its sessions' limits and refusals, a guard no failsafe
+// WithRules is SessionFamily's profile with NodeRules for its sessions' limits and refusals, a guard no failsafe
 // races, and edit applied.
 func WithRules(t *testing.T, edit func(*profile.Profile)) profile.Table {
 	t.Helper()

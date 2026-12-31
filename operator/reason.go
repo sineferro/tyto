@@ -16,15 +16,18 @@ import (
 const (
 	nameForm = `[A-Za-z0-9][A-Za-z0-9_.-]{0,127}`
 	pathForm = `/[A-Za-z0-9/_.~:@()%+-]{0,511}`
+	whyForm  = `[A-Za-z0-9 .,:;'(){}<>/#*_-]{1,240}`
 )
 
 var (
 	reasonRE = regexp.MustCompile("^" + bodies.ReasonForm + "$")
 	// reasonJSON is the one body a refusal may have.
 	reasonJSON = regexp.MustCompile(`^\{"reason":"(` + bodies.ReasonForm + `)"(?:,"part":"` + nameForm + `")?(?:,"resource":"` +
-		pathForm + `")?(?:,"name":"` + nameForm + `")?\}\n$`)
+		pathForm + `")?(?:,"name":"` + nameForm + `")?(?:,"at":"` +
+		pathForm + `")?(?:,"why":"` + whyForm + `")?\}\n$`)
 	nameRE = regexp.MustCompile("^" + nameForm + "$")
 	pathRE = regexp.MustCompile("^" + pathForm + "$")
+	whyRE  = regexp.MustCompile("^" + whyForm + "$")
 )
 
 // readOnly is the reason of the one refusal that is a 403: the token may only read, and the call is the admin's alone.
@@ -40,11 +43,18 @@ type reasonBody bodies.Refused
 
 // members are the members of a refusal's body that say where at is.
 func (at NumberAt) members() string {
+	return membersOf(member{"part", at.Part, nameRE}, member{"resource", at.Resource, pathRE}, member{"name", at.Name, nameRE})
+}
+
+type member struct {
+	name, text string
+	form       *regexp.Regexp
+}
+
+// membersOf are those of ms whose text is of its form.
+func membersOf(ms ...member) string {
 	out := ""
-	for _, m := range []struct {
-		name, text string
-		form       *regexp.Regexp
-	}{{"part", at.Part, nameRE}, {"resource", at.Resource, pathRE}, {"name", at.Name, nameRE}} {
+	for _, m := range ms {
 		if m.form.MatchString(m.text) {
 			out += `,"` + m.name + `":"` + m.text + `"`
 		}

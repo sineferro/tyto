@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/sineferro/libhootl/clock"
@@ -49,6 +48,60 @@ type HostVM struct {
 	StatePort bool
 	// PCILayout shows the guest the PCI layout that the platform tree has for the computer at the node's bundle.
 	PCILayout bool
+}
+
+// For is h as the node numbered index has it, with that number in each name that takes one. It leaves h alone.
+func (h *HostVM) For(index int) *HostVM {
+	out := *h
+	if h.Network != nil {
+		n := h.Network.For(index)
+		out.Network = &n
+	}
+	out.Cards = maps.Clone(h.Cards)
+	for port, n := range out.Cards {
+		out.Cards[port] = n.For(index)
+	}
+	out.Unlisted = slices.Clone(h.Unlisted)
+	for i, c := range out.Unlisted {
+		n := c.Network.For(index)
+		out.Unlisted[i].Network = &n
+	}
+	out.Slots = h.Slots.For(index)
+	out.Ports = slices.Clone(h.Ports)
+	for i, p := range out.Ports {
+		out.Ports[i].Socket = vm.WithNumber(p.Socket, index)
+	}
+	out.Console, out.Orders = vm.WithNumber(h.Console, index), vm.WithNumber(h.Orders, index)
+	return &out
+}
+
+// OwnNames are the taps and the sockets, these in their shortest form, that no two nodes may have in common. The peer of a card's
+// socket and the socket of a metadata service are not among them: the other side makes these, and may serve several nodes.
+func (h *HostVM) OwnNames() (taps, sockets []string) {
+	networks := slices.Collect(maps.Values(h.Cards))
+	if h.Network != nil {
+		networks = append(networks, *h.Network)
+	}
+	for _, c := range h.Unlisted {
+		networks = append(networks, *c.Network)
+	}
+	paths := []string{h.Console, h.Orders}
+	for _, p := range h.Ports {
+		paths = append(paths, p.Socket)
+	}
+	for _, n := range networks {
+		if n.Tap != "" {
+			taps = append(taps, n.Tap)
+		}
+		paths = append(paths, n.Socket)
+	}
+	sockets = append(h.Slots.Sockets(), h.Slots.Controls()...)
+	for _, path := range paths {
+		if path != "" {
+			sockets = append(sockets, filepath.Clean(path))
+		}
+	}
+	return taps, sockets
 }
 
 // CardError is a card in the settings that the computer does not have. The port is the user's own setting.
@@ -106,6 +159,7 @@ func (n *Node) openHost() error {
 	if h == nil {
 		return n.openProgram()
 	}
+	h = h.For(n.index)
 	disks, bays, err := hostDrives(n.tree, n.model.made.System())
 	if err != nil {
 		return errors.Join(ErrHost, err)
@@ -114,7 +168,7 @@ func (n *Node) openHost() error {
 		n.model.pl.Hardware.Components[in.Part].Kind == "disk" {
 		disks = []string{in.Part}
 	}
-	cards, err := h.cards(hostCards(n.tree, n.model.made.System(), n.index), n.index)
+	cards, err := h.cards(hostCards(n.tree, n.model.made.System(), n.index))
 	if err != nil {
 		return errors.Join(ErrHost, err)
 	}
@@ -149,13 +203,10 @@ func (n *Node) openHost() error {
 	}
 	v, err := openVM(h.Settings, hostConfig(vm.Config{Directory: filepath.Join(h.Directory, "node-"+strconv.Itoa(n.index)),
 		Computer: n.model.computer, Clock: clock.Real(), Log: n.cfg.Log, Tell: n.tell, Identity: n.guestIdentity, Disks: disks,
-		Cards: cards, Unlisted: h.unlisted(n.index), Address: n.cardAddress, Network: h.network(n.index), Setup: setup,
+		Cards: cards, Unlisted: h.Unlisted, Address: n.cardAddress, Network: h.Network, Setup: setup,
 		Warn:    func(words string) { n.log("%s", words) },
-		Options: options, Order: order, RTC: n.rtc, State: state, Slots: h.Slots.For(n.index), PartIdentity: n.partIdentity,
-		Console: strings.ReplaceAll(h.Console, "%n", strconv.Itoa(n.index)),
-		Ports:   h.ports(n.index),
-		Orders:  strings.ReplaceAll(h.Orders, "%n", strconv.Itoa(n.index)),
-		PCI:     functions, Boards: boardsOf(n.model.pl), Gone: gone,
+		Options: options, Order: order, RTC: n.rtc, State: state, Slots: h.Slots, PartIdentity: n.partIdentity,
+		Console: h.Console, Ports: h.Ports, Orders: h.Orders, PCI: functions, Boards: boardsOf(n.model.pl), Gone: gone,
 		Redirects: n.bmc.USBSockets(), IPMI: n.bmc.HostIPMI(),
 		SecondPort: n.model.pl.Hardware.Hosts[n.model.computer].ConsolePort == platform.SecondPort}, n.index))
 	if err != nil {
@@ -190,45 +241,17 @@ func (n *Node) openProgram() error {
 	return nil
 }
 
-// network is the network that node index's VM is given.
-func (h *HostVM) network(index int) *vm.Network {
-	if h.Network == nil {
-		return nil
-	}
-	n := h.Network.For(index)
-	return &n
-}
-
-// cards are the cards of node index's VM, each with where the settings have it lead.
-func (h *HostVM) cards(cards []vm.Card, index int) ([]vm.Card, error) {
+// cards are the cards of the computer, each with where the settings have it lead.
+func (h *HostVM) cards(cards []vm.Card) ([]vm.Card, error) {
 	for _, port := range slices.Sorted(maps.Keys(h.Cards)) {
 		i := slices.IndexFunc(cards, func(c vm.Card) bool { return c.ID == port })
 		if i < 0 {
 			return nil, &CardError{port}
 		}
-		n := h.Cards[port].For(index)
+		n := h.Cards[port]
 		cards[i].Network = &n
 	}
 	return cards, nil
-}
-
-// unlisted are the cards of node index's VM that no resource stands for.
-func (h *HostVM) unlisted(index int) []vm.Card {
-	out := slices.Clone(h.Unlisted)
-	for i, c := range out {
-		n := c.Network.For(index)
-		out[i].Network = &n
-	}
-	return out
-}
-
-// ports are the virtio serial ports of node index's VM.
-func (h *HostVM) ports(index int) []vm.Port {
-	out := slices.Clone(h.Ports)
-	for i := range out {
-		out[i].Socket = strings.ReplaceAll(out[i].Socket, "%n", strconv.Itoa(index))
-	}
-	return out
 }
 
 // attachHost has the VM or the program run the host, once the node is bound.

@@ -1,0 +1,16 @@
+# A server of 8 GPUs, cooled by air on two decks. Every value is invented.
+apiVersion: roost/v1
+kind: Layout
+from: invented
+size: [440, 352, 850]   # 8 units high
+parts:
+  "fan{1..5}": {at: [10, 190, 40], size: [80, 120, 50], step: [85, 0, 0]}
+  "gpu{1..8}": {at: [30, 190, 150], size: [80, 130, 150], step: [100, 0, 200], grid: [4, 1, 2]}
+  "psu{1..6}": {at: [10, 190, 600], size: [65, 85, 240], step: [70, 0, 0]}
+  "fan{6..10}": {at: [10, 20, 180], size: [80, 120, 50], step: [85, 0, 0]}
+  "cpu{1..2}": {at: [60, 20, 300], size: [100, 90, 120], step: [210, 0, 0]}
+  "nic{1..8}": {at: [40, 20, 670], size: [20, 100, 170], step: [42, 0, 0]}
+  bmc: {at: [390, 20, 670], size: [40, 50, 130]}
+air:
+  upper: {fans: ["fan{1..5}"], past: ["gpu{1..4}", "gpu{5..8}", "psu{1..6}"]}
+  lower: {fans: ["fan{6..10}"], past: ["cpu{1..2}", ["nic{1..8}", bmc]]}

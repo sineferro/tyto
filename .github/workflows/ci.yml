@@ -92,8 +92,9 @@ jobs:
       - name: does the change have code
         id: change
         run: scripts/docs-alone.sh | tee -a "$GITHUB_OUTPUT"
+        shell: bash
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        if: steps.change.outputs.docs == 'no'
+        if: steps.change.outputs.docs != 'yes'
         with:
           go-version-file: go.mod
           cache-dependency-path: |
@@ -103,11 +104,11 @@ jobs:
       # own, so it says too that no result comes from the cache the setup restored. A pinned client that cannot be
       # fetched fails its tests, which would skip without the variable.
       - run: make race TESTFLAGS="-count=1 -p=2" JSONDIR=timings
-        if: steps.change.outputs.docs == 'no'
+        if: steps.change.outputs.docs != 'yes'
         env:
           TYTO_TEST_FETCH: 1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() && steps.change.outputs.docs == 'no' }}
+        if: ${{ !cancelled() && steps.change.outputs.docs != 'yes' }}
         with:
           name: race-timings
           path: timings/
@@ -124,6 +125,7 @@ jobs:
       - name: does the change have code
         id: change
         run: scripts/docs-alone.sh | tee -a "$GITHUB_OUTPUT"
+        shell: bash
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -143,7 +145,7 @@ jobs:
       # A guest of tyto's own in the project's QEMU. The packages of its kernel alone are kept, not what the script
       # unpacks: a tree it finds unpacked it does not check again.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: ${{ !cancelled() && steps.change.outputs.docs == 'no' }}
+        if: ${{ !cancelled() && steps.change.outputs.docs != 'yes' }}
         with:
           path: |
             ${{ runner.temp }}/emulation/downloads
@@ -151,13 +153,13 @@ jobs:
           key: guest-${{ hashFiles('scripts/fetch-emulation.sh', 'scripts/guest-kernel.sh') }}
       # Where the runner offers the host's virtualisation, the guest runs on it; without, it runs emulated.
       - name: the QEMU of the guest
-        if: ${{ !cancelled() && steps.change.outputs.docs == 'no' }}
+        if: ${{ !cancelled() && steps.change.outputs.docs != 'yes' }}
         run: |
           if [ -e /dev/kvm ]; then sudo chmod a+rw /dev/kvm; fi
           mkdir -p "$RUNNER_TEMP/recordings"
           scripts/fetch-emulation.sh "$RUNNER_TEMP/emulation" qemu >> "$GITHUB_ENV"
       - run: make journeys
-        if: ${{ !cancelled() && steps.change.outputs.docs == 'no' }}
+        if: ${{ !cancelled() && steps.change.outputs.docs != 'yes' }}
         env:
           KERNELDIR: ${{ runner.temp }}/guest-kernel
           TYTO_TEST_RECORD: ${{ runner.temp }}/recordings
@@ -226,20 +228,21 @@ jobs:
       - name: does the change have code
         id: change
         run: scripts/docs-alone.sh | tee -a "$GITHUB_OUTPUT"
+        shell: bash
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        if: steps.change.outputs.docs == 'no'
+        if: steps.change.outputs.docs != 'yes'
         with:
           go-version-file: go.mod
           cache-dependency-path: |
             go.sum
             scripts/fetch-emulation.sh
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: steps.change.outputs.docs == 'no'
+        if: steps.change.outputs.docs != 'yes'
         with:
           path: ${{ runner.temp }}/emulation/downloads
           key: emulation-${{ matrix.machine }}-${{ hashFiles('scripts/fetch-emulation.sh') }}
       - name: the QEMU and the images
-        if: steps.change.outputs.docs == 'no'
+        if: steps.change.outputs.docs != 'yes'
         env:
           IMAGES: ${{ matrix.images }}
         run: |
@@ -248,7 +251,7 @@ jobs:
           scripts/fetch-emulation.sh "$RUNNER_TEMP/emulation" qemu $IMAGES >> "$GITHUB_ENV"
       # -k has the others run though one failed, and the output of each is kept together.
       - run: make -k -j2 -O ${{ matrix.journeys }}
-        if: steps.change.outputs.docs == 'no'
+        if: steps.change.outputs.docs != 'yes'
         env:
           TYTO_TEST_RECORD: ${{ runner.temp }}/consoles
           # The second of two journeys starts beside the first, which the check of a quiet host would take for a busy one.
@@ -260,10 +263,11 @@ jobs:
           path: ${{ runner.temp }}/consoles/
           if-no-files-found: ignore
           retention-days: 14
-  # A job that was skipped would count as passed, so this one runs whatever became of the others, and fails unless all passed.
+  # A job that was skipped would count as passed, so this one runs whatever became of the others, a run that was cancelled too,
+  # and fails unless all passed.
   ci:
     needs: [lint, unit, race, e2e, arm64, emulation]
-    if: ${{ !cancelled() }}
+    if: ${{ always() }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:

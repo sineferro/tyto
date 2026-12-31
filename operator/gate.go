@@ -117,10 +117,10 @@ func (w *bareWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 // the route, in the request's context.
 func gate(table routes, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		at, ok := table[r.URL.Path]
+		at := table.at(r.URL.Path)
 		rt, takes := at[r.Method]
 		switch {
-		case !ok || r.URL.RawPath != "":
+		case len(at) == 0 || r.URL.RawPath != "":
 			w.WriteHeader(http.StatusNotFound)
 			return
 		case !takes:

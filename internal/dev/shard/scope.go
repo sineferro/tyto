@@ -48,9 +48,9 @@ func (r *runner) testGraph(patterns, build []string) (map[string]listedPkg, erro
 	return graph, nil
 }
 
-// startsGoroutines keeps the packages whose test binary holds a go statement in the non-test code of a package of
-// this module: the packages of the standard library, the test harness among them, do not count. A package that skips
-// the race detector for want of one runs no concurrent code of its own for it to see.
+// startsGoroutines keeps the packages whose test binary starts a goroutine in the package's own tests, or in the non-test
+// code of a package of this module: the packages of the standard library, the test harness among them, do not count. A
+// package that skips the race detector for want of one runs no concurrent code of its own for it to see.
 func (r *runner) startsGoroutines(pkgs, patterns []string) ([]string, error) {
 	graph, err := r.testGraph(patterns, r.buildFlags())
 	if err != nil {
@@ -65,32 +65,46 @@ func (r *runner) startsGoroutines(pkgs, patterns []string) ([]string, error) {
 		if v, ok := has[name]; ok {
 			return v
 		}
-		found := false
-		for _, f := range p.GoFiles {
-			if strings.HasSuffix(f, "_test.go") { // a test variant lists its tests among its files
-				continue
-			}
-			file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(p.Dir, f), nil, parser.SkipObjectResolution)
-			if err != nil {
-				has[name] = true // unreadable: keep it under the detector
-				return true
-			}
-			ast.Inspect(file, func(n ast.Node) bool {
-				_, isGo := n.(*ast.GoStmt)
-				found = found || isGo
-				return !found
-			})
-		}
-		has[name] = found // remembered either way, so a shared dependency is parsed once
-		return found
+		// A test variant lists its tests among its files.
+		code := slices.DeleteFunc(slices.Clone(p.GoFiles), func(f string) bool { return strings.HasSuffix(f, "_test.go") })
+		has[name] = startsOne(p.Dir, code) // remembered either way, so a shared dependency is parsed once
+		return has[name]
 	}
 	return slices.DeleteFunc(slices.Clone(pkgs), func(p string) bool {
 		root, ok := graph[p+".test"]
 		if !ok {
 			return true
 		}
-		return !slices.ContainsFunc(root.Deps, starts)
+		own := graph[p]
+		return !startsOne(own.Dir, slices.Concat(own.TestGoFiles, own.XTestGoFiles)) && !slices.ContainsFunc(root.Deps, starts)
 	}), nil
+}
+
+// starters are the methods and functions that run what they are given on a goroutine of its own, by their names alone, as
+// the types are not known here: those of a sync.WaitGroup, of time, of context and of a clock.
+var starters = []string{"Go", "AfterFunc", "AfterFuncAt"}
+
+// startsOne says whether one of the files in dir holds a go statement or calls a starter, or cannot be read, which keeps its
+// package under the detector.
+func startsOne(dir string, files []string) bool {
+	return slices.ContainsFunc(files, func(f string) bool {
+		file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(dir, f), nil, parser.SkipObjectResolution)
+		if err != nil {
+			return true
+		}
+		found := false
+		ast.Inspect(file, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.GoStmt:
+				found = true
+			case *ast.CallExpr:
+				sel, ok := n.Fun.(*ast.SelectorExpr)
+				found = found || ok && slices.Contains(starters, sel.Sel.Name)
+			}
+			return !found
+		})
+		return found
+	})
 }
 
 // untaggedOnly is each package's tests that only the build without the tag has: the release build's own tests, which a

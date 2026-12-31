@@ -1,0 +1,142 @@
+# What answers for the platform liquid-tray, whose layout is what it is here for. Every value is synthetic.
+apiVersion: roost/v1
+kind: Machine
+family: limited
+platformId: liquid-tray
+platform: liquid-tray
+styles:
+  bmc:
+    etag: {digits: 16, quoted: true}
+    contentType: application/json
+    headers:
+      - [Content-Type, "${type}"]
+      - [Content-Length, "${length}"]
+      - [ETag, "${etag}"]
+      - [Allow, "${allow}"]
+      - [OData-Version, "4.0"]
+      - [Date, "${date}"]
+errors:
+  empty: {headers: [[Content-Length, "${length}"], [Date, "${date}"]]}
+answers:
+  missing: [{under: "", form: empty}]
+resources:
+  - path: /redfish/v1
+    style: bmc
+    allow: GET
+    build: ServiceRoot
+    version: v1_22_0
+    body:
+      Id: RootService
+      Name: Root Service
+      Systems: {"@odata.id": /redfish/v1/Systems}
+      Chassis: {"@odata.id": /redfish/v1/Chassis}
+      Links: {Sessions: {"@odata.id": /redfish/v1/SessionService/Sessions}}
+  - path: /redfish/v1/SessionService/Sessions
+    style: bmc
+    allow: GET, POST
+    collection: {type: SessionCollection, name: Sessions}
+  - path: /redfish/v1/Systems
+    style: bmc
+    allow: GET
+    collection: {type: ComputerSystemCollection, name: Systems, members: [/redfish/v1/Systems/1]}
+  - path: /redfish/v1/Systems/1
+    style: bmc
+    allow: GET, PATCH
+    build: ComputerSystem
+    version: v1_29_0
+    body:
+      Name: System
+      PowerState: "On"
+      Status: {State: Enabled, Health: OK, HealthRollup: OK}
+      Processors: {"@odata.id": /redfish/v1/Systems/1/Processors}
+      LogServices: {"@odata.id": /redfish/v1/Systems/1/LogServices}
+  - path: /redfish/v1/Systems/1/Processors
+    style: bmc
+    allow: GET
+    collection:
+      type: ProcessorCollection
+      name: Processors
+      members:
+        - /redfish/v1/Systems/1/Processors/GPU1
+  - path: /redfish/v1/Systems/1/Processors/GPU1
+    style: bmc
+    allow: GET
+    build: Processor
+    version: v1_20_0
+    body:
+      Name: GPU 1
+      ProcessorType: GPU
+      Status: {State: Enabled, Health: OK}
+  - path: /redfish/v1/Systems/1/LogServices
+    style: bmc
+    allow: GET
+    collection: {type: LogServiceCollection, name: Logs, members: [/redfish/v1/Systems/1/LogServices/Events]}
+  - path: /redfish/v1/Systems/1/LogServices/Events
+    style: bmc
+    allow: GET
+    build: LogService
+    version: v1_9_0
+    body:
+      Name: Events
+      Entries: {"@odata.id": /redfish/v1/Systems/1/LogServices/Events/Entries}
+  - path: /redfish/v1/Systems/1/LogServices/Events/Entries
+    style: bmc
+    allow: GET
+    collection: {type: LogEntryCollection, name: Entries, members: []}
+  - path: /redfish/v1/Chassis
+    style: bmc
+    allow: GET
+    collection: {type: ChassisCollection, name: Chassis, members: [/redfish/v1/Chassis/1]}
+  - path: /redfish/v1/Chassis/1
+    style: bmc
+    allow: GET
+    build: Chassis
+    version: v1_29_0
+    body:
+      Name: Chassis
+      ChassisType: RackMount
+      Sensors: {"@odata.id": /redfish/v1/Chassis/1/Sensors}
+  - path: /redfish/v1/Chassis/1/Sensors
+    style: bmc
+    allow: GET
+    collection:
+      type: SensorCollection
+      name: Sensors
+      members:
+        - /redfish/v1/Chassis/1/Sensors/GPU1_Temp
+        - /redfish/v1/Chassis/1/Sensors/Return
+        - /redfish/v1/Chassis/1/Sensors/Total_Power
+  - path: /redfish/v1/Chassis/1/Sensors/GPU1_Temp
+    style: bmc
+    allow: GET
+    build: Sensor
+    version: v1_12_0
+    body:
+      Name: GPU1 Temp
+      ReadingType: Temperature
+      ReadingUnits: Cel
+      Reading: 37.8
+      Thresholds: {UpperCritical: {Reading: 70}}
+      Status: {State: Enabled, Health: OK}
+  - path: /redfish/v1/Chassis/1/Sensors/Return
+    style: bmc
+    allow: GET
+    build: Sensor
+    version: v1_12_0
+    body:
+      Name: Coolant Return
+      ReadingType: Temperature
+      ReadingUnits: Cel
+      Reading: 36.3
+      Status: {State: Enabled, Health: OK}
+  - path: /redfish/v1/Chassis/1/Sensors/Total_Power
+    style: bmc
+    allow: GET
+    build: Sensor
+    version: v1_12_0
+    body:
+      Name: Total Power
+      ReadingType: Power
+      ReadingUnits: W
+      Reading: 690.0
+      Status: {State: Enabled, Health: OK}

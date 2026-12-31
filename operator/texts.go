@@ -31,8 +31,9 @@ const aboutAPI = "The operator API of one node, by which a test or a person read
 	"A node serves only the calls that it has a part for, and only those are in the document that it gives at " +
 	"`/admin/v1/openapi.json`. A node that only replays a capture has no machine, and none of the calls on one.\n\n" +
 	"A call that is refused changes nothing. A 400, a 403 and a 409 have the body `{\"reason\": \"<word>\"}`, with a " +
-	"word that is listed at each call, and that of `machine-identity` names the number too. Every other refusal is a " +
-	"status with no body, but for those of `graphql`. Beside those " +
+	"word that is listed at each call, and that of `machine-identity` names the number too, " +
+	"and that of `alarms-set` the place in the alarm. Every other refusal is " +
+	"a status with no body, but for those of `graphql`. Beside those " +
 	"of each call, a path that the node does not have is answered with 404, and a method that a path does not take with 405, " +
 	"where `Allow` has those that it does."
 
@@ -42,6 +43,7 @@ const (
 	groupClock       = "Clock and schedule"
 	groupMachine     = "Machine and power"
 	groupParts       = "Parts"
+	groupAlarms      = "Alarms"
 	groupHost        = "Host"
 	groupControllers = "Controllers"
 	groupUpdates     = "Firmware updates"
@@ -57,6 +59,7 @@ var groups = []*huma.Tag{
 	{Name: groupMachine, Description: "What the simulated machine holds, the buttons of its computers, and its AC."},
 	{Name: groupParts, Description: "What is done to the parts of the machine: their seats, links, health and " +
 		"firmware, and the signals that they give."},
+	{Name: groupAlarms, Description: "What the machine tells of itself in healths, logs, events and properties, and when."},
 	{Name: groupHost, Description: "The software side of a computer: how its OS answers, its boot, its serial console, " +
 		"and an image that installs it."},
 	{Name: groupControllers, Description: "The controllers that show the machine: their resets, clocks, logs and " +

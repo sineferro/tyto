@@ -13,7 +13,6 @@ import (
 	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/ipmitable"
-	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/vm"
 )
@@ -45,17 +44,20 @@ func (e *Controller) HostIPMI() *vm.IPMI {
 // guestAsk is the request that the host's software makes, once: it may be to cycle the power, and the software asks again itself
 // where it wants to.
 func (e *Controller) guestAsk(ctx context.Context, q ipmi.Request) ipmi.Answer {
-	r, err := e.request(ctx, emulated.Request{NetFn: q.NetFn, LUN: q.LUN, Cmd: q.Command, Data: q.Data, Once: true})
+	answer, err := e.request(ctx, q, true)
 	if err != nil {
-		return ipmi.Answer{Completion: r.Code}
+		return ipmi.Answer{Completion: answer.Completion}
 	}
-	return ipmi.Answer{Completion: r.Code, Data: r.Data}
+	return answer
 }
 
+// askFunc is emulated.Controller's Ask.
+type askFunc func(ctx context.Context, rq ipmi.Request, once bool) (ipmi.Answer, error)
+
 // request gives the firmware a request of the host's, once the host is where it can make one.
-func (e *Controller) request(ctx context.Context, rq emulated.Request) (emulated.Reply, error) {
+func (e *Controller) request(ctx context.Context, rq ipmi.Request, once bool) (ipmi.Answer, error) {
 	e.inBoot(ctx)
-	return e.ask(ctx, rq)
+	return e.ask(ctx, rq, once)
 }
 
 // Ask is the BIOS of the host that starts: it is read from its flash, asks the firmware what to boot and has the machine
@@ -135,12 +137,12 @@ var (
 
 // bootFlags is the boot flags that the firmware holds, where it answers.
 func (e *Controller) bootFlags(ctx context.Context) (ipmitable.BootFlags, error) {
-	get := emulated.Request{NetFn: ipmi.NetFnChassis, Cmd: cmdGetBootOptions, Data: []byte{ipmi.BootFlagsOption, 0, 0}}
-	r, err := e.request(ctx, get)
+	get := ipmi.Request{NetFn: ipmi.NetFnChassis, Command: cmdGetBootOptions, Data: []byte{ipmi.BootFlagsOption, 0, 0}}
+	r, err := e.request(ctx, get, false)
 	switch {
 	case err != nil:
 		return ipmitable.BootFlags{}, err
-	case r.Code != 0:
+	case r.Completion != 0:
 		return ipmitable.BootFlags{}, errRefusedAsk
 	case len(r.Data) != 2+ipmitable.BootFlagsSize:
 		return ipmitable.BootFlags{}, errShortAsk
@@ -165,15 +167,15 @@ func (e *Controller) clear(parent context.Context, f ipmitable.BootFlags) {
 	defer cancel()
 	f.Valid, f.Device = false, 0
 	b := f.Bytes()
-	set := emulated.Request{NetFn: ipmi.NetFnChassis, Cmd: cmdSetBootOptions,
+	set := ipmi.Request{NetFn: ipmi.NetFnChassis, Command: cmdSetBootOptions,
 		Data: append([]byte{ipmi.BootFlagsOption}, b[:]...)}
-	if r, err := e.request(ctx, set); err != nil || r.Code != 0 {
+	if r, err := e.request(ctx, set, false); err != nil || r.Completion != 0 {
 		e.node.Log("the BMC did not clear the host's request for one boot: it may give it again at the next start")
 	}
-	if r, err := e.request(ctx, emulated.Request{NetFn: ipmi.NetFnChassis, Cmd: cmdGetBootOptions,
-		Data: []byte{ipmi.BootAcknowledge, 0, 0}}); err == nil && r.Code == 0 {
-		_, _ = e.request(ctx, emulated.Request{NetFn: ipmi.NetFnChassis, Cmd: cmdSetBootOptions,
-			Data: []byte{ipmi.BootAcknowledge, ackMask, ackValue}})
+	if r, err := e.request(ctx, ipmi.Request{NetFn: ipmi.NetFnChassis, Command: cmdGetBootOptions,
+		Data: []byte{ipmi.BootAcknowledge, 0, 0}}, false); err == nil && r.Completion == 0 {
+		_, _ = e.request(ctx, ipmi.Request{NetFn: ipmi.NetFnChassis, Command: cmdSetBootOptions,
+			Data: []byte{ipmi.BootAcknowledge, ackMask, ackValue}}, false)
 	}
 }
 

@@ -68,7 +68,7 @@ func (a GuestReset) do(m *Core, tx *txn, from Source) Result {
 	if tx.waiting(computer) {
 		return Result{}
 	}
-	m.resetting(tx, Reset{Target: computer, Class: HostReset})
+	m.resetting(tx, Reset{Target: computer, Class: HostReset}, true)
 	m.realiseChoices(tx, m.reach(computer, string(HostReset)), string(HostReset))
 	if m.halts(tx, tx.at, computer) {
 		return Result{}

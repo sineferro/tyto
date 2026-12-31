@@ -72,7 +72,8 @@ func Registrations(token func() Tokens, b Backend, arrange func([]func())) (http
 	for path, item := range a.OpenAPI().Paths {
 		for _, op := range []*huma.Operation{item.Get, item.Post, item.Put, item.Patch} {
 			if op != nil {
-				out = append(out, Registered{op.OperationID, op.Method, path, bl.table[path][op.Method].max,
+				at := strings.Replace(path, "{name}", "hot", 1) // a name, as a client asks
+				out = append(out, Registered{op.OperationID, op.Method, at, bl.table[path][op.Method].max,
 					op.BodyReadTimeout, bl.table[path][op.Method].forReaders})
 			}
 		}

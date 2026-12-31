@@ -29,25 +29,44 @@ func streams(c Controller, req *wire.IncomingRequest) (int64, bool) {
 	return c.Streams(req.Method, path)
 }
 
-// lengthRequired answers a body of no declared length, which a controller that streams cannot take: a client streaming
-// a file sends one, and an answer tells it why, where a closed connection would look like a network fault.
+// unsized says whether req, which ReadRequest gave with err, is a write whose body is framed without its length, as a client
+// sends one that it does not know the length of.
+func unsized(req *wire.IncomingRequest, err error) bool {
+	return req != nil && writes(req.Method) && errors.Is(err, wire.ErrTransferEncoding)
+}
+
+// lengthRequired answers a body of no declared length: an answer tells the client why, where a closed connection would look
+// like a network fault.
 func lengthRequired(conn net.Conn, guard time.Duration) error {
 	if err := conn.SetWriteDeadline(time.Now().Add(guard)); err != nil {
 		return err
 	}
-	return wire.WriteResponse(conn, &wire.Response{Status: http.StatusLengthRequired, Reason: "Length Required",
+	return writeLengthRequired(conn)
+}
+
+func writeLengthRequired(w io.Writer) error {
+	return wire.WriteResponse(w, &wire.Response{Status: http.StatusLengthRequired, Reason: "Length Required",
 		Headers: []wire.Header{{Name: "Content-Length", Value: "0"}, {Name: "Connection", Value: "close"}}})
+}
+
+// goOn is the interim answer to a client that waits for one before it sends the body.
+const goOn = "HTTP/1.1 100 Continue\r\n\r\n"
+
+// waits says whether the client may hold back the body of req until it is told to go on.
+func waits(req *wire.IncomingRequest) bool {
+	v, _ := wire.Get(req.Headers, "Expect")
+	return strings.EqualFold(v, "100-continue") && req.Proto == "HTTP/1.1" && req.Length > 0
 }
 
 // continuer sends the interim answer a client that asked for one waits for, once the controller first reads the body:
 // a request the controller refuses unread is never told to send it. It is nil for a request that did not ask.
 func continuer(conn net.Conn, req *wire.IncomingRequest, guard time.Duration) func() {
-	if v, _ := wire.Get(req.Headers, "Expect"); !strings.EqualFold(v, "100-continue") || req.Proto != "HTTP/1.1" {
+	if !waits(req) {
 		return nil
 	}
 	return func() {
 		if conn.SetWriteDeadline(time.Now().Add(guard)) == nil {
-			_, _ = io.WriteString(conn, "HTTP/1.1 100 Continue\r\n\r\n")
+			_, _ = io.WriteString(conn, goOn)
 		}
 	}
 }

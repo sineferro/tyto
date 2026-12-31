@@ -266,3 +266,24 @@ func TestServeGraphQL(t *testing.T) {
 		t.Errorf("--graphql=no: exit %d, stdout %q, stderr %q; want 2 and %q", code, stdout, stderr, want)
 	}
 }
+
+func TestServeAlarms(t *testing.T) {
+	mo := modelled(t)
+	t.Setenv("TYTO_TEST_FAMILY", "") // the platform's own capture
+	for _, off := range []bool{false, true} {
+		var flags []string
+		if off {
+			flags = []string{"--alarms=off"}
+		}
+		redfish, admin, _ := launched(t, "", mo.alone(flags...)...)
+		status := nodetest.AdminWant(t, listening{redfish, admin}, 200, "GET", "/admin/v1/status", "")
+		if got := strings.Contains(status, `{"kind":"alarms-off"}`); got != off {
+			t.Errorf("with %q the status says that the alarms are off: %v, want %v", flags, got, off)
+		}
+	}
+	t.Setenv("TYTO_ADMIN_TOKEN", adminSecret)
+	const want = "tyto serve: --alarms is on or off\n"
+	if code, stdout, stderr := ranServe(t, "", mo.alone("--alarms=no")...); code != 2 || stdout != "" || stderr != want {
+		t.Errorf("--alarms=no: exit %d, stdout %q, stderr %q; want 2 and %q", code, stdout, stderr, want)
+	}
+}

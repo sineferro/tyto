@@ -92,7 +92,7 @@ type Controller struct {
 	bios     *inflight     // the BIOS's asks
 	wires    *wires        // how far the eSPI bus was set to the machine
 	// ask is the in-band request of the controller, which a test replaces.
-	ask func(context.Context, emulated.Request) (emulated.Reply, error)
+	ask askFunc
 }
 
 // Begin starts the controller where it has power, and the parts that it finds on its buses. It requires the operator's
@@ -101,7 +101,8 @@ func (e *Controller) Begin() {
 	if e.stopFeed == nil {
 		var ctx context.Context
 		ctx, e.stopFeed = context.WithCancel(context.Background())
-		if len(e.recipe.I2C) > 0 || len(e.recipe.Lines) > 0 || e.recipe.PostCodes {
+		if len(e.recipe.I2C) > 0 || len(e.recipe.Lines) > 0 || len(e.recipe.ADC) > 0 || e.recipe.PostCodes {
+			e.pushVolts(e.node.Machine().View()) // before the first start, whose firmware reads them at once
 			e.fed.Go(func() { e.feed(ctx) })
 		}
 		if e.c.OnESPI() {
@@ -297,6 +298,12 @@ func Open(id answerer.ID, node Node, cfg emulated.Config, user, password string)
 	b.c, b.ask = c, c.Ask
 	return b, nil
 }
+
+// Image is the SHA-256 of the firmware image, in hex.
+func (e *Controller) Image() string { return e.c.Image() }
+
+// Version is the version of the emulator that the controller runs in.
+func (e *Controller) Version() string { return e.c.Version() }
 
 // Surface is up while the firmware answers and crashed while it does not, so that the node's sockets refuse then.
 func (e *Controller) Surface() *surf.Surface { return e.sf }

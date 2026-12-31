@@ -38,8 +38,8 @@ func TestAbsentCaptures(t *testing.T) {
 		fmt.Fprintf(&list, ", {sanitized: far%d, unit: u%d}", i, i)
 		gone = append(gone, fmt.Sprintf("/captures/%d", i))
 	}
-	report, err := CheckRoost(t.Context(), machines.Crafted(t,
-		machines.Replace(setOf("stage"), listed, "captures: "+list.String()+"]")))
+	report, err := besides(CheckRoost(t.Context(), machines.Crafted(t,
+		machines.Replace(setOf("stage"), listed, "captures: "+list.String()+"]"))))
 	if want := []string{setOf("stage") + " lists what is not in captures/sanitized: " + strings.Join(gone, ", ")}; err != nil ||
 		!slices.Equal(report, want) {
 		t.Errorf("CheckRoost = %v, %v; want it taken, %v listed", report, err, want)
@@ -52,9 +52,17 @@ func TestCapturesOnSwitches(t *testing.T) {
 	switches := machines.Replace("machines/stage.yaml", "\nplatform: stage\n", "\nplatform: stage\nswitches: [alpha, beta]\n")
 	dir := machines.Crafted(t, switches, machines.Replace(setOf("stage"), listed,
 		"captures: [{machine: stage}, {machine: stage, on: [alpha], unit: a}, {machine: stage, on: [beta], unit: b}]"))
-	if report, err := CheckRoost(t.Context(), dir); err != nil || len(report) != 0 {
+	if report, err := besides(CheckRoost(t.Context(), dir)); err != nil || len(report) != 0 {
 		t.Errorf("CheckRoost = %v, %v; want it taken in silence", report, err)
 	}
+}
+
+// besides is what a check lists beside the notices of the test roost as it is, whose platforms with physics are made up.
+func besides(report []string, err error) ([]string, error) {
+	const notice = "/hardware.yaml: /physics: every number is invented"
+	return slices.DeleteFunc(report, func(line string) bool {
+		return line == "platforms/gpu-node"+notice || line == "platforms/liquid-tray"+notice
+	}), err
 }
 
 // twoPowers is the pair tree with a capture of it host on and one host off, beside the primary machine.
@@ -86,8 +94,9 @@ func TestCaptureHostPower(t *testing.T) {
 		} {
 			t.Run(c.name, func(t *testing.T) {
 				t.Parallel()
-				report, err := CheckRoost(t.Context(), machines.Crafted(t, bootOff, machines.Captured("boot", "bootoff", "plain"),
-					machines.Replace(bootSet, "captures: [{machine: boot}]", "captures: "+c.listed)))
+				report, err := besides(CheckRoost(t.Context(), machines.Crafted(t, bootOff,
+					machines.Captured("boot", "bootoff", "plain"),
+					machines.Replace(bootSet, "captures: [{machine: boot}]", "captures: "+c.listed))))
 				switch {
 				case c.taken && (err != nil || len(report) != 0):
 					t.Errorf("CheckRoost = %v, %v; want it taken", report, err)
@@ -108,7 +117,7 @@ func TestCaptureHostPower(t *testing.T) {
 		} {
 			t.Run(c.name, func(t *testing.T) {
 				t.Parallel()
-				report, err := CheckRoost(t.Context(), machines.Crafted(t, twoPowers(c.entry)...))
+				report, err := besides(CheckRoost(t.Context(), machines.Crafted(t, twoPowers(c.entry)...)))
 				switch {
 				case c.taken && (err != nil || len(report) != 0):
 					t.Errorf("CheckRoost = %v, %v; want it taken", report, err)
@@ -128,7 +137,7 @@ func TestCaptureHostPower(t *testing.T) {
 		} {
 			t.Run(c.name, func(t *testing.T) {
 				t.Parallel()
-				report, err := CheckRoost(t.Context(), machines.Crafted(t, twoPowers(c.entry, unbound)...))
+				report, err := besides(CheckRoost(t.Context(), machines.Crafted(t, twoPowers(c.entry, unbound)...)))
 				switch {
 				case c.taken && (err != nil || len(report) != 0):
 					t.Errorf("CheckRoost = %v, %v; want it taken, since nothing shows the power", report, err)
@@ -161,7 +170,7 @@ func TestCaptureEntriesAreChecked(t *testing.T) {
 			}
 		})
 		t.Run("an entry the checkout does not hold is listed, and the rest is checked", func(t *testing.T) {
-			report, err := CheckRoost(t.Context(), heldStage(t, "[{sanitized: stagecap}, {sanitized: gone, unit: u1}]"))
+			report, err := besides(CheckRoost(t.Context(), heldStage(t, "[{sanitized: stagecap}, {sanitized: gone, unit: u1}]")))
 			want := set + " lists what is not in captures/sanitized: /captures/1"
 			if err != nil || len(report) != 1 || report[0] != want {
 				t.Errorf("CheckRoost = %v, %v; want it taken, %q listed", report, err, want)
@@ -169,17 +178,37 @@ func TestCaptureEntriesAreChecked(t *testing.T) {
 		})
 		t.Run("an entry is admitted at a bundle that takes its templates from the set that lists it", func(t *testing.T) {
 			// The tree's first bundle runs the level-1 set, whose key a capture of the level-2 image does not show.
-			report, err := CheckRoost(t.Context(), machines.Crafted(t,
+			report, err := besides(CheckRoost(t.Context(), machines.Crafted(t,
 				machines.Replace("machines/levels.yaml", "switches: [l2]", "switches: [l2, extra]"),
 				machines.Replace("platforms/levels/controllers/bmc/L2.yaml", "captures: [{machine: levels, on: [l2]}]",
-					"captures: [{machine: levels, on: [l2]}, {machine: levels, on: [l2, extra], unit: u1}]")))
+					"captures: [{machine: levels, on: [l2]}, {machine: levels, on: [l2, extra], unit: u1}]"))))
 			if err != nil || len(report) != 0 {
 				t.Errorf("CheckRoost = %v, %v; want it taken in silence", report, err)
 			}
 		})
+		t.Run("a property that an alarm sets is told where none of the captures has it, once each was read", func(t *testing.T) {
+			const system = "/redfish/v1/Systems/1#"
+			alarm := machines.Replace("platforms/stage/hardware.yaml", "power:\n  sources",
+				"alarms:\n  out: {when: {key: host.power, is: \"on\"}, set: "+
+					"[{at: \""+system+"/Name\", to: Out}, {at: \""+system+"/None\", to: Out}]}\npower:\n  sources")
+			const line = "platforms/stage/hardware.yaml: /alarms/out/set/1/at: a place that no capture of the tree has, so the " +
+				"alarm never shows it"
+			const gone = set + " lists what is not in captures/sanitized: /captures/1"
+			for list, want := range map[string][]string{
+				"[{sanitized: stagecap}]":                              {line},
+				"[{sanitized: stagecap}, {sanitized: more, unit: u1}]": {line},
+				"[{sanitized: stagecap}, {sanitized: gone, unit: u1}]": {gone},
+			} {
+				dir := heldStage(t, list, machines.Captured("stage", "more", "plain"), alarm)
+				report, err := besides(CheckRoost(t.Context(), dir))
+				if err != nil || !slices.Equal(report, want) {
+					t.Errorf("of %s CheckRoost = %q, %v; want %q", list, report, err, want)
+				}
+			}
+		})
 		t.Run("an entry that is held is taken in silence", func(t *testing.T) {
-			report, err := CheckRoost(t.Context(), heldStage(t, "[{sanitized: stagecap}, {sanitized: more, unit: u1}]",
-				machines.Captured("stage", "more", "plain")))
+			report, err := besides(CheckRoost(t.Context(), heldStage(t, "[{sanitized: stagecap}, {sanitized: more, unit: u1}]",
+				machines.Captured("stage", "more", "plain"))))
 			if err != nil || len(report) != 0 {
 				t.Errorf("CheckRoost = %v, %v; want it taken in silence", report, err)
 			}
@@ -216,7 +245,7 @@ func TestCaptureRecord(t *testing.T) {
 		} {
 			t.Run(c.name, func(t *testing.T) {
 				t.Parallel()
-				report, err := CheckRoost(t.Context(), stage(t, c.entries, c.more...))
+				report, err := besides(CheckRoost(t.Context(), stage(t, c.entries, c.more...)))
 				switch {
 				case c.taken && err != nil:
 					t.Errorf("CheckRoost = %v (%v), want it taken", err, report)
@@ -248,7 +277,7 @@ func TestCaptureRecord(t *testing.T) {
 					if c.recorded != "" {
 						changes = append(changes, machines.Unitted("more", c.recorded))
 					}
-					report, err := CheckRoost(t.Context(), stage(t, c.entries, changes...))
+					report, err := besides(CheckRoost(t.Context(), stage(t, c.entries, changes...)))
 					switch {
 					case c.taken && err != nil:
 						t.Errorf("CheckRoost = %v (%v), want it taken", err, report)
@@ -260,7 +289,7 @@ func TestCaptureRecord(t *testing.T) {
 		})
 		t.Run("the host's power changed over the primary capture is taken, as it is without a list", func(t *testing.T) {
 			dir := heldStage(t, "[{sanitized: stagecap}]", machines.Moved("stagecap"))
-			if report, err := CheckRoost(t.Context(), dir); err != nil {
+			if report, err := besides(CheckRoost(t.Context(), dir)); err != nil {
 				t.Errorf("CheckRoost = %v (%v), want it taken", err, report)
 			}
 		})

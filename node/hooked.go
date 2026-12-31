@@ -110,7 +110,10 @@ func (h hooked) do(ctx context.Context, r *controller.Request) controller.Answer
 		ctx, cancel = context.WithCancel(ctx)
 		abort, done = func() { r.Abort(); cancel() }, cancel
 	}
-	return h.answered(abort, done, func() controller.Answer { return h.Sim.Do(ctx, r) })
+	return h.answered(abort, done, func() controller.Answer {
+		r.Clocked = h.door.waitsUntil()
+		return h.Sim.Do(ctx, r)
+	})
 }
 
 // answered is the answer of a request that passes the door, or none where the node has moved: abort is as enter takes

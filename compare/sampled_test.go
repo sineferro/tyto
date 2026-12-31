@@ -93,7 +93,7 @@ func TestRunStated(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			var out strings.Builder
-			err := Run(context.Background(), machines.Crafted(t, c.changes...), []string{"relay/bmc/L1"}, &out, clock.Real())
+			err := Run(context.Background(), alone(t, "relay", c.changes...), []string{"relay/bmc/L1"}, &out, clock.Real())
 			if len(c.want) == 0 {
 				if err != nil || out.String() != "relay/bmc/L1: same\n" {
 					t.Errorf("Run = %v, out %q; want the set the same", err, out.String())
@@ -125,7 +125,9 @@ func TestSetsShareSignals(t *testing.T) {
 		`{from: "noise(24.5, 0.5)"`, `{from: "noise(26.5, 0.5)"`)))
 	testkit.Must(t, err)
 	defer r.Close()
-	sets, err := setsOf(r)
+	ch, err := r.Checked()
+	testkit.Must(t, err)
+	sets, err := setsOf(r, ch)
 	testkit.Must(t, err)
 	i := slices.IndexFunc(sets, func(s set) bool { return s.name == "relay/bmc/L1" })
 	want := []Difference{{"platforms/relay/hardware.yaml", "/signals/chassis.inlet0/from", Outside}}
@@ -158,7 +160,7 @@ func TestRunMovedOnSample(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			var out strings.Builder
-			err := Run(context.Background(), machines.Crafted(t, c.changes...), []string{"counted/bmc/L1"}, &out, clock.Real())
+			err := Run(context.Background(), alone(t, "counted", c.changes...), []string{"counted/bmc/L1"}, &out, clock.Real())
 			if err != nil || out.String() != "counted/bmc/L1: same\n" {
 				t.Errorf("Run = %v, out %q; want the set the same", err, out.String())
 			}

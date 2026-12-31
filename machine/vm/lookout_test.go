@@ -150,6 +150,7 @@ func TestLookoutFindings(t *testing.T) {
 		}{
 			{"a kernel that starts", banner + wipe + "EFI stub: Booting Linux Kernel...\r\n", []finding{handover}},
 			{"what the firmware says before is no kernel's", banner + wipe, nil},
+			{"nor is a line after a colour", "\x1b[0m" + banner, nil},
 			{"nor is an empty line", wipe + " \r\n\r\n", nil},
 			{"a firmware that goes to its menu", banner + wipe + loading("0000", "Menu", menu) + starting("0000", "Menu", menu),
 				[]finding{refusal}},

@@ -66,7 +66,7 @@ func (s *Sim) newSEL(c SEL) error {
 		l.captured, l.places[r.ID()] = append(l.captured, &r), n // which the newest of one id has
 	}
 	for name, e := range g.Model.Entries {
-		if e.Event == nil {
+		if e.Event == nil || e.Templated() { // whose record is of the change that it is written from
 			continue
 		}
 		r, err := e.Event.Record()
@@ -148,6 +148,9 @@ const entryCreated = "ResourceEvent.1.0.ResourceCreated"
 
 // modelOf is what a says as a model states it.
 func (g *grown) modelOf(a AppendedEntry) platform.LogEntry {
+	if a.Of != nil {
+		return a.Of.LogEntry
+	}
 	if a.Record == nil {
 		return g.Model.Entries[a.Entry]
 	}
@@ -168,6 +171,12 @@ func (g *grown) record(a AppendedEntry) (sel.Record, bool) {
 	}
 	if g.sel == nil {
 		return sel.Record{}, false
+	}
+	if a.Of != nil {
+		if a.Of.record == nil {
+			return sel.Record{}, false
+		}
+		return *a.Of.record, true
 	}
 	r, ok := g.sel.events[a.Entry]
 	return r, ok
@@ -393,8 +402,8 @@ func (s *Sim) setsClock(ks []StoredValue) []StoredValue {
 // names, and how many of those captured.
 func (s *Sim) Unrecorded() (names []string, captured int) {
 	g := s.book.sel()
-	for name := range g.Model.Entries {
-		if _, ok := g.sel.events[name]; !ok {
+	for name, e := range g.Model.Entries {
+		if _, ok := g.sel.events[name]; !ok && (e.Event == nil || !e.Templated()) {
 			names = append(names, name)
 		}
 	}

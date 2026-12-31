@@ -149,11 +149,18 @@ func linksOf(n, name int) string {
 	return `{"links":[` + strings.TrimSuffix(strings.Repeat(l+",", n), ",") + `]}`
 }
 
-// An act of many links holds as many as a large node has, from outside and in the schedule, and no other act holds more for it.
-func TestLinksBounds(t *testing.T) {
+// inputsOf is a body that gives n inputs whose names are as long as given.
+func inputsOf(n, name int) string {
+	in := `{"signal":"` + strings.Repeat("s", name) + `","value":"25.125"}`
+	return `{"inputs":[` + strings.TrimSuffix(strings.Repeat(in+",", n), ",") + `]}`
+}
+
+// An act of many links or inputs holds as many as a large node has, from outside and in the schedule, and no other act holds
+// more for it.
+func TestListsBounds(t *testing.T) {
 	t.Parallel()
 	entry := func(act, body string) string { return `{"after":"1m","act":"` + act + `","body":` + body + `}` }
-	const links, add = "/admin/v1/machine/links", "/admin/v1/schedule/add"
+	const links, inputs, add = "/admin/v1/machine/links", "/admin/v1/machine/inputs", "/admin/v1/schedule/add"
 	long := `{"component":"` + strings.Repeat("g", 5<<10) + `"}`
 	for _, c := range []struct {
 		name, path, body string
@@ -162,6 +169,10 @@ func TestLinksBounds(t *testing.T) {
 		{"the most links", links, linksOf(256, 32), 204},
 		{"one more", links, linksOf(257, 1), 400},
 		{"names too long for the body", links, linksOf(256, 64), 413},
+		{"the most inputs", inputs, inputsOf(256, 24), 204},
+		{"one input more", inputs, inputsOf(257, 1), 400},
+		{"names of inputs too long for the body", inputs, inputsOf(256, 40), 413},
+		{"the most inputs in an entry", add, entry("machine-inputs", inputsOf(256, 24)), 200},
 		{"the most links in an entry", add, entry("machine-links", linksOf(256, 32)), 200},
 		{"one more in an entry", add, entry("machine-links", linksOf(257, 1)), 400},
 		{"names too long for the body, in an entry that holds them", add, entry("machine-links", linksOf(200, 64)), 400},

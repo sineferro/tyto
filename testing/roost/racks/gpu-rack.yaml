@@ -1,0 +1,11 @@
+# Four servers and two switches, cooled by air. Every value is invented.
+apiVersion: roost/v1
+kind: Rack
+from: invented
+size: [600, 2300, 1200]
+units: 48
+foot: 90                # from the floor to unit 1
+inset: 100              # from the rack's front to that of a machine
+slots:
+  "node-{1..4}": {platform: gpu-node, unit: 2}    # units 2, 10, 18 and 26: a node is 8 high
+  "leaf-{1..2}": {platform: leaf, unit: 40, faces: rear}

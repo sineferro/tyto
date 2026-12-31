@@ -1577,3 +1577,37 @@ func TestTakeBackendsConcurrent(t *testing.T) {
 		t.Errorf("no start runs, but the computer is on: orders %+v", b.Orders(t, 0))
 	}
 }
+
+// doomed is a backend that is told of a kill that waits.
+type doomed struct {
+	*machinetest.Backend
+	of chan uint64
+}
+
+func (d doomed) Doom(start uint64) { d.of <- start }
+
+func TestBackendDoomed(t *testing.T) {
+	m := build(t, rigOpts{state: standby(), hosts: none(machine.OSHonours)})
+	b := doomed{machinetest.NewBackend(), make(chan uint64, 8)}
+	attachTo(t, m, "host", b)
+	release := b.Stall()
+	defer release()
+	applied(t, m, hostOn)
+	b.Orders(t, 1)
+	applied(t, m, nmi, hostCycle(bmc, machine.HostReset))
+	if len(b.of) != 0 {
+		t.Error("told of a kill as a reset waits")
+	}
+	applied(t, m, hostOff, hostOn, hostOff)
+	for _, want := range []uint64{1, 2} { // the start in front of them is under way still
+		if len(b.of) == 0 {
+			t.Fatalf("not told of the kill of start %d as it waits", want)
+		}
+		if got := <-b.of; got != want {
+			t.Errorf("told of the kill of start %d, want %d", got, want)
+		}
+	}
+	release()
+	wantOrders(t, b.Backend, anOrder(backend.Start, 1), anOrder(backend.NMI, 1), resetOrder(backend.Reset, 1, 1),
+		resetOrder(backend.Kill, 1, 1), anOrder(backend.Start, 2), anOrder(backend.Kill, 2))
+}

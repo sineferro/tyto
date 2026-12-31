@@ -123,6 +123,9 @@ func (m *Core) realiseOwn(tx *txn, a Reset) Result {
 		return refused("ac-off")
 	}
 	m.booted(tx, controller)
+	if controller == m.keeper {
+		m.forgetVolatile(tx)
+	}
 	for _, part := range m.pl.flashes[controller] {
 		m.undergo(tx, part, string(ControllerReset))
 	}

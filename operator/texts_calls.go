@@ -73,7 +73,8 @@ var callTexts = map[string]callText{
 		group: groupClock, summary: "Schedule an act",
 		text: "Holds an act until an instant of the node's clock, and then makes it as if it were called. The act's " +
 			"body is checked now, but what only the node can judge is judged when the act is made: one that is refused " +
-			"then is listed as failed. An act that is due at once is made before this call answers.",
+			"then is listed as failed. An act that is due at once is made before this call answers. A `level` closes the " +
+			"connections of the requests that wait for the node's clock, where the call itself waits for them.",
 		example: `{"after":"10m","act":"protocol-faults-add","body":{"kind":"reset","count":1}}`,
 		refuses: []string{"bad-body", "no-act", "too-late", "schedule-full", "host-vm-clock", "bmc-emulator-clock"},
 		means: map[string]string{"bad-body": "The body is not of this call's form, or the one that it holds is not " +
@@ -175,8 +176,10 @@ var callTexts = map[string]callText{
 	"machine-ac-cycle": {
 		group: groupMachine, summary: "Cut the AC of a computer and bring it back",
 		text: "Takes the AC of a computer away and brings it back in one instant. The controllers boot and sessions " +
-			"end. A computer that was on starts again, and one that was off stays off. Firmware that waits for an AC " +
-			"cycle becomes active. A feed that is cut stays so, and the parts that it alone feeds go through nothing.",
+			"end. The computer starts again if it was on, and stays off if it was off. The other computers of the " +
+			"machine have the same AC and go off, and stay so unless the hardware file has them start with it. " +
+			"Firmware that waits for an AC cycle becomes active. A feed that is cut stays so, and the parts " +
+			"that it alone feeds go through nothing.",
 		example: `{"computer":"host"}`, refuses: []string{"bad-body", "invalid"},
 	},
 
@@ -284,8 +287,68 @@ var callTexts = map[string]callText{
 	"machine-condition": {
 		group: groupParts, summary: "Set the health of a part",
 		text: "Gives a part a health, which stays until another is set or an event ends it that the hardware file " +
-			"names. A part that is critical counts as unhealthy where the power of a computer depends on it.",
+			"names. Where the hardware file has alarms that give a health for the part, it then has the worst of this one and " +
+			"those that the alarms give, and a computer that has such alarms takes one too. A part that is critical " +
+			"counts as unhealthy where the power of a computer depends on it.",
 		example: `{"component":"gpu1","health":"critical"}`, refuses: []string{"bad-body", "invalid"},
+	},
+	"alarms": {
+		group: groupAlarms, summary: "List the alarms of the machine",
+		text: "Lists each alarm of the platform and each that an operator set: what it waits for, what it does, whether it " +
+			"is on, and for each key of the machine that it fits whether it stands. Each limit of a signal is there too, as " +
+			"`gpu1.temp0.upper-critical`: it is the alarm that the sensor declares of itself, and is always on. All of it is " +
+			"of one instant.",
+	},
+	"alarm": {
+		group: groupAlarms, summary: "Read one alarm",
+		text:   "Gives one alarm as `alarms` has it. A name that no alarm has is answered with 404.",
+		params: map[string]string{"name": "The name of the alarm."},
+	},
+	"alarms-set": {
+		group: groupAlarms, summary: "Set an alarm",
+		text: "Adds an alarm, or puts another in the place of the one of its name, one of the platform's too, in the form of " +
+			"`alarms` in a hardware file. Where what it waits for is there already it stands at once, or once that has " +
+			"lasted for the time given. It stays through a reset of a controller and in a snapshot.",
+		example: `{"name":"gpu-warm","when":{"past":"gpu{i}.temp0.upper-critical"},"for":"30s",` +
+			`"health":{"of":"gpu{i}","is":"warning"},"log":[{"in":"events"}]}`,
+		refuses: []string{"bad-body", "invalid", "alarm-needed", "alarms-full", "bmc-emulated-simulated"},
+		means: map[string]string{"invalid": "The machine cannot have the alarm: `at` says where in it, and `why`. " +
+			"The name of a limit is no alarm's."},
+	},
+	"alarms-clear": {
+		group: groupAlarms, summary: "Take back an alarm that was set",
+		text: "Takes away an alarm that an operator set. One of the platform's goes back to what the platform has, and " +
+			"nothing happens where it is that already. What it gave a health or a property goes back, and no log says that " +
+			"it is over.",
+		example: `{"name":"gpu-warm"}`, refuses: []string{"bad-body", "invalid", "alarm-needed", "bmc-emulated-simulated"},
+		means: map[string]string{"invalid": "The machine has no such alarm, or it is a limit of a signal, which `why` says."},
+	},
+	"alarms-enable": {
+		group: groupAlarms, summary: "Turn an alarm on or off, or all of them",
+		text: "Has an alarm tell nothing, or tell again: no health, no log, no event, no record over IPMI and no property. " +
+			"What a limit does to the machine itself, such as a throttle, goes on. One that stands as it is turned off goes " +
+			"back as by `alarms-clear`, and one whose cause is there as it is turned on is as one set then.",
+		example: `{"all":true,"enabled":false}`, refuses: []string{"bad-body", "invalid", "bmc-emulated-simulated"},
+		means: map[string]string{"invalid": "The machine has no such alarm, or it is a limit of a signal, which `why` says."},
+	},
+	"limits-set": {
+		group: groupAlarms, summary: "Change the number of a limit",
+		text: "Gives a limit of a signal another number, or the limits of one side another hysteresis, as a client of the " +
+			"controller does by Redfish or IPMI. That is the threshold by which the sensor tells: its health, its state over " +
+			"IPMI, the alarms that wait for it, and the numbers that both show. The reading is judged by it at once. What the " +
+			"limit does to the machine, such as a throttle or a protection, stays by the number of the hardware file. It is " +
+			"kept until `limits-clear`, a factory reset or, where the hardware file says so, a reset of the controller.",
+		example: `{"signal":"gpu1.temp0","limit":"upper-critical","number":"85"}`,
+		refuses: []string{"bad-body", "invalid", "limit-order", "limit-range", "bmc-emulated-simulated"},
+		means: map[string]string{"invalid": "The signal has no such limit, or that is no number that a limit may have. No call " +
+			"makes a limit."},
+	},
+	"limits-clear": {
+		group: groupAlarms, summary: "Give a limit its first number back",
+		text: "Gives a limit, or a hysteresis, the number that the hardware file or the capture has, and without `limit` all " +
+			"those of the signal. The reading is judged at once. Nothing happens where none was changed.",
+		example: `{"signal":"gpu1.temp0"}`, refuses: []string{"bad-body", "invalid", "limit-order", "bmc-emulated-simulated"},
+		means: map[string]string{"invalid": "The signal has no such limit."},
 	},
 	"machine-firmware": {
 		group: groupParts, summary: "Set a firmware version of a part",
@@ -332,10 +395,21 @@ var callTexts = map[string]callText{
 	"machine-input": {
 		group: groupParts, summary: "Set an input of the machine",
 		text: "Gives an input signal the value that something outside the machine has it at, such as the air that " +
-			"comes in. This is no fault. A hold, a freeze or an offset of the signal stands over it.",
+			"comes in. Without a value it takes back what was given: the signal reads what the hardware file has it at, and " +
+			"a flow is again what the machine's own fans move. This is no fault. A hold, a freeze or an offset of the " +
+			"signal stands over it.",
 		example: `{"signal":"psu1.load0","value":"450"}`, refuses: []string{"bad-body", "invalid"},
 		means: map[string]string{"invalid": "The machine has no such signal, or it is no input, or it cannot have " +
 			"that value."},
+	},
+	"machine-inputs": {
+		group: groupParts, summary: "Set many inputs at once",
+		text: "Gives up to 256 input signals their values, or takes them back, in one instant, each as " +
+			"`machine-input` does. When one of them is refused, none is set.",
+		example: `{"inputs":[{"signal":"chassis.inlet","value":"27.5"},{"signal":"chassis.airflow"}]}`,
+		refuses: []string{"bad-body", "invalid"},
+		means: map[string]string{"invalid": "The machine has no such signal, or it is no input, or it cannot have " +
+			"that value, or a signal is named twice."},
 	},
 
 	// Host.
@@ -641,10 +715,17 @@ var reasonTexts = map[string]reasonText{
 	"bad-body": {400, "The body is not of this call's form, or a value in it is out of its range."},
 	"bad-request": {400, "The call is refused for a cause that has no word of its own, such as a value that is " +
 		"out of its range."},
-	"invalid":          {400, "The machine does not have what the call names, or it cannot have the value given."},
-	"no-controller":    {400, "The node has no such controller."},
-	"contradicted":     {400, "Two texts are given for what is one number."},
-	"baseline-frozen":  {409, "A computer has booted, or the call was made before, and `again` was not given."},
+	"invalid":         {400, "The machine does not have what the call names, or it cannot have the value given."},
+	"no-controller":   {400, "The node has no such controller."},
+	"contradicted":    {400, "Two texts are given for what is one number."},
+	"baseline-frozen": {409, "A computer has booted, or the call was made before, and `again` was not given."},
+	"alarm-needed": {409, "Another alarm that was set waits for the health " +
+		"that this one gives, and for no other. Clear that one first."},
+	"alarms-full": {409, "The machine has 256 alarms, or those that were set would wait for over 16384 keys in all."},
+	"limit-order": {409, "The limits of the signal would be out of order, such as a caution past a critical one, or their " +
+		"hysteresis as wide as the lower and the upper ones are apart."},
+	"limit-range": {409, "The record that the sensor has over IPMI cannot hold the number, or the hysteresis is so " +
+		"wide that no reading would be back."},
 	"too-many-numbers": {409, "The machine would hold more numbers than a snapshot can."},
 	"no-computer":      {400, "The node has no such computer."},
 	"call-not-taken": {400, "The controller does not take this call. Only the BMC does, and an apply can fail only " +

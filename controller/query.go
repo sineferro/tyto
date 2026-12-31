@@ -92,7 +92,9 @@ func (s *Sim) unreadQuery(ctx context.Context, r *Request) (Answer, bool) {
 		return Answer{}, false
 	}
 	if d := s.reads.Queries.AllAfter.V; d > 0 {
-		_ = clock.Wait(ctx, s.clk, d)
+		if !s.waits(ctx, r, d) {
+			return Answer{Unanswered: true}, true
+		}
 		if s.Down() {
 			return s.booting(r), true
 		}
@@ -111,6 +113,18 @@ func (s *Sim) unreadQuery(ctx context.Context, r *Request) (Answer, bool) {
 	}
 	a.Header = Dated(a.Header, s.Time(view))
 	return a, true
+}
+
+// waits waits d for r on the controller's clock, or less where ctx ends, and says whether r is still to be answered.
+func (s *Sim) waits(ctx context.Context, r *Request, d time.Duration) bool {
+	if r.Clocked == nil {
+		_ = clock.Wait(ctx, s.clk, d)
+		return true
+	}
+	both, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer context.AfterFunc(r.Clocked, cancel)()
+	return clock.Wait(both, s.clk, d) == nil || ctx.Err() != nil
 }
 
 // queryRefusal is the answer ref describes, or plain where it describes none.

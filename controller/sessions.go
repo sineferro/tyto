@@ -470,7 +470,7 @@ func (s *Sim) EndSessions(lost int) {
 }
 
 // SessionCollection is the session collection the capture src holds: the one its root names, as
-// rfbody.NamedSessions judges it, else the standard one.
+// redfish.NamedSessions judges it, else the standard one.
 func SessionCollection(src Recorded) string {
 	for _, p := range []string{"/redfish/v1", "/redfish/v1/"} {
 		root, ok := src.Captured(p)
@@ -708,7 +708,7 @@ func (s *Sim) serveSessions(r *Request, c credentials) (Answer, bool, principal)
 	case r.Method == http.MethodGet:
 		body := sessionBody(found, t.rules.Session, s.sessions)
 		return Answer{Status: http.StatusOK, Header: s.dated(s.src.Head(), now), Body: body}, true, p
-	case found.user != p.user && p.role != administrator:
+	case found.user != p.user && !s.mayEnd(p.role, r.Path):
 		return s.form(t.rules.Forbidden, r.Path, now), true, p
 	}
 	t.remove(found)

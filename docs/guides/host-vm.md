@@ -330,9 +330,9 @@ than edit them. The [reference](../reference/cli.md) has the flags.
 
 A virtual media slot a client inserts into is fetched by the node, from the address the client gave, and attached as a read-only
 USB device: a CD for an ISO 9660 volume, a USB disk otherwise. Four are held at once. The fetch is bounded: `http` and `https`
-only, at most three redirects, a login in the address, or in a redirect, refused, an image of at most 16 GiB, thirty seconds
-without a byte, thirty minutes in all. [bounds.md](../bounds.md) has them all. The insert answers at once, as it does without a
-host.
+only, at most three redirects, none to an address with a login, which the insert refuses too, an image of at most 16 GiB, thirty
+seconds without a byte, thirty minutes in all. [bounds.md](../bounds.md) has them all. The insert answers at once, as it does
+without a host.
 
 A boot that asks for a CD or a USB disk while an image is still on its way waits for the fetches, up to a minute. One that asks
 for anything else goes on at once. See [cables and virtual media](serve.md#cables-and-virtual-media).
@@ -378,7 +378,7 @@ more layers:
 - The journeys run a guest of tyto's own in a real QEMU. `make journeys` needs `TYTO_TEST_QEMU` to name the program,
   with `qemu-system-aarch64` beside it, and refuses to start while the host's one-minute load is above its CPU count
   (`TYTO_TEST_ANY_LOAD=1` runs anyway). It builds the guest from a pinned kernel that `scripts/guest-kernel.sh` fetches
-  into a cache, runs the host tests of `node/e2e`, then the journey scenarios on that host.
+  into a cache, runs the host tests of `node/e2e` and the guest's own boot test, then the journey scenarios on that host.
 - `make scenarios HOST=vm` runs the journey scenarios (`host-provision`, `host-run`) of a roost, `ROOST=<dir>`, on VM
   hosts. A scenario that needs an act the node refuses, or a machine with no host, no drive or a console on the second port,
   is `n/a`; see [scenarios.md](scenarios.md).

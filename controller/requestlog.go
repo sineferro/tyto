@@ -28,7 +28,7 @@ func (s *Sim) Taken(r *Request, status int) {
 	s.table.finish(s.table.arrive(r, presented(r.Header).kind), status, false)
 }
 
-// Log is the log of the requests over Redfish, oldest first: those answered, in the order they arrived.
+// Log is the log of the requests over Redfish, oldest first: those answered or given up, in the order they arrived.
 func (s *Sim) Log() []LogEntry {
 	if s.table == nil {
 		return nil

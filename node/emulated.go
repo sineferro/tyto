@@ -24,6 +24,7 @@ import (
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node/blueprint"
 	"github.com/sineferro/tyto/node/board"
+	"github.com/sineferro/tyto/nodeapi/bodies"
 	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/view/fault"
 	"github.com/sineferro/tyto/view/https"
@@ -77,6 +78,7 @@ type emulatedBMC struct {
 	n      *Node
 	id     answerer.ID
 	recipe *platform.Recipe
+	level  string // that the recipe was chosen for
 	// other tells the addresses made up for this one's ports from those of the first one, 0 for that one.
 	other atomic.Uint32
 }
@@ -241,6 +243,9 @@ func Emulates(id answerer.ID, at string, r *platform.Recipe) error {
 	if id != answerer.BMC && len(r.I2C) > 0 {
 		return &emulated.RecipeError{At: at + "/i2c", Why: "parts that tyto plays on the BMC's board alone"}
 	}
+	if id != answerer.BMC && len(r.ADC) > 0 {
+		return &emulated.RecipeError{At: at + "/adc", Why: "analog inputs that tyto plays on the BMC's board alone"}
+	}
 	return emulated.Playable(at, r)
 }
 
@@ -259,7 +264,17 @@ func (n *Node) openController(id answerer.ID, e *EmulatedBMC, recipe *platform.R
 	if err != nil {
 		return nil, errors.Join(ErrEmulated, err)
 	}
-	return &emulatedBMC{Controller: c, n: n, id: id, recipe: recipe}, nil
+	return &emulatedBMC{Controller: c, n: n, id: id, recipe: recipe, level: n.model.pl.Bundle.Controllers[string(id)]}, nil
+}
+
+// emulates is what the node's emulated controllers run, the BMC first.
+func (n *Node) emulates() (out []bodies.Emulated) {
+	for _, id := range []answerer.ID{answerer.BMC, hmcID} {
+		if e := n.emulatedOf(id); e != nil {
+			out = append(out, bodies.Emulated{Controller: string(id), Image: e.Image(), Level: e.level, Emulator: e.Version()})
+		}
+	}
+	return out
 }
 
 // board is the node as the emulated controller id on it knows it.

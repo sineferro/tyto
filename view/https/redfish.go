@@ -266,15 +266,15 @@ type connection struct {
 }
 
 // answer serves the connection's requests in turn. Anything it cannot frame closes the connection unanswered,
-// including a client speaking plain HTTP, whose bytes fail the handshake; but a body a controller would stream that
-// declares no length is answered 411 first. Reads from the client run under a wall-time socket guard, so a client that
-// stalls cannot hold its connection; the guard is lifted while the controller answers, which may take as long as the
-// node clock says. One guard covers the handshake and the first request, head and body; the one armed for the next
-// head is set once the controller has answered. Writes run under the same guard, renewed for each part of an answer,
-// so a client that stops reading cannot hold an answer, or what it holds, for long; once a move or a restore waits for
-// the answer, the rest of it has one guard in all, so a client that reads slowly cannot hold that either. A panic is
-// recovered here, and crashed called, before the connection closes, so whoever supervises the listener hears of it
-// before the client does.
+// including a client speaking plain HTTP, whose bytes fail the handshake; but a chunked write, and a body a
+// controller would stream that declares no length, is answered 411 first. Reads from the client run under a wall-time
+// socket guard, so a client that stalls cannot hold its connection; the guard is lifted while the controller answers,
+// which may take as long as the node clock says. One guard covers the handshake and the first request, head and body;
+// the one armed for the next head is set once the controller has answered. Writes run under the same guard, renewed
+// for each part of an answer, so a client that stops reading cannot hold an answer, or what it holds, for long; once
+// a move or a restore waits for the answer, the rest of it has one guard in all, so a client that reads slowly cannot
+// hold that either. A panic is recovered here, and crashed called, before the connection closes, so whoever
+// supervises the listener hears of it before the client does.
 func (cn *connection) answer(ctx context.Context, crashed func()) {
 	defer cn.conn.Close()
 	defer func() {
@@ -296,7 +296,7 @@ func (cn *connection) answer(ctx context.Context, crashed func()) {
 		if req != nil {
 			limit, streamed = streams(cn.c, req)
 		}
-		if streamed && (errors.Is(err, wire.ErrTransferEncoding) || err == nil && req.Length < 0) {
+		if unsized(req, err) || streamed && err == nil && req.Length < 0 {
 			cn.end(lengthRequired(cn.conn, cn.guard), true)
 			return
 		}
@@ -322,6 +322,9 @@ func (cn *connection) answer(ctx context.Context, crashed func()) {
 				return
 			}
 		} else {
+			if tell := continuer(cn.conn, req, cn.guard); tell != nil {
+				tell()
+			}
 			if body, err = bounded.Read(req.Body, maxBody); err != nil || cn.conn.SetReadDeadline(time.Time{}) != nil {
 				return
 			}
@@ -620,7 +623,7 @@ func (cn *connection) respond(ctx context.Context, r *controller.Request) error 
 		closing(head)
 	}
 	parts := append([][]byte{a.Body}, a.Parts...)
-	if r.Method == http.MethodHead {
+	if r.Method == http.MethodHead || controller.EndsAtHead(a.Status) {
 		parts = nil
 	}
 	if f.Kind == Truncate || f.Kind == Hang {
@@ -788,12 +791,14 @@ func coded(a controller.Answer) controller.Answer {
 }
 
 // framed is the answer framed by its body's own length: the Content-Length the head holds, in its place, or one at
-// the end of a head that holds none. A head's other framing is dropped, and a second Content-Length with it.
+// the end of a head that holds none. An answer that its status ends at its head keeps the length that the head holds, or
+// none. A head's other framing is dropped, and a second Content-Length with it.
 func framed(a controller.Answer) *wire.Response {
 	n := len(a.Body)
 	for _, p := range a.Parts {
 		n += len(p)
 	}
+	ends := controller.EndsAtHead(a.Status)
 	length := wire.Header{Name: "Content-Length", Value: strconv.Itoa(n)}
 	headers := make([]wire.Header, 0, len(a.Header)+1)
 	set := false
@@ -802,14 +807,17 @@ func framed(a controller.Answer) *wire.Response {
 		case strings.EqualFold(h.Name, "Transfer-Encoding"):
 		case strings.EqualFold(h.Name, "Content-Length"):
 			if !set {
-				headers = append(headers, wire.Header{Name: h.Name, Value: length.Value})
+				if !ends { // else it tells of a body not sent, as a 304 does of the one the client holds
+					h = wire.Header{Name: h.Name, Value: length.Value}
+				}
+				headers = append(headers, h)
 				set = true
 			}
 		default:
 			headers = append(headers, h)
 		}
 	}
-	if !set {
+	if !set && !ends {
 		headers = append(headers, length)
 	}
 	return &wire.Response{Status: a.Status, Reason: http.StatusText(a.Status), Headers: headers}

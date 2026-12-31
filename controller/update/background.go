@@ -62,8 +62,9 @@ func (r *Runner) untilStopped(ctx context.Context, quit context.CancelFunc) {
 }
 
 // arrived goes on with f once its fetch has ended, in the controller's turn at writes: with the image of digest sum, or with
-// err. Its Task is made already, so what refuses the image ends that one, in the transfer.
+// err. Its Task is made already, so what refuses the image, or by now any update, ends that one, in the transfer.
 func (r *Runner) arrived(f *flight, sum Digest, named map[Slot]bool, err error) {
+	messages, stopped := r.c.Stops()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.flying[f.run] != f {
@@ -75,6 +76,10 @@ func (r *Runner) arrived(f *flight, sum Digest, named map[Slot]bool, err error) 
 			end.Task = &TransferFailed
 		}
 		r.refuse(f, end)
+		return
+	}
+	if stopped {
+		r.refuse(f, Refusal{Task: &TaskEnd{Phase: PhaseTransfer, Messages: messages}})
 		return
 	}
 	j := r.Judge(sum, named)

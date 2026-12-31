@@ -370,6 +370,8 @@ func orderRows() []orderRow {
 		byOperator("an input", machine.SetInput{Quantity: "gpu1.load", Text: "5"}, nil, []flaw{
 			malformed("of no input", func(a *machine.SetInput) { a.Quantity = "gpu1.temp" }),
 			malformed("at no number", func(a *machine.SetInput) { a.Text = "none" })}),
+		byOperator("many inputs", machine.SetInputs{Inputs: []machine.SetInput{{Quantity: "gpu1.load", Text: "5"}}}, nil, []flaw{
+			malformed("of none", func(a *machine.SetInputs) { a.Inputs = nil })}),
 		byOperator("a link", machine.Link{Component: "gpu1", Width: 8}, nil, []flaw{
 			malformed("of a part with none", func(a *machine.Link) { a.Component = "psu1" }),
 			malformed("too wide", func(a *machine.Link) { a.Width = 17 })}, gone("of a part that is out")),

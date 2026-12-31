@@ -16,9 +16,10 @@
 //
 // With -untagged-only TAG only the tests that the build without the tag declares and the build with it does not are run,
 // each package's by name, and a package with none is left out: the tests of the release build, which a run with the tag
-// cannot reach. With -race-needs-go only the packages whose test binary holds a go statement of the module's own non-test
-// code are run, and each whose path ends in /e2e must be named by -also or -skip: an end-to-end test builds most of the
-// module whatever it is about, so its go statements say nothing. -also keeps a package that has none. -skip leaves a
+// cannot reach. With -race-needs-go only the packages whose own tests start a goroutine, or whose test binary holds non-test
+// code of the module that does, by a go statement or a call as of a WaitGroup's Go, are run, and each whose path ends in /e2e
+// must be named by -also or -skip: an end-to-end test builds most of the module whatever it is about, so the goroutines of
+// that say nothing. -also keeps a package that has none. -skip leaves a
 // package out of any run.
 // These narrow the run before any part is cut, so the parts still cover what is left exactly once.
 //

@@ -237,12 +237,18 @@ func TestParseGates(t *testing.T) {
 		}
 		faults := repoSuites(t, "telemetry.txt")["FAULT"]
 		if !slices.Equal(faults.IDs, []string{"T-FAULT-001", "T-FAULT-004", "T-FAULT-005", "T-FAULT-006", "T-FAULT-007",
-			"T-FAULT-008", "T-FAULT-009", "T-FAULT-010", "T-FAULT-011", "T-FAULT-002", "T-FAULT-003"}) ||
+			"T-FAULT-008", "T-FAULT-009", "T-FAULT-010", "T-FAULT-011", "T-FAULT-002", "T-FAULT-003", "T-FAULT-012",
+			"T-FAULT-013", "T-FAULT-014", "T-FAULT-015", "T-FAULT-016"}) ||
 			!slices.Equal(faults.Cases["T-FAULT-002"], []string{"fault-absent", "fault-condition", "fault-freeze", "fault-hold",
 				"fault-link", "fault-links", "fault-range"}) ||
-			!slices.Equal(faults.Cases["T-FAULT-003"], []string{"fault-misseat"}) {
+			!slices.Equal(faults.Cases["T-FAULT-003"], []string{"fault-misseat"}) ||
+			!slices.Equal(faults.Cases["T-FAULT-012"], []string{"limit-throttle"}) ||
+			!slices.Equal(faults.Cases["T-FAULT-013"], []string{"heat-throttle"}) ||
+			!slices.Equal(faults.Cases["T-FAULT-014"], []string{"heat-coolant"}) ||
+			!slices.Equal(faults.Cases["T-FAULT-015"], []string{"alarm-set"}) ||
+			!slices.Equal(faults.Cases["T-FAULT-016"], []string{"threshold-changed"}) {
 			t.Errorf("FAULT = %+v, want T-FAULT-001 and T-FAULT-004 to T-FAULT-011 in Go, and "+
-				"T-FAULT-002 and T-FAULT-003 carried by the fault scenarios", faults)
+				"T-FAULT-002, T-FAULT-003 and T-FAULT-012 to T-FAULT-016 carried by scenarios", faults)
 		}
 		events := repoSuites(t, "telemetry.txt")["EVENT"]
 		if !slices.Equal(events.IDs, []string{"T-EVENT-001", "T-EVENT-002", "T-EVENT-003", "T-EVENT-004", "T-EVENT-006",
@@ -306,10 +312,10 @@ func TestParseGates(t *testing.T) {
 			"T-HOST-030", "T-HOST-036", "T-HOST-041", "T-HOST-044", "T-HOST-045", "T-HOST-046", "T-HOST-048", "T-HOST-052",
 			"T-HOST-053", "T-HOST-054", "T-HOST-080", "T-HOST-081", "T-HOST-082", "T-HOST-086",
 			"T-HOST-098", "T-HOST-099", "T-HOST-100", "T-HOST-102", "T-HOST-106", "T-HOST-117",
-			"T-HOST-120"}
-		if h := vm["HOST"]; len(vm) != 1 || !slices.Equal(h.IDs, ids) || !slices.Equal(h.Dirs, []string{"./node/e2e"}) ||
-			len(h.Cases) != 0 {
-			t.Errorf("suites %+v, want HOST alone, of %v in ./node/e2e, with no case lines", vm, ids)
+			"T-HOST-120", "T-HOST-122"}
+		dirs = []string{"./node/e2e", "./testing/guest"}
+		if h := vm["HOST"]; len(vm) != 1 || !slices.Equal(h.IDs, ids) || !slices.Equal(h.Dirs, dirs) || len(h.Cases) != 0 {
+			t.Errorf("suites %+v, want HOST alone, of %v in %v, with no case lines", vm, ids, dirs)
 		}
 	})
 	t.Run("the repository's emulated controller gates files parse", func(t *testing.T) {
@@ -324,7 +330,7 @@ func TestParseGates(t *testing.T) {
 		want := ids("T-EMUC", 3, 4, 5, 6, 7, 8, 9, 11, 12, 14, 15, 17, 20, 23, 25, 26, 28, 29, 33, 34, 44, 45, 46, 51, 54,
 			56, 57, 62, 63, 65, 66, 67, 68, 70, 71, 90, 91, 92, 93, 94, 104, 105, 107, 108, 121, 132, 150, 151, 152, 153,
 			154, 155, 156, 157, 158, 159, 163, 164, 165, 166, 169, 180, 181, 182, 183, 184, 185, 186, 187, 188,
-			189, 190, 196, 197, 198, 200, 203, 204, 16)
+			189, 190, 196, 197, 198, 200, 203, 204, 207, 208, 16)
 		dirs := []string{"./emulated", "./emulated/cpld", "./emulated/ffs", "./emulated/probe", "./internal/command", "./machine",
 			"./node"}
 		cases := map[string][]string{"T-EMUC-016": {"connection-faults"}}
@@ -340,7 +346,7 @@ func TestParseGates(t *testing.T) {
 			"SDK-POWER":    {ids("T-EMUC", 21, 22, 24, 50, 52, 191), []string{"./node"}},
 			"SDK-FLASH":    {ids("T-EMUC", 30, 31, 32, 40, 41, 42, 43), []string{"./node"}},
 			"SDK-ESPI":     {ids("T-EMUC", 205, 206), []string{"./node"}},
-			"CATALINA":     {ids("T-EMUC", 27, 36, 55, 58, 122), []string{"./node"}},
+			"CATALINA":     {ids("T-EMUC", 27, 36, 55, 58, 122, 209), []string{"./node"}},
 			"ROMULUS":      {ids("T-EMUC", 101, 102, 103), []string{"./node"}},
 			"GB200NVL":     {ids("T-EMUC", 130), []string{"./node"}},
 			"CPLD":         {ids("T-EMUC", 168), []string{"./node"}},

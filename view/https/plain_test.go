@@ -62,6 +62,15 @@ func TestServeStream(t *testing.T) {
 		if strings.Contains(got, "/d") {
 			t.Errorf("a request after Connection: close was answered: %q", got)
 		}
+		got = serve(t, "POST /b HTTP/1.1\r\nExpect: 100-continue\r\nConnection: close\r\n"+
+			"Content-Length: 2\r\n\r\nhi")
+		if !strings.HasPrefix(got, "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 ") {
+			t.Errorf("a client that waits to send its body is answered %q, want 100 Continue and then the answer", got)
+		}
+		got = serve(t, "PATCH /b HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\nGET /a HTTP/1.1\r\n\r\n")
+		if !strings.HasPrefix(got, "HTTP/1.1 411 Length Required\r\n") || strings.Count(got, "HTTP/1.1") != 1 {
+			t.Errorf("a chunked write is answered %q, want 411 and the end of the stream", got)
+		}
 		for name, sent := range map[string]string{
 			"bytes that are no request": "\x16\x03garbage\r\n\r\n",
 			"no answer":                 "GET /gone HTTP/1.1\r\n\r\n",
@@ -93,4 +102,13 @@ func TestServeStream(t *testing.T) {
 			}
 		})
 	})
+}
+
+// As TestNoBodyPastTheHead, over a stream.
+func TestStreamNoBodyPastTheHead(t *testing.T) {
+	var got strings.Builder
+	streamAnswer(&got, http.MethodGet, controller.Answer{Status: http.StatusNotModified, Body: []byte(`{"error":1}`)})
+	if want := "HTTP/1.1 304 Not Modified\r\n\r\n"; got.String() != want {
+		t.Errorf("the stream holds %q, want %q", got.String(), want)
+	}
 }

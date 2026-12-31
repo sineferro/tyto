@@ -44,6 +44,7 @@ Reads are `GET` and take no body:
 | `machine/identity` | the numbers of the hardware that can be changed, those of its parts and those that a Redfish resource shows and no part has ([below](#change-the-numbers-of-the-hardware); a modelled node only) |
 | `machine/structure` | what the machine is made of, with its state at the same instant ([below](#read-the-structure-of-the-machine); a modelled node only) |
 | `machine/presentation` | how it is shown: the PCI functions a computer's operating system finds, and the places of Redfish and the sensors of IPMI that show each key; and the numbers of its hardware beside [those that it started with](#what-is-not-as-it-was-at-first) (the same) |
+| `alarms`, `alarms/gpu-hot` | the alarms of the machine, or one of them: what it waits for and does, whether it is on, and for each part whether it stands ([below](#set-an-alarm); a modelled node only) |
 | `controller/clocks` | what each simulated controller's own clock shows: `[{"controller": "bmc", "now": ...}]`, or `[{"controller": "bmc", "reason": "absent"}]` for any controller, an emulated one too, that is [out](#replace-the-bmc); the node's is `clock` (a modelled node only) |
 | `protocol/faults` | the faults in force |
 | `schedule` | the node's schedule: `{"now", "entries": [...], "dropped"}` (below) |
@@ -94,7 +95,7 @@ a JSON object.
 | `machine-button-hold` | `{"computer": "host"}`: turns a computer that is off on; one that runs, off at once | 204 | modelled |
 | `machine-reset-button` | `{"computer": "host"}`: resets a computer that runs, as its reset button does; nothing happens to one that is changing its power, or to one that is off unless its hardware says that a reset turns it on | 204 | modelled |
 | `machine-nmi-button` | `{"computer": "host"}`: sends the computer an NMI, as its NMI button does | 204 | modelled |
-| `machine-ac-cycle` | `{"computer": "host"}` | 204 | modelled |
+| `machine-ac-cycle` | `{"computer": "host"}`: takes the machine's AC and returns it; the computer starts again if it was on, and [any other one goes down](#lose-the-ac) | 204 | modelled |
 | `machine-ac-loss` | `{"feed": "feed-a"}` | 204 | modelled |
 | `machine-ac-restore` | `{"feed": "feed-a"}` | 204 | modelled |
 | `machine-reseat` | `{"component": ...}`: with what it carries; a [BMC](#replace-the-bmc) boots again. The devices of all of a guest's [slots that name it](serve.md#slots-with-one-part) go out together and come in together | 204 | modelled |
@@ -105,7 +106,8 @@ a JSON object.
 | `machine-choose` | `{"component", "choice", "slot", "value"}`: sets a [choice][roost: roost.md#hardwareyaml] of a part, one that is out too: `pending` stages the value for the resets that realise it, from the first of them, or drops what is staged where it is the active one; `active` sets it at once, which a computer that runs meets at its next start | 204 | modelled, a part the hardware file gives choices (400 for another) |
 | `machine-install` | `{"computer": "host", "images": [{"component": "disk", "firmware": "os", "version": "3.0"}, ...]}`: an [image that installs the computer](#install-an-image-on-a-computer) has arrived, and sets these versions | 204 | modelled, a computer the hardware file gives [`install`][roost: roost.md#hardwareyaml], with firmware that its controller flashes, one at least of the part that `install` names, none twice (400 otherwise); 409 while the computer is changing its power or in a reset (`transition`), while an image is being installed (`install`), where a rule of its hardware keeps it from the reset or the start (`conflict`), with no AC (`ac-off`), and for a part that is `absent`, `dark` or being flashed (`applying`) |
 | `machine-hold` | `{"signal": ..., "value": "36.25"}`: a plain number, or for a signal the hardware file fixes in exponent form one such as `"2.5e-9"` too | 204 | modelled |
-| `machine-input` | `{"signal": ..., "value": "3100.5"}`: the value a signal with `input` takes from outside the machine, a plain number | 204 | modelled, a signal the hardware file gives `input` (400 for another) |
+| `machine-input` | `{"signal": ..., "value": "3100.5"}`: the value a signal with `input` takes from outside the machine, a plain number. Without `value` it takes back the one that was given, and nothing where none was: the signal reads its `from` again, and [a flow](#a-machine-that-heats-itself) is the machine's own | 204 | modelled, a signal the hardware file gives `input` (400 for another) |
+| `machine-inputs` | `{"inputs": [{"signal": "chassis.inlet", "value": "27.5"}, {"signal": "chassis.airflow"}, ...]}`: what `machine-input` does, to at most 256 signals at one instant, so that no step sees half of it; one that is refused leaves them all as they were | 204 | modelled, inputs, none named twice (400) |
 | `machine-release` | `{"signal": ...}`: ends a hold or a freeze, else an offset | 204 | modelled |
 | `machine-freeze` | `{"signal": ...}`: holds it at its last reading | 204 | modelled |
 | `machine-offset` | `{"signal": ..., "by": "-4.5"}`: adds to each reading the model gives it | 204 | modelled |
@@ -116,6 +118,11 @@ a JSON object.
 | `machine-links` | `{"links": [{"component": ..., "width": 4}, {"computer": "host", "port": "eth0", "up": true}, ...]}`: what `machine-link` does, to at most 256 links at one instant, in any order: a port that it puts up makes room for one that it takes down; one that is refused leaves them all as they were | 204 | modelled, parts that are in (409 where one is out), none named twice (400) |
 | `machine-cable` | `{"computer": "host", "port": "eth0", "out": true}`: pulls the network cable out of a port, `false` puts it back; it stays out through power-offs, resets, a loss of AC and a move to another level, and a computer has at most 64 out | 204 | modelled, a port the system's `EthernetInterfaces` name by `Id` (400 for another); a controller with `network-links` shows its interface's `LinkStatus` as `LinkDown` meanwhile |
 | `machine-condition` | `{"component": ..., "health": "critical"}`; `"warning"`; `"ok"` ends it | 204 | modelled |
+| `alarms-set` | `{"name": ..., "when": ..., "health": ...}`: adds an alarm, or puts another in the place of the one of its name ([below](#set-an-alarm)) | 204 | modelled, a simulated BMC |
+| `alarms-clear` | `{"name": ...}`: takes away an alarm that was set, and gives one of the platform's back as it was | 204 | modelled, a simulated BMC |
+| `alarms-enable` | `{"name": ..., "enabled": false}`; `{"all": true, "enabled": true}` | 204 | modelled, a simulated BMC |
+| `limits-set` | `{"signal": ..., "limit": "upper-critical", "number": "85"}`: gives a limit another number, or by `upper-hysteresis` and `lower-hysteresis` the limits of a side another hysteresis ([below](#change-a-limit)) | 204 | modelled, a simulated BMC, a limit that the signal has (400 for another); 409 where the limits would be out of order (`limit-order`), or the number is beyond what the sensor can tell over IPMI, or a hysteresis so wide that no reading would be back (`limit-range`) |
+| `limits-clear` | `{"signal": ..., "limit": ...}`: gives the first number back, and without `limit` all those of the signal | 204 | as `limits-set` |
 | `machine-os` | `{"computer": "host", "response": "honours"}`; `"ignores"`; `"delays"` with `"delay": "5s"` | 204 | modelled |
 | `machine-console-write` | `{"computer": "host", "text": "login: "}`: the host writes it to its serial console | 204 | modelled, a host that runs (409 for one that is off, starting or in a reset, and for one that runs in a virtual machine, whose guest has the console) |
 | `machine-console` | `{"computer": "host"}`: the host reads what was typed to its serial console, which no later read gives; empty for a host in a virtual machine, whose guest reads it | 200, `{"text": "..."}`, with the bytes as `base64` too where they are not UTF-8 | modelled |
@@ -146,7 +153,8 @@ let go of its device at a width of 0, and sees no other width. An offset set und
 `machine-release` ends the hold; a second release ends the offset. An offset
 the signal's range cannot take, such as one that could drive it past the largest number it can be written as, from the
 value it was given where it is an input given one, is refused 400, and so is one written with a leading zero or as `-0`,
-and any of a signal that the hardware file fixes in exponent form.
+and any of a signal that the hardware file fixes in exponent form, or that goes on from what it last read, as a `counter` and a
+`hysteresis` do.
 
 A computer has a serial console: the bytes its host writes to it, and the bytes typed to the host. With no host behind
 it, you are the host. The console keeps the last 64 KiB written, through the host's power, its resets, a loss of AC and a
@@ -193,6 +201,8 @@ nothing. What may be a secret is left out of the answers:
 - **The value of a setting** (`<computer>.staged.<name>` and `<computer>.setting.<name>`), which can be a password, **and the
   address of an attached image** (`<computer>.media.<slot>`), which can have one in it. The key is there, with the `validity`
   `withheld`, in GraphQL too. In the `desync` block of `status` its `truth` and `belief` are null.
+- **What an alarm says of such a value**: the text that it waits for (`is`), the `value` at which it stands and the message of its
+  log entry in GraphQL, and in the state all that was set for an alarm (`a:<name>`). That an alarm stands, and since when, is told.
 - **The value of a pin** in `status`, which is null: with `--replay-writes=pin` a client can have written it.
 
 ## Worked examples
@@ -422,7 +432,9 @@ controllers go dark with them. While the AC is lost the BMC answers nothing at a
 write or a login included, and every session ends. `machine-ac-restore` brings the AC back; the computers stay off, unless the
 hardware file has one start with the AC, and each controller boots as after its reset, for the boot its platform's wiring gives
 (30 seconds where it gives none), so advance the clock past it before the next read. Log in again: the sessions from before the
-loss are gone. `machine-ac-cycle` is a loss and a return in one instant: the controllers lose their sessions and boot. A write
+loss are gone. `machine-ac-cycle` is a loss and a return in one instant: the controllers lose their sessions and boot. The
+computer that it names starts again if it was on. The computers of a machine have the same AC, so every other one loses its power
+too, and stays off as after any loss, unless the hardware file has it start with the AC. A write
 under way when the AC changes lands before the change, and one still waiting is dropped; only a read already under way may be
 answered across it.
 
@@ -787,6 +799,97 @@ events are numbered within a life, which a move to another level or a restart af
 not the one you had: the node was started anew, and counts its lives and its events from the start. A node given a
 `--seed` has the same one in every run, so leave the flag out where you need to tell.
 
+A signal with [limits][roost: roost.md#limits] has the number of each at `q:gpu1.temp0.upper-critical`, and the key
+`l:gpu1.temp0.upper-critical` while it is past that one. What passes a limit, a hold, a tick or a value given from outside, gives
+the key in the same instant, with the instant and the reading that passed it, and a higher one after it changes nothing. The key goes once the
+reading is back by more than the hysteresis: that change alone has `"gone": true` and a `value`, the reading that is back, but none
+where the signal reads nothing any more, as with its part pulled. Try it with `machine-hold` and `machine-release`, or freeze
+the signal past its limit.
+
+Some firmware does not notice that a hot part was pulled. Where the hardware file names its signals in
+[`keptReadings`][roost: roost.md#hardwareyaml], they keep their reading, the limits that it is past and the health that this gives
+until the part is there again or the AC is lost, and a hold given meanwhile shows only then.
+
+- **A signal may go by it**, as a GPU that draws less while it is too hot. It does so from the next second on.
+- **A limit may turn a computer off**, at the end of the second in which it is passed, whatever guards its power-off. It then
+  stays off once the reading is back, and one that is turned on before is off again a second later.
+- **Where an [alarm](#alarms) gives a part a health**, `gpu1.condition` is what `machine-condition` set, `gpu1.health` is the worst of
+  that and what the alarms give, and `gpu1.health-rollup` the worst of it and the parts that it carries, as
+  `host.health-rollup` is for the parts of a computer and `node.health-rollup` for all. A part that is out counts in none.
+
+A capture may show a health that the limits and alarms do not give, and starts all the same. One that is worse stands as a cause of its own:
+it is the `condition` of a part or a computer, which `machine-condition` can end, while a rollup or the sensor of a signal with
+limits is never better than it as long as the node runs. In place of one that is better, the node serves what they give. The
+status lists each such health among the [divergences](serve.md#read-the-runs-validity) as `captured-health`, with the row that
+shows it and the alarm. One that alarms which are off would give is no cause of its own: the node serves the health without it, and the
+status says so. A sensor that is shown past a limit with a reading that is back by less than the hysteresis is no
+difference: the node starts past that limit.
+
+These are rules that the hardware file states. Alone they are no model of heat: nothing cools because a GPU draws less. A
+platform whose hardware file has a block `physics` has such a model, as the next section says.
+
+#### A machine that heats itself
+
+Where the platform has physics, a machine works out what its parts draw, how fast its fans turn, how much air and coolant passes
+and how warm each part gets, and the signals that the block names read that. Each second of the node's clock is one step, whether
+anybody reads or not, so ten minutes come to the same by `clock-advance` as by waiting.
+
+The test roost's platform `gpu-node` is a server that does so, with a layout and numbers that are made up. Its scenario
+`heat-throttle` gives the GPUs work by `machine-inputs` of `gpu1.load` and the like, warms the air at `chassis.inlet` so that
+the fans turn faster, takes `fan1` out and lets hot air to the inlet, until a GPU passes its limit and draws less. `heat-coolant`
+lets the coolant of the platform `liquid-tray` fall away. Both
+run as [run-scenarios.md](run-scenarios.md) says, and are a place to start from.
+
+- **It starts with the readings of the capture**, and they stand until something that the physics go by changes: a load, an inlet, a
+  part, the power. Noise that a signal draws for itself is no such change. From then on the temperatures go on from those captured,
+  and the watts, the flows and the speeds are what the model comes to. What no capture shows starts as it is at rest.
+  A capture of a machine at work shows no load, so its parts fall idle then: have each load of the hardware file start `from` what
+  gives the captured watts, which `tyto roost check` names.
+- **What a second goes by is what the one before left**: a load that you give shows in the watts two ticks later at the most, and a
+  cap that a limit sets, or a fan's speed, does from the next second on.
+- **A flow that nobody gave is the fans' affair.** Once `machine-input` has given the air or a coolant a flow, that one passes,
+  and it stays given, over a snapshot too, until a `machine-input` of the signal without a `value` takes it back. To clog an
+  inlet, give a low flow. A coolant that nothing in the machine moves passes what its signal starts at.
+- **Fans go by a curve where the hardware file has one**, as [`table`][roost: roost.md#curves] of the hottest GPU on `gpu-node`:
+  they speed up as it warms, draw more by the cube of their speed, and come to rest with it within some minutes. They wait until it
+  is 2 degrees cooler before they slow down. While a part that they go by is out, or its sensor has no reading, they turn as fast
+  as they can. Hold the sensor at a low number instead and you have one that lies: the fans believe it, and the part gets hot.
+- **A server takes a cap from outside** where its hardware file has an input for it, `chassis.gpu-cap` on `gpu-node`: what each of its
+  GPUs may draw, in W. A GPU obeys the lesser of that and what its own limit leaves it when it is hot. `machine-input` of the signal
+  without a `value` lifts it.
+- **A sink or a cold plate gets fouled** by `machine-input` of the signal that the hardware file names for it, `gpu1.foul` on
+  `gpu-node` and `liquid-tray`. The number multiplies what keeps the heat in the part: 1 is clean, 2 is twice that, and less than 1 is
+  clean too.
+- **A signal that you hold reads what you hold it at**, for the limits too, and the metal goes on beneath. Let go, it reads what the
+  part has come to. A cap, a speed or an inlet that you hold does act on the metal. A freeze is such a hold: `chassis.airflow` frozen
+  while nobody has given it a flow is held at the 0 that it reads, and no air passes. An offset of it does nothing until it is given
+  one.
+- **What the metal goes by is held to what makes sense, and the signal reads on as given**: a load, a speed or how far a coolant is
+  open to 0 to 1, a `foul` to 1 at the least, a cap to 0 W at the least, and a temperature to -273.15 to 1000 C. So a load given in
+  percent is all of the load. `roost check` tells of a number in the hardware file that is probably in the wrong unit.
+- **A fan or a supply is out** when it is removed or its `machine-condition` is `critical`. A health that a limit gives it ends
+  nothing. A fan that hangs on that supply alone, by `power.graph` of the hardware file, or sits in it, by its `board`, stands
+  until the supply is mended or replaced.
+- **What comes of missing supplies is for limits of the hardware file**: those left share the draw, whatever they are rated for. On
+  `gpu-node` one over its rating makes the health of the host `Warning`, and with none left the host goes off. The BMC answers on,
+  as only the feeds can take its power.
+- **A limit that lowers a cap does so while it stands**, and the part draws all again two seconds after it is over. A sensor reads less
+  as soon as its part draws less, so how long a hot part stays throttled, and how often it is again, goes by the hysteresis of the
+  limit, which is the hardware file's. A GPU of `gpu-node` with a clean sink stays throttled until its air is cooler; with a sink
+  fouled by 1.5 or more and the right air it is throttled again and again, a minute or so apart, with an entry in the log each time.
+- **Without AC** the fans stand and the parts cool, with their sensors unread. A reset of a controller, a level move and a restore
+  leave every part as warm as it was. A part that was removed comes back as warm as the air at the inlet, and so does a new one that
+  `machine-replace` puts in its place. One that is only seated again keeps its heat.
+  A new part is clean, whatever its `foul` was given.
+- **A machine that is off tells what crosses its edge**: `machine` and its changes go on giving what the device, its coolant and its
+  feeds tell, such as `chassis.draw`, `chassis.exhaust` and the heat into each coolant. That is 0 W drawn without AC. With AC and the
+  host off it is what the hardware file has the parts, fans and supplies draw that do not hang on the host, 0 W where it has none.
+  What is warm gives its heat away until it is as cool as what passes it. Over Redfish and IPMI a sensor without power shows what the
+  platform has it show, and every other signal without power has a `validity` here.
+- **The status says what is made up**: numbers of the block that nobody measured or published are listed as `physics of the parts`
+  and the like, `provisional`, and seconds that ended with temperatures for which the equations are not meant are counted by the
+  divergence `physics-out-of-range`.
+
 A computer that the hardware file has run only while something holds, such as a card in one of its modes, has `host.halted`
 where that kept it from starting: the key that did, as `card.mode.active`. It has power and runs nothing until a reset or a
 power cycle finds that it holds. `host.halted` is `install` while an image is being installed on the computer. Other words may
@@ -922,14 +1025,30 @@ $ ask '{machine {component(name: "riser") {carries {component link {width} state
 {"data":{"machine":{"component":{"carries":[{"component":"card1","link":{"width":16},"state":[{"key":"f:card1.absent","value":"riser"}]},{"component":"card2","link":{"width":1},"state":[]}]}}},"extensions":{"life":0,"seq":5,"now":"2026-12-27T14:10:21.768637336Z"}}
 ```
 
+An alarm has the parts that it waits for, and each part of the machine, each computer and each signal has under `alarms` what waits
+for a key of its own, or worsens its health. A signal's own limits are there too. From there it goes on to what Redfish shows of it. This ran at
+`tyto serve --roost testing/roost --platform limits`, with one GPU too hot:
+
+```
+$ curl -s -H "$AUTH" -d '{"signal": "gpu1.temp0", "value": "95"}' $O/machine/hold
+$ ask '{machine {component(name: "gpu1") {alarms(standing: true) {alarm {name health} since value signal {signal}
+      log {path severity message}}}}}' | jq -c '.data.machine.component.alarms[]'
+{"alarm":{"name":"gpu-hot","health":"critical"},"since":"2026-12-31T15:32:00.017280998Z","value":"95","signal":{"signal":"gpu1.temp0"},"log":[{"path":"/redfish/v1/Systems/1/LogServices/Events/Entries/1","severity":"Critical","message":"Sensor 'gpu1.temp0' reading of 95 (Cel) is above the 90 upper critical threshold."},{"path":"/redfish/v1/Managers/1/LogServices/Own/Entries/1","severity":"Critical","message":"GPU1 is too hot. Reading=95.000000 Threshold=90.000000."}]}
+{"alarm":{"name":"gpu1.temp0.upper-critical","health":null},"since":"2026-12-31T15:32:00.017280998Z","value":"95","signal":{"signal":"gpu1.temp0"},"log":[]}
+```
+
 - **State** is asked for by key, at the machine or at what owns the keys: `state(keys: ["host.power"])`, or all of it without
   `keys`. A key that the machine does not hold, or that is another owner's, is left out of the list. The `width` of a link is that
   of the structure; what it runs at is in the state, at `<part>.link-width`.
 - **One answer is of one instant**, the one in `extensions`. Follow the changes from its `seq`, as from that of `machine`.
+- **Alarms** are at `alarms`, and one at `alarm(name:)`. `standing: true` leaves those that stand. Each of its `parts` has the
+  `key`, what it `worsens` the health of, whether it `stands` and `since` when, or the instant at which it is `due`, its `redfish`, the properties that the alarm sets,
+  and its `log`, the entries that the logs still hold. An entry that a log dropped is not there, and neither is any of a BMC that
+  runs from its firmware image.
 - **The limits**: 16 operations and fragments in all, fields within fields at most 16 deep, and 30000 parts, keys and places,
   each counted as often as the question comes by it. Fields under many other names make each count for more. `components`,
-  `signals`, `redfish`, `ipmi` and `numbers` count all that they look through, whatever `kind`, `path`, `keys` or `changed`
-  leave. A question past a limit is refused whole, never answered in part.
+  `signals`, `redfish`, `ipmi`, `numbers` and `alarms` count all that they look through, whatever `kind`, `path`, `keys`, `changed`
+  or `standing` leave. A question past a limit is refused whole, never answered in part.
 - **A refusal** has `errors` with a message for people beside the `reason`, whatever its status:
   `{"reason":"too-deep","errors":[{"message":"..."}]}`. The type is `application/json`, or `application/graphql-response+json`
   for a client that accepts it and does not prefer the first.
@@ -989,10 +1108,117 @@ This is no fault, and none is listed: a fault stands over it. A hold or a freeze
 shows the value given last, and an offset is added to it; a value that with the offset would drive the signal past the
 largest number it can be written as is refused 400, as such an offset is. The value is the outside world's, so it outlasts a
 loss of AC, a power cycle, a controller's reset, a move to another level, and a reseat or a replacement of the part; while
-the part is out or without power the signal cannot be read, as any other. No act takes the value back: give the signal the
-number its `from` has. A snapshot holds the value, and a restore gives the one saved, or none where none was. `machine` lists
-it at `i:<signal>` as you wrote it, once one was given, so `310.50` after `310.5` is a change, and the signal is then written
+the part is out or without power the signal cannot be read, as any other. The act without a `value` takes back the
+one that was given, and the signal reads its `from` again from the next tick. A snapshot holds the value, and a restore gives
+the one saved, or none where none was. `machine` lists it at `i:<signal>` as you wrote it, once one was given and until it is
+taken back, so `310.50` after `310.5` is a change, and the signal is then written
 in two decimals. Scheduled, the act changes the value at an instant to come.
+
+### Change a limit
+
+A [limit][roost: roost.md#limits] has two numbers, which are one until somebody changes it: the metal's, which the hardware file or the
+capture has, and the controller's threshold. `limits-set` changes the threshold. These ran at
+`tyto serve --roost testing/roost --platform limits`:
+
+```
+$ curl -s -H "$AUTH" -d '{"signal": "gpu1.temp0", "value": "88"}' $O/machine/hold
+$ curl -s -H "$AUTH" -d '{"signal": "gpu1.temp0", "limit": "upper-critical", "number": "85"}' $O/limits/set
+$ curl -s -H "$AUTH" $O/alarms/gpu1.temp0.upper-critical
+{"name":"gpu1.temp0.upper-critical","when":{"past":"gpu1.temp0.upper-critical"},"enabled":true,"of":"sensor",
+ "limit":{"number":"85","hysteresis":"3","metal":"90"},"changed":true,
+ "parts":[{"key":"l:gpu1.temp0.upper-critical","owner":"gpu1","stands":true,"since":"...","value":"88"}]}
+$ curl -s -H "$AUTH" -d '{"signal": "gpu1.temp0"}' $O/limits/clear
+```
+
+- **What is told goes by the threshold**: the health of the sensor, its state over IPMI, the alarms that wait for the limit, and
+  the numbers that Redfish and IPMI show. The reading is judged at once, with entries as for any that passes a limit.
+- **What the limit does goes by the metal's number**: a throttle by `past(...)` and a protection by `turnsOff`. So no threshold
+  turns a protection off, and none takes the power.
+- **A client changes it too**, by a `PATCH` of `Thresholds` of a `Sensor` whose `Allow` has that, or of the older members of `Thermal`
+  and `Power`. The capture has to show the threshold, and the controller set has to name some capability. `null` takes a threshold out
+  until it is set again. `Sensor.ResetThresholdsToDefaults` gives the first numbers back where the capture has the action.
+- **The limits stay in order**: a caution past a critical one is refused, and so is a limit that the signal does not have.
+- **A number is one that the sensor can tell**: what its IPMI record cannot hold is refused, but for the number that the metal has,
+  and so is a changed hysteresis that no reading would be back by. A signal with no such record has a limit above zero over at zero
+  at the latest. Whatever form a number is given in, `085.50` say, each surface shows it as `85.5`.
+- **A hysteresis has a side**: a client may leave out its sign, and a changed one is shown below zero for the upper limits and above
+  for the lower ones, as DMTF's schema has it. It is a number always: `null` for one is refused, and 0 is none.
+- **It is kept** over a reset of the controller and a loss of AC, in a snapshot, and at another level that has the limit. A factory
+  reset gives the first numbers back. With `thresholds: {volatile: true}` in the hardware file a reset and a loss of AC do too. They
+  are the BMC's: a reset of another controller changes none.
+- **A reset that gives numbers back is not logged by itself**: what they change while the controller is down is as anything that
+  happens then, so a log's last word may be of an alarm that is over, or miss one that stands. Only a `log` with `standing: true`
+  tells again what stands once the controller is up.
+
+### Set an alarm
+
+`GET alarms` lists what the machine tells of itself and when, and `alarms/<name>` gives one alarm. These ran at
+`tyto serve --roost testing/roost --platform limits`, whose GPUs are critical past 90 degrees:
+
+```
+$ curl -s -H "$AUTH" $O/alarms/gpu-hot
+{"name":"gpu-hot","when":{"past":"gpu{i}.temp0.upper-critical"},"health":{"of":"gpu{i}","is":"critical"},
+ "log":[{"in":"events"},{"in":"own","entry":"hot","clear":"cool","standing":true}],"enabled":true,"of":"platform",
+ "parts":[{"key":"l:gpu1.temp0.upper-critical","owner":"gpu1","stands":false,"worsens":"gpu1"},
+          {"key":"l:gpu2.temp0.upper-critical","owner":"gpu2","stands":false,"worsens":"gpu2"}]}
+```
+
+`health` is as the alarm was written, with its holes. Each of the `parts` says at `worsens` whose health is worse while the alarm
+stands by that key.
+
+**A [limit][roost: roost.md#limits] is the alarm that a sensor declares**, and is in the list under its own name, with the number and
+the hysteresis that the reading is held to:
+
+```
+$ curl -s -H "$AUTH" $O/alarms/gpu1.temp0.upper-critical
+{"name":"gpu1.temp0.upper-critical","when":{"past":"gpu1.temp0.upper-critical"},"enabled":true,"of":"sensor",
+ "limit":{"number":"90","hysteresis":"3"},"parts":[{"key":"l:gpu1.temp0.upper-critical","owner":"gpu1","stands":false}]}
+```
+
+It is always on, also with `--alarms=off`: the sensor shows by it that it is past a threshold, in its health and over IPMI. `alarms` in
+the hardware file are what is told beyond that, by the health of a part, by logs and by properties. A sensor with no limit shows
+no health of its own. `alarms-set`, `alarms-clear` and `alarms-enable` refuse a limit, whose number [other acts change](#change-a-limit),
+and `{"all": true}` leaves it as it is.
+
+`alarms-set` takes the same form as the other alarms, which is that of the [hardware file][roost: roost.md#alarms]. This one makes a GPU `Warning` once
+it has been too hot for 30 seconds, in place of the platform's own:
+
+```
+$ curl -s -H "$AUTH" -d '{"name": "gpu-long-hot", "when": {"past": "gpu{i}.temp0.upper-critical"},
+    "for": "30s", "health": {"of": "gpu{i}", "is": "warning"}, "log": [{"in": "own", "entry": "hot"}]}' $O/alarms/set
+$ curl -s -H "$AUTH" -d '{"name": "gpu-hot", "enabled": false}' $O/alarms/enable
+$ curl -s -H "$AUTH" -d '{"signal": "gpu1.temp0", "value": "95"}' $O/machine/hold
+$ curl -s -H "$AUTH" -d '{"by": "30s"}' $O/clock/advance
+{"now":"2026-12-31T14:59:19.920924874Z","scale":1}
+$ curl -s -H "$AUTH" $O/alarms/gpu-long-hot
+{"name":"gpu-long-hot", ... "enabled":true,"of":"operator",
+ "parts":[{"key":"l:gpu1.temp0.upper-critical","owner":"gpu1","stands":true,"since":"2026-12-31T14:59:19.913366721Z","value":"95","worsens":"gpu1"},
+          {"key":"l:gpu2.temp0.upper-critical","owner":"gpu2","stands":false,"worsens":"gpu2"}]}
+```
+
+- **While the cause has not lasted long enough**, the part has the instant at which the alarm will stand as `due`. That is by the
+  node's clock, so on a clock that stands still it waits. One advance of 30 seconds and thirty of one come to the same.
+- **One that is set while its cause is there** acts at once, or after its `for`. The same alarm set again changes nothing, and one that
+  waits waits on.
+- **One of the platform's** can be changed, by setting another of its name, or turned off, and `alarms-clear` gives it back as it was.
+  It cannot be deleted.
+- **A name** is of letters, digits, `_` and `-`. `set`, `clear` and `enable` are refused, as those are the acts beside `alarms/<name>`.
+- **Turned off, an alarm tells nothing**: no health, no entry, no event, no record over IPMI and no property. Turned off while it
+  stands, what it gave goes back, the `kept-health` of a part too, and no log says that it is over. `{"all": true, "enabled": false}` does so to every alarm the machine
+  has, and `tyto serve --alarms=off` starts a node so. A snapshot does not hold the flag, only the alarms that somebody changed.
+  After a restore all others are on or off as the node was started, whatever they were in the node that the snapshot is of, and
+  what stood by one that is off is gone.
+- **What a limit does to the machine goes on**: a GPU that is too hot draws less, and past a limit that `turnsOff` a computer, that
+  goes off. A sensor shows its reading, and the health that its own limits give, as before.
+- **A property that an alarm sets** has to be in the capture, with a value of the same type, and nothing else of the platform may show
+  something there. It is Redfish's alone. Its path may be written with a slash at the end or without, whichever the capture has.
+- **A refusal says where in the alarm it is, and why**: `{"reason":"invalid","at":"/when/past","why":"a limit that no rule gives"}`.
+
+They are acts as all others: a [schedule entry](#schedule-an-act) and a scenario can make them, and a snapshot holds the alarms that
+were set, those that stand and those that wait. In a scenario braces are [placeholders](run-scenarios.md), so give a text with a hole
+as a value of `with`, as the test roost's `alarm-set` does. The [status](serve.md#read-the-runs-validity) lists each alarm that is
+not as the platform has it among its divergences, as `alarm`, and a node started with `--alarms=off` as `alarms-off`. A node whose BMC
+runs from its firmware image refuses the three acts with `bmc-emulated-simulated`: that firmware raises alarms of its own.
 
 ### Schedule an act
 
@@ -1023,18 +1249,19 @@ status, never the body, and `status` counts it as `scheduleFailed` in the run's 
 failed. `schedule-clear` with an id cancels a pending entry, and with `{"all": true}` every pending one; an entry that has
 fired or been cancelled is a 409, and an id the node does not know a 400.
 
-An entry may not be a `clock-advance`, a `schedule-add` or a `schedule-clear`, which would fire inside what fires them, nor, on
-a node that runs a host in a virtual machine, a `clock-scale`. An entry that is a `level` makes the move as the same call from
-outside does: it waits for the requests under way, and the operator's other acts and advances go on while it waits. The node
-fires one entry at a time, so an advance past an entry waiting behind that move waits for the move too, the clock standing at
-the entry's instant meanwhile: an advance answers once every entry it brought due has been made. An entry with a wait of `0s`
-has been made when its `schedule-add` answers, so a step after it sees what it did; it is made as any entry is, one at a time,
-so the add waits for an entry being made before it, and for its own act (a `level` for the requests under way, as the call from
-outside does). The most is 256 entries pending, each with the body its act may have from outside, and a
-wait of none to 720 hours that falls due within the year 9999; the 256 newest finished entries are kept, and `dropped` counts
-those given up. The schedule is the node's, not a life's: a restart after a crash or a move to another level leaves it as it
-is, a snapshot neither holds it nor changes it, and a `restore` leaves it alone. A node that is stopped fires nothing, one
-closed before it serves included.
+An entry may not be a `clock-advance`, a `schedule-add` or a `schedule-clear`, which would fire inside what fires them, nor,
+on a node that runs a host in a virtual machine, a `clock-scale`. An entry that is a `level` makes the move as the same call
+from outside does: it waits for the requests under way, and the operator's other acts and advances go on while it waits. But
+it ends those that wait on the node clock, which nothing may move while the advance that made it due waits for it: their
+connections are closed unanswered, those that a move or restore before it waits for too. The node fires one entry at a time,
+so an advance past an entry waiting behind that move waits for the move too, the clock standing at the entry's instant
+meanwhile: an advance answers once every entry it brought due has been made. An entry with a wait of `0s` has been made when
+its `schedule-add` answers, so a step after it sees what it did; it is made as any entry is, one at a time, so the add waits
+for an entry being made before it, and for its own act (a `level` for the requests under way, as the call from outside does).
+The most is 256 entries pending, each with the body its act may have from outside, and a wait of none to 720 hours that falls
+due within the year 9999; the 256 newest finished entries are kept, and `dropped` counts those given up. The schedule is the
+node's, not a life's: a restart after a crash or a move to another level leaves it as it is, a snapshot neither holds it nor
+changes it, and a `restore` leaves it alone. A node that is stopped fires nothing, one closed before it serves included.
 
 ### Take a snapshot at an instant
 
@@ -1284,6 +1511,10 @@ node's end ends the fetch, and the run is `abandoned`.
 A set that states `requires` takes an update only while what it states of the machine holds: the first that does not refuses the
 update in its form, before any of an image is read or fetched, and the run says no `by`.
 
+What is required, and a lockdown, are judged again once the image has been read or fetched. An update that one of them would
+refuse by then is refused as one that comes then is, and writes no slot. Where its task was answered before the fetch, that task
+ends in an exception, with the message of the refusal.
+
 The two calls below ran against `tyto serve --roost testing/roost --platform update`. This one has the image of that digest
 refused:
 
@@ -1459,6 +1690,33 @@ which lists them beside those of its own capture, less any a client deleted. A c
 drops them, and lists those captured again; the logs keep their entries over it.
 [bounds.md](../bounds.md#event-logs-and-the-event-service) gives the limits.
 
+#### Alarms
+
+An alarm of the [hardware file][roost: roost.md#alarms] waits for a limit of a signal to be passed or for a key of the machine,
+as `f:psu1.absent` for a supply that is out, and tells of it: by the health of a part, by entries in logs, with their events and
+their records over IPMI, and by properties that show another value meanwhile. It is judged as the machine changes, so it stands
+in the instant in which a part is pulled or a reading passes its limit, or once that has lasted `for` the time that it gives, by
+the node's clock. [Set an alarm](#set-an-alarm) has how to read them, set others and turn them off.
+
+The words of an entry are the log's, in the set of the controller. An entry is written from the change that appends it, with the
+signal, the reading and the limit where its message has a placeholder for them, and names the resource that it is of as its
+`Links.OriginOfCondition`, as its event does. An entry that names no origin has no such link, and its event names the entry.
+The entry of the system event log of IPMI can be worked out from the record of the sensor that reads the signal.
+
+- A reading that goes on past the limit appends nothing more, and a signal that lost its reading, as that of a part that is
+  pulled, appends nothing of having come back.
+- What is past a limit as the node starts appends nothing, and neither does a restore. A controller that comes up after a reset
+  appends again only the entries of alarms that its log is to tell as `standing` and that stand then, after those of its reset. A restore ends a boot
+  that was under way in the snapshot, so what stood then is told as the controller next comes up.
+- A snapshot holds such an entry in its own words, so it says the same whatever becomes of the alarm.
+- `controller-log` refuses one with 400, since an act has no reading to fill it with.
+- A log whose model has `unsent` sends no event, though the event service is there and its stream opens.
+- Where an alarm names a log and no entry, a standard message of DMTF stands in for words that nobody has recorded, and the
+  [status](serve.md#read-the-runs-validity) lists it as `alarm <name>`, `provisional`. A rule of limits whose numbers are invented is listed too, as `limit <name>`.
+
+A stated row whose source is `l:<signal>` shows the health that the limits of that signal give: OK, Warning past a caution, or
+Critical. Whether a part, a system or a chassis shows a health of it too is in the platform's rows alone.
+
 ### Writes of objects and arrays
 
 On a modelled node a PATCH of an object is one of its members, at any depth: each is judged and kept as if it were sent
@@ -1495,12 +1753,16 @@ value and takes a PATCH: the account service's `MinPasswordLength`, `MaxPassword
 accounts follow the written values from then on. A reset and a restore keep them, and a factory default returns to the
 captured ones. Where the family's privilege map says nothing of the two services, a write needs `ConfigureUsers` on the
 account service and `ConfigureManager` on the session service. The timeout `controller-session-timeout` sets wins over
-any a client wrote.
+any a client wrote. An account may end its own sessions; to end another's its role needs what the map says of a DELETE of a
+session, `ConfigureManager` where it says nothing.
 
 Accounts are numbered in the order they are made, those of the accounts file first. Where the BMC's family states
 [`accountsByName`][roost: roost.md#profiles-defaults-and-imagesprofile] an account's id is its user name instead, as in
 `/redfish/v1/AccountService/Accounts/admin`, and a rename over IPMI moves it. A name that makes no segment of a path is then
 refused, and a node given an account file with one does not start. A PATCH sets an account's `Password` alone.
+
+An account has an `ETag`, of what it reads as, unless the capture holds accounts and the first of them has none. A PATCH with an
+`If-Match` of another tag is refused where the family states a form for that.
 
 ### Queries
 
@@ -1523,8 +1785,9 @@ call in this order, and each step reads nothing the one before refused:
   `graphql` answers it with a reason where it is turned off.
 - **405**: The method is not one the path takes; the answer carries `Allow`.
 - **403**: The token may only read, and the call is the admin's alone.
-- **413**: The body is longer than the route reads: 4 KiB for an act, 16 KiB for `machine-links`, 1 MiB for `machine/identity`,
-  20 KiB for `schedule-add` and 32 KiB for `graphql`.
+- **413**: The body is longer than the route reads: 4 KiB for an act, 16 KiB for `machine-links`, `machine-inputs` and
+  `alarms-set`, 1 MiB for
+  `machine/identity`, 20 KiB for `schedule-add` and 32 KiB for `graphql`.
 - **400**: The request is refused: the body is not strict JSON of the act's shape (a name twice, an unknown or missing
   member, an empty string, `null`), a value is refused (`25h` to `clock/advance`), or the node does not know the name.
 - **409**: The node's state refuses a sound request.
@@ -1536,6 +1799,8 @@ The reasons a client can meet:
 |---|---|---|
 | `read-only` | 403 | The token [may only read](#a-token-that-may-only-read), and the call is the admin's alone |
 | `bad-body` | 400 | The body is not the act's shape, or a value in it is out of range or not a word the act knows |
+| `alarm-needed` | 409 | Another alarm that was set waits for the health that this one gives, and for no other. Clear that one first |
+| `alarms-full` | 409 | The machine has 256 alarms, or those that were set would wait for over 16384 of its keys in all |
 | `bad-request` | 400 | Refused, for a cause with no word of its own, such as a scale of the clock that it cannot run at |
 | `invalid` | 400 | The machine does not know the target of the act, or the argument is malformed |
 | `contradicted` | 400 | The numbers of a `machine-identity`, or the `serial` and the `resources` of a `machine-replace`, give one number two texts |
@@ -1559,6 +1824,8 @@ The reasons a client can meet:
 | `bundle-refused` | 400 | The bundle was refused as a level for the node |
 | `not-snapshot` | 400 | The body is not a snapshot this node could have saved |
 | `no-entry` | 400 | A clear names an id the node does not hold, or a target with no pin |
+| `limit-order` | 409 | The limits of the signal would be out of order, or their hysteresis as wide as the lower and the upper ones are apart |
+| `limit-range` | 409 | The record that the sensor has over IPMI cannot hold the number, or the hysteresis is so wide that no reading would be back from the limit |
 | `no-act` | 400 | The schedule takes no such act: it is none, the node does not hold it, or no entry may make it |
 | `too-late` | 400 | The entry would fall due over 720 hours ahead, or past the last instant the node's clock reaches |
 | `bad-question` | 400 | The question is no GraphQL, or asks for what the schema does not have |
@@ -1624,5 +1891,7 @@ A call that is refused changes nothing. A scenario's operator step may expect on
 [roost: keys.md]: https://github.com/sineferro/roost/blob/main/docs/reference/keys.md
 [roost: roost.md#imagesyaml]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#imagesyaml
 [roost: roost.md#hardwareyaml]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#hardwareyaml
+[roost: roost.md#curves]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#curves
+[roost: roost.md#limits]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#limits
 [roost: roost.md#pcicomputernameyaml]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#pcicomputernameyaml
 [roost: roost.md#profiles-defaults-and-imagesprofile]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#profiles-defaults-and-imagesprofile

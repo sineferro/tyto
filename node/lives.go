@@ -363,7 +363,6 @@ func (n *Node) leave(id string, sim *controller.Sim, durable bool) (h handed, ok
 	if durable {
 		crashPoint(n.index, "keeping")
 		h.kept = sim.Save()
-		h.kept.Sensors = nil // only memory holds them, which goes with the crash
 	}
 	crashPoint(n.index, "handing")
 	h.unmodelled, h.unlisted, h.dropped = sim.Unmodelled(), sim.Unlisted(), sim.Dropped()+len(sim.Log())

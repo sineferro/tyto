@@ -19,6 +19,7 @@ import (
 	"github.com/sineferro/libhootl/clock/clocktest"
 	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/qemu/devices/inband/inbandtest"
+	"github.com/sineferro/tyto/machine/backend"
 )
 
 func TestIPMIArgs(t *testing.T) {
@@ -167,6 +168,50 @@ func TestIPMIBridge(t *testing.T) {
 		g.Send(t, 0x31, ipmi.Request{NetFn: 6, Command: 1})
 		if id, got := g.next(t); id != 0x31 || got.Completion != 0 {
 			t.Errorf("the answer to 0x%02x after it: %+v", id, got)
+		}
+	})
+}
+
+// A connection that the program lets go of while it runs is said in the log, once. One that goes with the process is not.
+func TestIPMIDropped(t *testing.T) {
+	const said = "let go of the guest's IPMI interface"
+	dropped := func(t *testing.T, c fakeConf) (*rig, *VM, *fake) {
+		r := newRig(t)
+		cfg := r.config()
+		cfg.IPMI = &IPMI{Ask: func(context.Context, ipmi.Request) ipmi.Answer { return ipmi.Answer{} }}
+		v := r.openWith(cfg)
+		ln := r.listenIPMI()
+		r.configure(c)
+		f := r.start(v, 1)
+		conn, err := ln.AcceptUnix()
+		if err != nil {
+			t.Fatal(err)
+		}
+		conn.Close()
+		return r, v, f
+	}
+	for name, c := range map[string]fakeConf{"by a program that runs": {},
+		"by one that refuses to say how": {Refuse: "query-status"}} {
+		t.Run(name, func(t *testing.T) {
+			r, v, f := dropped(t, c)
+			r.log.Await(t, said)
+			if !f.Alive() {
+				t.Error("the process was ended")
+			}
+			v.Do(order(backend.Kill, 1))
+			v.settled(liveNone)
+			if n := strings.Count(r.log.String(), said); n != 1 {
+				t.Errorf("the log says it %d times: %q", n, r.log.String())
+			}
+		})
+	}
+	t.Run("by a program that is ending", func(t *testing.T) {
+		r, v, f := dropped(t, fakeConf{Hang: "query-status"})
+		f.Await("query-status")
+		f.Die()
+		v.settled(liveNone)
+		if log := r.log.String(); strings.Contains(log, said) {
+			t.Errorf("the log says %q", log)
 		}
 	})
 }

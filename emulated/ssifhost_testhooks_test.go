@@ -9,12 +9,15 @@ import (
 	"context"
 	"errors"
 	"net"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/testing/await"
 	"github.com/sineferro/roost/platform"
 )
@@ -250,13 +253,13 @@ func withSSIF() *platform.Recipe {
 }
 
 // askSSIF sends the request in the background and advances the clock where the host waits on it.
-func (r *rig) askSSIF(c *Controller, rq Request, bmc *ssifBMC) asked {
+func (r *rig) askSSIF(c *Controller, rq ipmi.Request, bmc *ssifBMC) asked {
 	r.t.Helper()
-	return r.overSSIF(bmc, func() (Reply, error) { return c.Ask(context.Background(), rq) })
+	return r.overSSIF(bmc, func() (ipmi.Answer, error) { return c.Ask(context.Background(), rq, false) })
 }
 
 // overSSIF runs ask in the background and drives the clock as askSSIF does.
-func (r *rig) overSSIF(bmc *ssifBMC, ask func() (Reply, error)) asked {
+func (r *rig) overSSIF(bmc *ssifBMC, ask func() (ipmi.Answer, error)) asked {
 	r.t.Helper()
 	done, out := make(chan struct{}), make(chan asked, 1)
 	go func() {
@@ -294,15 +297,15 @@ next:
 var pollWaits = []time.Duration{10 * time.Millisecond, 20 * time.Millisecond, 40 * time.Millisecond, 80 * time.Millisecond,
 	160 * time.Millisecond, 250 * time.Millisecond}
 
-func requestOf(data int) Request {
+func requestOf(data int) ipmi.Request {
 	d := make([]byte, data)
 	for i := range d {
 		d[i] = byte(i%200) + 3
 	}
-	return Request{NetFn: 6, Cmd: 0x51, Data: d}
+	return ipmi.Request{NetFn: 6, Command: 0x51, Data: d}
 }
 
-func bodyOf(rq Request) []byte { return append([]byte{rq.NetFn << 2, rq.Cmd}, rq.Data...) }
+func bodyOf(rq ipmi.Request) []byte { return append([]byte{rq.NetFn << 2, rq.Command}, rq.Data...) }
 
 func TestSSIF(t *testing.T) {
 	boot := func(t *testing.T) (*rig, *Controller, *ssifBMC) {
@@ -323,7 +326,7 @@ func TestSSIF(t *testing.T) {
 		bmc.set(func() { bmc.noRead = true })
 		for i := range 2 {
 			got := r.askSSIF(c, getDeviceID, bmc)
-			if !errors.Is(got.err, ErrNoSSIF) || got.reply.Code != CodeUnavailable {
+			if !errors.Is(got.err, ErrNoSSIF) || got.reply.Completion != CodeUnavailable {
 				t.Fatalf("request %d: %+v", i, got)
 			}
 		}
@@ -372,7 +375,7 @@ func TestSSIF(t *testing.T) {
 			return nil
 		})
 		got := r.askSSIF(c, getDeviceID, bmc)
-		if !errors.Is(got.err, ErrRestarted) || got.reply.Code != CodeUnavailable {
+		if !errors.Is(got.err, ErrRestarted) || got.reply.Completion != CodeUnavailable {
 			t.Errorf("the request the restart ended: %+v", got)
 		}
 		if n := len(bmc.requests()); n != 1 {
@@ -396,7 +399,7 @@ func TestSSIF(t *testing.T) {
 			before := len(bmc.requests())
 			got := r.askSSIF(c, rq, bmc)
 			want := echoed(bodyOf(rq))
-			if got.err != nil || got.reply.Code != 0 || !bytes.Equal(got.reply.Data, want[3:]) {
+			if got.err != nil || got.reply.Completion != 0 || !bytes.Equal(got.reply.Data, want[3:]) {
 				t.Fatalf("request of %d, answer of %d: %+v", size.data+2, size.answer+3, got)
 			}
 			if reqs := bmc.requests(); len(reqs) != before+1 || !bytes.Equal(reqs[before], bodyOf(rq)) {
@@ -436,7 +439,7 @@ func TestSSIF(t *testing.T) {
 			warm(t, r, c, bmc)
 			bmc.set(func() { bmc.overlong = true })
 			got := r.askSSIF(c, requestOf(2), bmc)
-			if !errors.Is(got.err, ErrBadAnswer) || got.reply.Code != CodeFailed {
+			if !errors.Is(got.err, ErrBadAnswer) || got.reply.Completion != CodeFailed {
 				t.Fatalf("a request answered with an overlong block: %+v", got)
 			}
 			if n := len(bmc.requests()); n != 2 { // and the first
@@ -454,7 +457,7 @@ func TestSSIF(t *testing.T) {
 			warm(t, r, c, bmc)
 			bmc.set(func() { bmc.dead = true })
 			got := r.askSSIF(c, requestOf(2), bmc)
-			if !errors.Is(got.err, ErrStalled) || got.reply.Code != CodeTimeout {
+			if !errors.Is(got.err, ErrStalled) || got.reply.Completion != CodeTimeout {
 				t.Fatalf("a request no one answered: %+v", got)
 			}
 			await.Within(t, bmc.hostGone, "the end of the connection at the limit")
@@ -465,9 +468,8 @@ func TestSSIF(t *testing.T) {
 				r, c, bmc := boot(t)
 				warm(t, r, c, bmc)
 				bmc.set(func() { bmc.dead = true })
-				rq := requestOf(2)
-				rq.Once = once
-				if got := r.askSSIF(c, rq, bmc); !errors.Is(got.err, ErrStalled) {
+				ask := func() (ipmi.Answer, error) { return c.Ask(context.Background(), requestOf(2), once) }
+				if got := r.overSSIF(bmc, ask); !errors.Is(got.err, ErrStalled) {
 					t.Errorf("once %t: %+v", once, got)
 				}
 				if n := len(bmc.requests()) - 1; n != times {
@@ -476,4 +478,41 @@ func TestSSIF(t *testing.T) {
 			}
 		})
 	})
+}
+
+// countedCtx counts the functions that wait for its end. Its Done is its own, or package context would look past it.
+type countedCtx struct {
+	context.Context
+	done    chan struct{}
+	waiting atomic.Int64
+}
+
+func (c *countedCtx) Done() <-chan struct{} { return c.done }
+
+func (c *countedCtx) AfterFunc(func()) func() bool {
+	c.waiting.Add(1)
+	return sync.OnceValue(func() bool { c.waiting.Add(-1); return true })
+}
+
+// A connection that the host closed is not kept until the run ends: a firmware that answers nothing has the host dial again and
+// again.
+func TestSSIFLetsGoOfClosedConnections(t *testing.T) {
+	r := newRig(t)
+	if err := os.MkdirAll(r.dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	playSSIF(t, r, echoed)
+	c := &Controller{cfg: Config{Directory: r.dir, Recipe: &platform.Recipe{SSIF: &platform.RecipeSSIF{Address: ssifAddr}}}}
+	ctx := &countedCtx{Context: t.Context(), done: make(chan struct{})}
+	conn, err := c.newSSIFHost(&run{ctx: ctx}).Dial(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := ctx.waiting.Load(); n != 1 {
+		t.Fatalf("the end of the run closes %d connections, want the open one", n)
+	}
+	conn.Close()
+	if n := ctx.waiting.Load(); n != 0 {
+		t.Errorf("the run holds %d closed connections, want none", n)
+	}
 }

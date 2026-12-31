@@ -69,6 +69,25 @@ func TestLadderClimbs(t *testing.T) {
 			t.Errorf("10m from the fall: %s, want up", st.State)
 		}
 	})
+	t.Run("a step that ended before the one above it is passed at that one's fall", func(t *testing.T) {
+		s, clk, _ := laddered(&platform.Ladder{
+			Slow:     &platform.LadderStep{When: within(1, time.Hour), Delay: time.Second, For: dur(10 * time.Minute)},
+			Refusing: &platform.LadderStep{When: within(1, 10*time.Second)},
+			Silent:   &platform.LadderStep{When: within(1, time.Minute)}}, "s")
+		for range 4 {
+			s.Answered(true)
+		}
+		clk.Advance(time.Minute - 1)
+		if st := s.Status(); st.State != life.Silent {
+			t.Fatalf("the refusing window past and the silent one not: %s, want silent", st.State)
+		}
+		clk.Advance(1)
+		fell := epoch.Add(time.Minute)
+		if st := s.Status(); st.State != life.Slow || !st.Since.Equal(fell) || !st.Until.Equal(fell.Add(10*time.Minute)) {
+			t.Errorf("the silent window past: %s from %v to %v, want slow from the fall for its 10m", st.State,
+				st.Since.Sub(epoch), st.Until.Sub(epoch))
+		}
+	})
 }
 
 func TestLadderDraws(t *testing.T) {

@@ -12,16 +12,17 @@ import (
 	"github.com/sineferro/tyto/nodeapi/bodies"
 )
 
-// living is the node's model and the number of the life it is of.
-func (n *Node) living() (*model, int) {
+// living is the node's model and the life it is of.
+func (n *Node) living() (*model, *life) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	return n.model, n.life.number
+	return n.model, n.life
 }
 
 // machineState is the machine's state, for the operator.
 func (n *Node) machineState() bodies.MachineState {
-	return n.stateOf(n.living())
+	mo, life := n.living()
+	return n.stateOf(mo, life.number)
 }
 
 // stateOf is the state of the machine of mo, which is of the life numbered so, at one instant.
@@ -37,7 +38,7 @@ func toldOf(in machine.Compared) []bodies.MachineValue {
 	var state []bodies.MachineValue
 	for _, c := range in.State() {
 		if !machine.IsMark(c.Key) {
-			state = append(state, valueOf(c))
+			state = append(state, valueOf(c, in.Crosses(c.Key)))
 		}
 	}
 	return state
@@ -49,7 +50,7 @@ func (n *Node) machineChanges(after uint64) bodies.MachineChanges {
 	in := mo.m.View()
 	batches, _, kept := mo.m.Events(after)
 	out := pageOf(batches, after)
-	out.Now, out.Life, out.Whole = in.Now(), life, out.Whole && kept && after <= in.Seq()
+	out.Now, out.Life, out.Whole = in.Now(), life.number, out.Whole && kept && after <= in.Seq()
 	out.StructureDigest, out.PresentationDigest = n.digestsOf(mo)
 	return out
 }
@@ -81,19 +82,21 @@ func toldAfter(batches []machine.Batch, after uint64) []bodies.MachineChange {
 		for _, e := range b.Events {
 			if e.Seq > after && !machine.IsMark(e.Key) {
 				changes = append(changes,
-					bodies.MachineChange{Seq: e.Seq, At: b.At, MachineValue: valueOf(e.Change), Gone: e.Gone})
+					bodies.MachineChange{Seq: e.Seq, At: b.At, MachineValue: valueOf(e.Change, b.Crosses[e.Key]), Gone: e.Gone})
 			}
 		}
 	}
 	return changes
 }
 
-func valueOf(c machine.Change) bodies.MachineValue {
+// valueOf is what the operator is told of c, of which crosses is what crosses the edge of the machine by it.
+func valueOf(c machine.Change, crosses string) bodies.MachineValue {
 	v := bodies.MachineValue{Key: c.Key.String()}
 	switch {
-	case c.Gone:
-	case c.Value.Validity == machine.Valid:
+	case c.Value.Validity == machine.Valid: // of a key that is gone too, where its change tells one
 		v.Value = &c.Value.Text
+	case crosses != "":
+		v.Value = &crosses
 	default:
 		v.Validity = string(c.Value.Validity)
 	}

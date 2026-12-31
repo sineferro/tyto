@@ -43,7 +43,7 @@ func Real(t *testing.T, of Tyto) {
 		{"the client reads its answers", of.contract},
 		{"behaves", func(t *testing.T) { Behaves(t, func(t *testing.T) Rig { return on(t, "riser") }) }},
 		{"takes a value from outside", func(t *testing.T) {
-			TakesInput(t, on(t, "levels", "--bundle", "b1", "--roost", InputRoost(t, of.Program, of.Roost)), Input)
+			TakesInputs(t, on(t, "levels", "--bundle", "b1", "--roost", InputRoost(t, of.Program, of.Roost)), Input, InletInput)
 		}},
 		{"tells a reader less", of.reader},
 		{"takes a choice", func(t *testing.T) {
@@ -63,6 +63,7 @@ func Real(t *testing.T, of Tyto) {
 		{"takes a condition", func(t *testing.T) {
 			TakesCondition(t, on(t, ConditionPlatform, "--roost", ConditionRoost(t, of.Program, of.Roost)), Detector)
 		}},
+		{"takes alarms", func(t *testing.T) { TakesAlarms(t, on(t, AlarmPlatform), Alarm) }},
 		{"moves to another level", func(t *testing.T) { MovesLevel(t, on(t, "levels", "--bundle", "b1"), "b2") }},
 		{"restores behind a request", of.restore},
 		{"takes feeds", func(t *testing.T) {

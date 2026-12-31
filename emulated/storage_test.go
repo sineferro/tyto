@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -92,6 +93,38 @@ func TestStorage(t *testing.T) {
 			// half, which a file system that allocates in units of 2 MiB keeps within, and a piece written in full does not
 			if st.Blocks*512 > int64(len(large))/2 {
 				t.Errorf("%d bytes are allocated for a piece of %d that is nearly all zeros", st.Blocks*512, len(large))
+			}
+		})
+		t.Run("a piece from the middle of an image with holes is whole, whatever block its data lies in", func(t *testing.T) {
+			const block, from, size = 64 * kib, 100, 40 * 64 * kib
+			at := map[int64]string{10: "before", 5*block - 3: "across a block", 20 * block: "at a block", size - 2: "zz"}
+			dir := t.TempDir()
+			image := sparse(t, size, at)
+			rec := &platform.Recipe{Storage: []platform.RecipeStorage{
+				{As: platform.StorageFlash, Size: kib},
+				{As: platform.StorageEMMC, Size: 2 * size, Pieces: []platform.RecipePiece{{At: 512, From: from}}},
+			}}
+			if err := build(dir, image, rec, nil); err != nil {
+				t.Fatalf("build: %v", err)
+			}
+			want := make([]byte, 2*size)
+			copy(want[512:], readFile(t, image)[from:])
+			if got := readFile(t, filepath.Join(dir, "emmc0.img")); !bytes.Equal(got, want) {
+				t.Errorf("the drive differs from the piece, at %d", firstDiff(got, want))
+			}
+		})
+		t.Run("data off the grid of blocks counts by the blocks that it lies in", func(t *testing.T) {
+			const block = 64 * kib
+			image := sparse(t, 4*block, map[int64]string{60 * kib: strings.Repeat("d", block)}) // it lies in two
+			rec := &platform.Recipe{Storage: []platform.RecipeStorage{
+				{As: platform.StorageFlash, Size: kib},
+				{As: platform.StorageEMMC, Size: 8 * block, Pieces: []platform.RecipePiece{{}}},
+			}}
+			if err := buildWithin(t.TempDir(), image, rec, nil, kib+2*block-1); !errors.Is(err, ErrWriteBound) {
+				t.Errorf("a byte under two blocks: %v, want %v", err, ErrWriteBound)
+			}
+			if err := buildWithin(t.TempDir(), image, rec, nil, kib+2*block); err != nil {
+				t.Errorf("two blocks: %v", err)
 			}
 		})
 		t.Run("a whole image of 16 GiB, nearly all zeros, is built on an eMMC beside the boot flash", func(t *testing.T) {

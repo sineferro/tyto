@@ -41,3 +41,5 @@ statechart:
     power-on: propagate, power-off: propagate, dc-cycle: propagate, ac-cycle: propagate}}
 hosts:
   host: {complete: OSRunning}
+alarms:
+  accel-out: {when: {key: f:accel1.absent}, log: [{in: sel, entry: accel-out, clear: accel-in}]}

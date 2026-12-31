@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/libhootl/redfish"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller"
@@ -167,6 +168,17 @@ func TestCapturedPages(t *testing.T) {
 		for q, span := range map[string][2]int{"$skip=1": {1, 7}, "$skip=3": {3, 7}, "$top=1": {0, 1}, "$top=1&$skip=2": {2, 3},
 			"$skip=10": {7, 7}, "$top=3": {0, 3}} {
 			answered(t, r.get(qEntries, q), logPage(span[0], span[1], ""))
+		}
+	})
+	t.Run("no page is followed once the members pass the bytes an answer may inline", func(t *testing.T) {
+		three, askedThree := firstPages(3, skipLink(6))
+		askedThree[skipLink(3)] = logPage(3, 6, skipLink(6))
+		askedThree[skipLink(6)] = logPage(6, qEntryN, "")
+		twoPages := 6 * len(ref(qEntries+"/1"))
+		for bytes, last := range map[int]int{twoPages: 6, twoPages - 1: qEntryN} {
+			r := qsimOver(t, qheld(three), reader{bodies: three, asked: askedThree}, qServed(2),
+				redfish.ExpandLimits{Bodies: 64, Bytes: bytes})
+			answered(t, r.get(qEntries, "$skip=6&$top=2"), logPage(last, qEntryN, ""))
 		}
 	})
 	t.Run("a page that links back adds nothing", func(t *testing.T) {

@@ -3,6 +3,7 @@
 package machinetest
 
 import (
+	"encoding/json"
 	"maps"
 	"slices"
 	"sync"
@@ -214,6 +215,23 @@ type view struct {
 
 func (s view) Now() time.Time { return s.now }
 func (s view) Seq() uint64    { return s.seq }
+
+// Alarms are those that the state holds the text of, and no platform's.
+func (s view) Alarms() []machine.Alarm {
+	var out []machine.Alarm
+	for _, k := range slices.Sorted(maps.Keys(s.state)) {
+		a := machine.Alarm{Name: k.Owner(), Given: true}
+		if k.Class() == statekey.AlarmSetKey && json.Unmarshal([]byte(s.state[k].Text), &a.Alarm) == nil {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+func (s view) Standing() []statekey.Key {
+	return slices.DeleteFunc(slices.Sorted(maps.Keys(s.state)),
+		func(k statekey.Key) bool { return k.Class() != statekey.AlarmKey })
+}
 
 func (s view) Value(key statekey.Key) (machine.Value, bool) {
 	v, ok := s.state[key]

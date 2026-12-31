@@ -31,9 +31,12 @@ const (
 // one for the fan, and one for what a reset does.
 func fanGuarded(act string, more ...machines.Change) []machines.Change {
 	entry := func(name, on string) string {
-		return "          " + name + ": {on: [" + on + "], entryType: Event, severity: OK, message: " + name + "}\n"
+		return "          " + name + ": {" + on + "entryType: Event, severity: OK, message: " + name + "}\n"
 	}
 	return append([]machines.Change{
+		machines.Replace(storedHardware, "alarms:\n", "alarms:\n"+
+			"  fan: {when: {key: fan1.health, is: critical}, log: [{in: system, entry: fan}]}\n"+
+			"  restarted: {when: {key: host.resets}, log: [{in: system, entry: restarted}]}\n"),
 		machines.Replace(storedHardware, "computers:\n  host: {}\n",
 			"computers:\n  host: {}\ncomponents:\n  fan1: {kind: fan}\n  psu1: {kind: psu}\n"),
 		machines.Replace(storedHardware, "  graph: {feed-a: []}\n", "  graph: {feed-a: [psu1]}\n"+
@@ -44,9 +47,9 @@ func fanGuarded(act string, more ...machines.Change) []machines.Change {
 			"ForceRestart: host-reset, PowerCycle: "+act+"}}\n  machine-acts:\n    acts:\n"+
 				"      - {path: "+exampleCycle+", act: "+act+", method: POST, computer: host}\n"+
 				"      - {path: "+theManager+", pointer: /Oem/Example/Host, value: Cycle, act: "+act+", computer: host}\n"),
-		machines.Replace(storedSet, "        entries:\n", "        entries:\n"+entry("fan", "{key: fan1.health, to: critical}")+
-			entry("restarted", "{key: host.resets}")+entry("cycled", "{event: dc-cycle}")+entry("reset", "{event: host-reset}")+
-			entry("skipped", "{event: dc-cycle-skipped}")),
+		machines.Replace(storedSet, "        entries:\n", "        entries:\n"+entry("fan", "")+
+			entry("restarted", "")+entry("cycled", "on: [{event: dc-cycle}], ")+entry("reset", "on: [{event: host-reset}], ")+
+			entry("skipped", "on: [{event: dc-cycle-skipped}], ")),
 		machines.Replace(storedSet, "        capacity: 4\n", "        capacity: 64\n"),
 		machines.Replace(storedSet, "ipmi:\n", "ipmi:\n  control: {cycle: "+act+"}\n"),
 		machines.Replace(storedMachine, "      Name: Manager\n", "      Name: Manager\n      Oem: {Example: {Host: Steady}}\n"),

@@ -4,6 +4,7 @@ package controller
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/tls"
 	"encoding/json/jsontext"
@@ -39,7 +40,7 @@ const userAgent = "Redfish-Event-Service"
 // which a destination misses the next and a stream ends, the bytes of a subscription's body and of its destination and
 // context, and the bytes of a destination's answer it reads.
 const (
-	maxQueued      = 16
+	maxQueued      = 128
 	maxSubscribe   = 4 << 10
 	maxDestination = 1 << 10
 	maxContext     = 256
@@ -186,7 +187,8 @@ func (snd *sender) made() [][]byte {
 	return slices.Clone(snd.listed)
 }
 
-// event is the Event that tells of a, appended to g, as id, with the subscription's context where it gives one.
+// event is the Event that tells of a, appended to g, as id, with the subscription's context where it gives one. Its origin is
+// the entry where the model names no other.
 func (snd *sender) event(g *grown, a AppendedEntry, id int, with string) []byte {
 	m := g.modelOf(a)
 	type record struct {
@@ -207,7 +209,7 @@ func (snd *sender) event(g *grown, a AppendedEntry, id int, with string) []byte 
 		Events    []record `json:"Events"`
 	}{"#Event.v1_7_0.Event", strconv.Itoa(id), "Event Array", with, []record{{"Alert", strconv.Itoa(id),
 		g.date(a.At), m.Severity, m.Message, m.MessageID, m.MessageArgs,
-		map[string]string{"@odata.id": g.entryPath(a.ID)}}}})
+		map[string]string{"@odata.id": cmp.Or(m.Origin, g.entryPath(a.ID))}}}})
 	return b
 }
 

@@ -1,0 +1,24 @@
+apiVersion: roost/v1
+kind: ControllerSet
+captures: [{machine: liquid-tray}]
+capabilities:
+  event-log:
+    logs:
+      # DMTF's messages stand in for the words of a firmware, and the sensors' events are the SEL's.
+      events: {service: /redfish/v1/Systems/1/LogServices/Events, capacity: 32, full: wrap}
+ipmi:
+  sel: {log: events}
+  sdr:
+    - id: 1
+      full: {owner: 0x20, number: 0x30, entity: {id: 11, instance: 1}, type: 1, eventType: 1, units: {base: 1}, m: 5,
+        resultExponent: -1, assertionMask: 0x0200, deassertionMask: 0x2200, readingMask: 0x10, maximum: 255,
+        capabilities: {thresholdAccess: 1, hysteresisSupport: 1}, idString: GPU1 Temp}
+      reading: {source: "q:gpu1.temp0"}
+stated:
+  - {at: "/redfish/v1/Systems/1#/PowerState", source: host.power}
+  - {at: "/redfish/v1/Chassis/1/Sensors/GPU1_Temp#/Reading", source: "q:gpu1.temp0"}
+  - {at: "/redfish/v1/Chassis/1/Sensors/GPU1_Temp#/Status/Health", source: "l:gpu1.temp0"}
+  - {at: "/redfish/v1/Chassis/1/Sensors/GPU1_Temp#/Thresholds/UpperCritical/Reading", source: "q:gpu1.temp0.upper-critical"}
+  - {at: "/redfish/v1/Systems/1/Processors/GPU1#/Status/Health", source: gpu1.health}
+  - {at: "/redfish/v1/Chassis/1/Sensors/Return#/Reading", source: "q:host.return"}
+  - {at: "/redfish/v1/Chassis/1/Sensors/Total_Power#/Reading", source: "q:host.draw"}

@@ -27,6 +27,8 @@ const (
 // IPMISettings are what a controller that serves IPMI over LAN is built with, whether at this level of its node or at another
 // that the node may be moved to: it holds each account's password as IPMI needs it, and gives each account a user id.
 type IPMISettings struct {
+	// Elsewhere says that it is at another level alone, and that this one serves none.
+	Elsewhere bool
 	// LAN is the place that says whether IPMI over LAN is enabled, which the capture must hold as a boolean; none where
 	// nothing turns it off.
 	LAN Place
@@ -69,6 +71,8 @@ type IPMI struct {
 	devices  []Device
 	oem      []OEMCommand
 	revision profile.Revision // of a field of oem
+	// elsewhere says that it is served at another level alone.
+	elsewhere bool
 
 	// Sim.wmu guards what may change of these.
 	lan     lanSwitch
@@ -107,6 +111,7 @@ func (s *Sim) IPMI() *IPMI { return &s.ipmi }
 
 // newIPMIUsers makes what says who may use IPMI, and how, of a controller that has its table of accounts.
 func (s *Sim) newIPMIUsers(is IPMISettings, accounts []Account) (err error) {
+	s.ipmi.elsewhere = is.Elsewhere
 	if is.SplitUsers {
 		// Being apart, the two share a policy but no lockout, and nothing done to a user of one ends a session of the other.
 		t := s.table
@@ -404,15 +409,8 @@ func (s *Sim) IPMIRefusals() []IPMIRefusal {
 	defer s.ipmi.users.mu.Unlock()
 	var out []IPMIRefusal
 	for _, a := range s.ipmi.users.accounts {
-		var why string
-		switch {
-		case len(a.name) > maxIPMIName:
-			why = whyName
-		case a.password.lost:
-			why = whyLost
-		case a.password.key.IsZero():
-			why = whyLength
-		default:
+		why := a.noLogin()
+		if why == "" {
 			continue
 		}
 		where := s.accts + "/" + s.ipmi.users.segment(a)
@@ -422,6 +420,26 @@ func (s *Sim) IPMIRefusals() []IPMIRefusal {
 		out = append(out, IPMIRefusal{Where: where, Why: why})
 	}
 	return out
+}
+
+// noLogin is why a has no name or password that a login over IPMI takes, "" where it has both.
+func (a *account) noLogin() string {
+	switch {
+	case len(a.name) > maxIPMIName:
+		return whyName
+	case a.password.lost:
+		return whyLost
+	case a.password.key.IsZero():
+		return whyLength
+	}
+	return ""
+}
+
+// overIPMI says whether a, of the accounts that Redfish shows, may use IPMI where the controller serves it from them. That a is
+// disabled or locked is told apart. It requires s.table.mu held.
+func (s *Sim) overIPMI(a *account) bool {
+	return s.table.ipmi && !s.ipmi.elsewhere && a.noLogin() == "" && a.access&ipmitable.AccessMessaging != 0 &&
+		s.table.limitOf(a) != 0
 }
 
 // same is the account that was is of, if it still has its password.

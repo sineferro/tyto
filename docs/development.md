@@ -120,8 +120,8 @@ release of roost: add it here, and to the list in `testing/local/local_test.go`.
   [roost's](#two-repositories).
 - **The stub BMC**, roost's `testing/stubbmc`, is a scripted HTTPS server that answers from a DMTF mockup and from rules,
   and records what it was asked. Tests that need a BMC talk to it.
-- **The IPMI console**, libhootl's `rmcp/rmcptest`, is a deterministic RMCP+ client that breaks the protocol where a test asks,
-  and the client of a scenario's `ipmi` steps. It shares libhootl's `rmcp` with the server, so `testing/clients/goipmi`
+- **The IPMI console**, libhootl's `net/rmcp/rmcptest`, is a deterministic RMCP+ client that breaks the protocol where a test
+  asks, and the client of a scenario's `ipmi` steps. It shares libhootl's `rmcp` with the server, so `testing/clients/goipmi`
   holds both to an independent library.
 - **The real ipmitool** is optional here. `TestIpmitool` in `testing/clients` runs the one on the path against nodes of the
   test roost, and is skipped where there is none. `TYTO_TEST_IPMITOOL=<path>` names another, and fails the test if that does not
@@ -130,23 +130,25 @@ release of roost: add it here, and to the list in `testing/local/local_test.go`.
   which are skipped where that fails. `TYTO_TEST_FETCH=1` has them fail instead, as CI's unit and race jobs do.
 - **The test guest**, `testing/guest`, is a small Linux system that boots from a disk image under UEFI and answers one-line
   commands on its serial console, built from the system's kernel and EFI stub (its package comment names the variables
-  that choose others, and what the build calls). `TestBoot` boots it in the QEMU that `TYTO_TEST_QEMU=<path>` names; it
-  is skipped, as pending, where that is unset, and fails for any other cause where it is set.
+  that choose others, and what the build calls). `TestBoot` boots it alone in the QEMU that `TYTO_TEST_QEMU=<path>`
+  names; it is skipped, as pending, where that is unset, and fails for any other cause where it is set. `make journeys` runs
+  it, and fails where it is skipped.
 - **The host journeys** boot that guest in a real QEMU, through a node. `make journeys` needs `TYTO_TEST_QEMU` to name
-  the program, with `qemu-system-aarch64` beside it for the firmware of an Arm host, fetches the pinned kernel that the
-  guest is built from with `scripts/guest-kernel.sh` into a cache (`KERNELDIR`), runs the host tests of `node/e2e`, then
-  `make scenarios HOST=vm`. The unit tests of the VM package replay recordings of what crossed the program's monitor and
-  console, committed under its `testdata/`, so they run without QEMU. A journey compares its run with the committed
-  recording of its name and fails if they differ; `TYTO_TEST_RECORD=<dir>` writes the run's recordings there, to copy
-  over the committed ones where the change is meant. A run on another release of QEMU than the recording's is compared
-  like any other, and one that differs says both releases. A recording names the guest by a digest of its bytes, so the
-  guest's program is built by the toolchain `go.mod` names, which Go fetches where the one installed is another, or
-  another build of the same release: a move of that toolchain makes the recordings again. The digest covers the kernel
-  too, so a journey run by `go test` alone, on a guest of the system's own kernel, differs from its recording by the
-  guest: export the lines that `scripts/guest-kernel.sh <cache>` prints first. The cases that run without QEMU are in
-  `testing/gates/host.txt`, judged with the other gates files; the cases only the journeys carry are in
-  `testing/gates/host-vm.txt`, which `make journeys` judges. The workflow `ci` runs the journeys ([make targets
-  and CI](#make-targets-and-ci)). [host-vm.md](guides/host-vm.md) is the guide to the host itself.
+  the program, with `qemu-system-aarch64` beside it for the firmware of an Arm host, fetches the pinned kernel that
+  the guest is built from with `scripts/guest-kernel.sh` into a cache (`KERNELDIR`), runs the host tests of `node/e2e`
+  and that boot test, then `make scenarios HOST=vm`. The unit tests of the VM package replay recordings of what
+  crossed the program's monitor and console, committed under its `testdata/`, so they run without QEMU. A journey
+  compares its run with the committed recording of its name and fails if they differ; `TYTO_TEST_RECORD=<dir>` writes
+  the run's recordings there, to copy over the committed ones where the change is meant. A run on another release of
+  QEMU than the recording's is compared like any other, and one that differs says both releases. A recording names the
+  guest by a digest of its bytes, so the guest's program is built by the toolchain `go.mod` names, which Go fetches
+  where the one installed is another, or another build of the same release: a move of that toolchain makes the
+  recordings again. The digest covers the kernel too, so a journey run by `go test` alone, on a guest of the system's
+  own kernel, differs from its recording by the guest: export the lines that `scripts/guest-kernel.sh <cache>` prints
+  first. The cases that run without QEMU are in `testing/gates/host.txt`, judged with the other gates files; the cases
+  only the journeys carry are in `testing/gates/host-vm.txt`, which `make journeys` judges. The workflow `ci` runs the
+  journeys ([make targets and CI](#make-targets-and-ci)). [host-vm.md](guides/host-vm.md) is the guide to the host
+  itself.
 - **Tests that boot a guest or a firmware are few**, and each is a whole journey on one node. What the emulator said is recorded
   and replayed in unit tests, which is where the negative cases go. A new journey replaces or extends one, or its change
   says why neither will do.
@@ -191,12 +193,12 @@ its timer with `BlockUntil`; advancing first is the classic flake.
   the selection does, and add a mutant for a new release file. The root package's release tests run `go build` or
   `go list` on the release build themselves, so they hold either way.
   `make race` runs under the race detector the tagged tests of the packages whose concurrency matters: those whose test
-  binaries start goroutines (`-race-needs-go`: a `go` statement in the module's own non-test code they build), less the
-  ones `RACESKIP` in the Makefile names with the reason each is left out. An end-to-end package, one whose path ends in
-  `/e2e`, builds most of the module whatever its tests are about, so `make race` fails until one of the two lists names
-  it: `RACEALSO` if its tests exercise concurrency, else `RACESKIP`. `RACEALSO` also names the packages whose tests
-  exist for the detector though the module's code they build has no `go` statement; `make scenarios` runs the test
-  roost's scenarios. `COUNT=1` bypasses Go's test cache.
+  binaries start goroutines (`-race-needs-go`: a `go` statement, or a call such as a `WaitGroup`'s `Go`, in their own tests or
+  in the module's non-test code they build), less the ones `RACESKIP` in the Makefile names with the reason each is left
+  out. Those that `RACESHORT` names run with `-short`, without the tests that build or install a client. An end-to-end
+  package, one whose path ends in `/e2e`, builds most of the module whatever its tests are about, so `make race` fails
+  until one of the two lists names it: `RACEALSO` if its tests exercise concurrency, else `RACESKIP`. `make scenarios`
+  runs the test roost's scenarios. `COUNT=1` bypasses Go's test cache.
   `make test` sets `GOGC=400` unless the environment sets it, so a test that measures a process's peak memory sets that
   process's own.
 - `make check` runs all that CI does but what needs a container, a virtual machine, firmware or another project, and names that at
@@ -228,8 +230,8 @@ its timer with `BlockUntil`; advancing first is the classic flake.
   - `functional / emulation: flash`, `cpld`, `sdk` and `boards`, a machine each: the journeys of `make emulation`, by a target
     `emulation-<journey>` for each one, two at a time but for `cpld`, which is alone. An emulated board has two processors and
     the machine four. `make` names each journey that failed.
-- `integration.yml` runs the released neighbours on this tyto, all on one machine: on a pull request, and once a day on `main`.
-  It may be red for good reason, so nothing requires it.
+- `integration.yml` runs the released neighbours on this tyto, all on one machine: on a pull request, and at each push to
+  `main`. It may be red for good reason, so nothing requires it.
 - On a pull request that changes documentation alone (`scripts/docs-alone.sh`: files in `docs/`, or named `*.md`), the race run,
   the journeys and the neighbours are left out within their jobs, which then pass. On `main` everything runs.
 - `make dist` builds each release binary (no tags, `CGO_ENABLED=0`, `-trimpath`) and checks it with

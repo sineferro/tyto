@@ -283,6 +283,9 @@ func TestStandInRows(t *testing.T) {
 			{"metric-report", "report phase"},
 			{"host-off", "host-off readings"},
 		} {
+			if c.has == "host-off" && m.Name == "gpu-node" {
+				continue // its fans go by the power of the host, and what they read without it is no capture's
+			}
 			if _, listed := rows[c.row]; listed && !m.Has(c.has) {
 				t.Errorf("with no %s the node lists %q", c.has, c.row)
 			}

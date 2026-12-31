@@ -118,7 +118,7 @@ func TestPostCodes(t *testing.T) {
 				close(done)
 			}()
 			r.drive(done, bmc)
-			if got := <-out; got.err != nil || got.reply.Code != 0 {
+			if got := <-out; got.err != nil || got.reply.Completion != 0 {
 				t.Errorf("the request: %+v", got)
 			}
 			if log := r.log.String(); strings.Contains(log, untaken) {

@@ -8,9 +8,9 @@
 #
 #	TYTO_TEST_KERNEL=... TYTO_TEST_MODULES=... TYTO_TEST_STUB=...
 #
-# Needs curl, sha256sum, tar, depmod, flock, and dpkg-deb or ar. A file already in the cache is checked again, never
-# trusted. To move a pin, take the Filename and SHA256 of the new package from the snapshot's
-# dists/resolute-updates/*/binary-amd64/Packages.xz, and the release it holds.
+# Needs curl, sha256sum, tar, depmod, flock, and dpkg-deb or ar. A package already in the cache is checked again before it is
+# unpacked, but a tree already unpacked from the pinned one is taken as it is. To move a pin, take the Filename and SHA256
+# of the new package from the snapshot's dists/resolute-updates/*/binary-amd64/Packages.xz, and the release it holds.
 set -eu
 
 snapshot=https://snapshot.ubuntu.com/ubuntu/20261215T000000Z

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/emulated/emutest"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
@@ -37,7 +38,7 @@ func TestReleaseRunsWithoutHooks(t *testing.T) {
 		t.Fatalf("Open: %v", err)
 	}
 	t.Cleanup(c.Close)
-	if _, err := c.Ask(context.Background(), Request{NetFn: 6, Cmd: 1}); !errors.Is(err, ErrNotRunning) {
+	if _, err := c.Ask(context.Background(), ipmi.Request{NetFn: 6, Command: 1}, false); !errors.Is(err, ErrNotRunning) {
 		t.Errorf("a request before the run: %v", err)
 	}
 	p.Next() // the proof of the command line

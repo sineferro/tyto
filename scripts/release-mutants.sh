@@ -15,7 +15,7 @@ tree=$tmp/tree
 mkdir "$tree"
 # Only what git tracks or would track: an ignored path may hold raw output.
 (cd "$root" && git ls-files -z --cached --others --exclude-standard | while IFS= read -r -d '' f; do
-  [[ -e "$f" ]] && printf '%s\0' "$f"
+  if [[ -e "$f" ]]; then printf '%s\0' "$f"; fi
 done | tar --null -T - -cf -) | tar -C "$tree" -xf -
 # The tests list the test roost through git.
 git -C "$tree" init -q && git -C "$tree" add -A

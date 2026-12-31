@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/sineferro/libhootl/clock/clocktest"
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
@@ -23,7 +24,7 @@ import (
 // channelPlay is what the firmware does with a request over one interface: how long it takes on the clock, and how it ends.
 type channelPlay struct {
 	takes time.Duration
-	reply emulated.Reply
+	reply ipmi.Answer
 	err   error
 	hang  bool // it waits for the request's end
 }
@@ -37,11 +38,11 @@ func playChannels(t *testing.T, b *bench, plays map[int]channelPlay) func() []in
 	was := askOver
 	t.Cleanup(func() { askOver = was })
 	askOver = func(_ *emulated.Controller, ctx context.Context, kcs int, patience time.Duration,
-		rq emulated.Request) (emulated.Reply, error) {
+		rq ipmi.Request) (ipmi.Answer, error) {
 		mu.Lock()
 		asked = append(asked, kcs)
 		mu.Unlock()
-		if rq.NetFn != 6 || rq.Cmd != 1 || patience != time.Minute {
+		if rq.NetFn != 6 || rq.Command != 1 || patience != time.Minute {
 			t.Errorf("asked %+v with patience %v", rq, patience)
 		}
 		p := plays[kcs]
@@ -110,10 +111,10 @@ func TestInband(t *testing.T) {
 	t.Run("each KCS channel is asked once the service answered, and the report says how each did", func(t *testing.T) {
 		b := newBench(t)
 		asked := playChannels(t, b, map[int]channelPlay{
-			1: {takes: 5 * time.Second, reply: emulated.Reply{Code: emulated.CodeTimeout}, err: emulated.ErrUntaken},
-			2: {takes: 3 * time.Second, reply: emulated.Reply{Code: 0, Data: []byte("SECRETBYTES")}},
-			3: {takes: 65 * time.Second, reply: emulated.Reply{Code: emulated.CodeTimeout}, err: emulated.ErrStalled},
-			4: {reply: emulated.Reply{Code: emulated.CodeUnavailable}, err: emulated.ErrNoKCS},
+			1: {takes: 5 * time.Second, reply: ipmi.Answer{Completion: emulated.CodeTimeout}, err: emulated.ErrUntaken},
+			2: {takes: 3 * time.Second, reply: ipmi.Answer{Completion: 0, Data: []byte("SECRETBYTES")}},
+			3: {takes: 65 * time.Second, reply: ipmi.Answer{Completion: emulated.CodeTimeout}, err: emulated.ErrStalled},
+			4: {reply: ipmi.Answer{Completion: emulated.CodeUnavailable}, err: emulated.ErrNoKCS},
 		})
 		r := b.answered()
 		out := text(r)
@@ -135,7 +136,7 @@ func TestInband(t *testing.T) {
 		playChannels(t, b, map[int]channelPlay{2: {takes: 3 * time.Second}})
 		played := askOver
 		askOver = func(c *emulated.Controller, ctx context.Context, kcs int, patience time.Duration,
-			rq emulated.Request) (emulated.Reply, error) {
+			rq ipmi.Request) (ipmi.Answer, error) {
 			if kcs == 2 {
 				b.write(banner)
 			}
@@ -154,11 +155,11 @@ func TestInband(t *testing.T) {
 		}
 		b.cfg.Recipe = &e.Recipes[0]
 		asked := playChannels(t, b, map[int]channelPlay{
-			0: {takes: time.Second, reply: emulated.Reply{Code: 0xc1}},
-			1: {reply: emulated.Reply{Code: emulated.CodeFailed}, err: emulated.ErrBadAnswer},
-			2: {reply: emulated.Reply{Code: emulated.CodeUnavailable}, err: emulated.ErrRestarted},
-			3: {reply: emulated.Reply{Code: emulated.CodeUnavailable}, err: emulated.ErrNotRunning},
-			4: {reply: emulated.Reply{Code: emulated.CodeUnavailable}, err: emulated.ErrNoSSIF},
+			0: {takes: time.Second, reply: ipmi.Answer{Completion: 0xc1}},
+			1: {reply: ipmi.Answer{Completion: emulated.CodeFailed}, err: emulated.ErrBadAnswer},
+			2: {reply: ipmi.Answer{Completion: emulated.CodeUnavailable}, err: emulated.ErrRestarted},
+			3: {reply: ipmi.Answer{Completion: emulated.CodeUnavailable}, err: emulated.ErrNotRunning},
+			4: {reply: ipmi.Answer{Completion: emulated.CodeUnavailable}, err: emulated.ErrNoSSIF},
 		})
 		out := text(b.answered())
 		for _, line := range []string{"  kcs 1: an answer that breaks the interface's rules\n",
@@ -179,7 +180,7 @@ func TestInband(t *testing.T) {
 			played := askOver
 			var saw []string
 			askOver = func(c *emulated.Controller, ctx context.Context, kcs int, patience time.Duration,
-				rq emulated.Request) (emulated.Reply, error) {
+				rq ipmi.Request) (ipmi.Answer, error) {
 				if kcs == 1 {
 					saw = b.proc.SyncFull()
 				}
@@ -212,7 +213,7 @@ func TestInband(t *testing.T) {
 	t.Run("the run's bound ends the asking, and what was left is not asked", func(t *testing.T) {
 		b := newBench(t)
 		asked := playChannels(t, b, map[int]channelPlay{
-			1: {takes: within, hang: true, reply: emulated.Reply{Code: emulated.CodeTimeout}, err: emulated.ErrStalled},
+			1: {takes: within, hang: true, reply: ipmi.Answer{Completion: emulated.CodeTimeout}, err: emulated.ErrStalled},
 		})
 		out := text(b.answered())
 		if !strings.Contains(out, "  kcs 1: not asked to its end: the bound passed\n  kcs 2: not asked: the bound passed\n") {
@@ -236,7 +237,7 @@ func TestInband(t *testing.T) {
 				playChannels(t, b, nil)
 				played := askOver
 				askOver = func(c *emulated.Controller, ctx context.Context, kcs int, patience time.Duration,
-					rq emulated.Request) (emulated.Reply, error) {
+					rq ipmi.Request) (ipmi.Answer, error) {
 					ran = c
 					if tc.during && kcs == 2 {
 						b.restarted(c, 1)
@@ -327,7 +328,7 @@ func TestInbandBoundArmedAsTheClockMoves(t *testing.T) {
 	for _, during := range []time.Duration{time.Minute, 20 * time.Second} {
 		clk := clocktest.NewStepping(time.Unix(0, 0))
 		askOver = func(_ *emulated.Controller, ctx context.Context, _ int, _ time.Duration,
-			_ emulated.Request) (emulated.Reply, error) {
+			_ ipmi.Request) (ipmi.Answer, error) {
 			if ctx.Err() == nil && during < time.Minute {
 				clk.Advance(time.Minute - during)
 			}
@@ -336,7 +337,7 @@ func TestInbandBoundArmedAsTheClockMoves(t *testing.T) {
 			case <-time.After(30 * time.Second):
 				t.Errorf("advanced by %v as it was armed, and to 1m, the ask still goes on", during)
 			}
-			return emulated.Reply{}, ctx.Err()
+			return ipmi.Answer{}, ctx.Err()
 		}
 		s := &sink{start: clk.Now()}
 		s.p.seen[StageRedfish] = true

@@ -20,7 +20,6 @@ import (
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/emulated/emutest"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine"
@@ -82,11 +81,11 @@ func TestEmulatedESPI(t *testing.T) {
 			e, _ := espiRig(t, "host", "{}", b)
 			b.Clear()
 			early := make(chan []string, 4)
-			e.n.bmc.(*emulatedBMC).AskWith(func(ctx context.Context, r emulated.Request) (emulated.Reply, error) {
+			e.n.bmc.(*emulatedBMC).AskWith(func(ctx context.Context, r ipmi.Request, once bool) (ipmi.Answer, error) {
 				if !b.Up() {
 					early <- b.Edges()
 				}
-				return fw.ask(ctx, r)
+				return fw.ask(ctx, r, once)
 			})
 			act(e, power(machine.On))
 			wiresWent(t, b, "S5=1 S4=1 S3=1")

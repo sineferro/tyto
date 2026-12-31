@@ -4,8 +4,12 @@ package vm
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"slices"
+	"sync"
 
+	"github.com/sineferro/libhootl/qemu/qmp"
 	"github.com/sineferro/tyto/machine/backend"
 )
 
@@ -56,6 +60,44 @@ func (v *VM) Do(o backend.Order) {
 		v.push(*o)
 	}
 	v.mu.Unlock()
+}
+
+// launches is the launch of a host that is under way, if any, and the last start that is to be killed. Its lock is a leaf, and
+// apart from the VM's, which is held for longer.
+type launches struct {
+	mu     sync.Mutex
+	doomed uint64
+	start  uint64
+	cancel context.CancelFunc // nil for none
+}
+
+// begins gives the context of the launch of start, which ends as the VM does or as a kill of the start waits, and what ends it
+// once the program has greeted.
+func (l *launches) begins(base context.Context, start uint64) (context.Context, func()) {
+	ctx, cancel := context.WithCancel(base)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.start, l.cancel = start, cancel
+	if start <= l.doomed {
+		cancel()
+	}
+	return ctx, func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		l.cancel = nil
+		cancel()
+	}
+}
+
+// Doom implements [backend.Doomer]: the launch of the start, or of an older one, ends without a greeting to wait for.
+func (v *VM) Doom(start uint64) {
+	l := &v.launching
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.doomed = max(l.doomed, start)
+	if l.cancel != nil && l.start <= start {
+		l.cancel()
+	}
 }
 
 // current says whether start is the one that runs, or the last that was killed.
@@ -164,7 +206,7 @@ func (v *VM) reset(o backend.Order) {
 		p.stopped, p.ordered, p.turning, p.ungiven = false, resets, turned, false
 		v.mu.Unlock()
 		p.typed.clear()
-		v.exec(p, "system_reset")
+		_ = v.exec(p, "system_reset")
 		t := v.cfg.Clock.NewTimer(resetWait)
 		select {
 		case <-turned:
@@ -185,7 +227,7 @@ func (v *VM) reset(o backend.Order) {
 			p.halted = false
 			v.mu.Unlock()
 			if stopped {
-				v.exec(p, "cont")
+				_ = v.exec(p, "cont")
 				v.runs(p, true)
 			}
 			return
@@ -230,7 +272,7 @@ func (v *VM) ask(start uint64, command string) {
 	ok := start == v.number && p != nil && !p.off
 	v.mu.Unlock()
 	if ok {
-		v.exec(p, command)
+		_ = v.exec(p, command)
 	}
 }
 
@@ -243,17 +285,27 @@ func (v *VM) hold(start uint64, stop bool) {
 		v.pend.stopped = stop
 	}
 	ok := start == v.number && p != nil && !p.off && p.stopped != stop
+	tells := ok && stop && !p.halted // the program tells of no stop where the guest does not run
 	if ok {
 		p.stopped = stop
-		if stop && !p.halted { // the program tells of no stop where the guest does not run
+		if tells {
 			p.halts++
 		}
 	}
 	v.mu.Unlock()
-	if ok {
-		v.exec(p, map[bool]string{true: "stop", false: "cont"}[stop])
-		v.runs(p, !stop)
+	if !ok {
+		return
 	}
+	if err := v.exec(p, map[bool]string{true: "stop", false: "cont"}[stop]); errors.Is(err, qmp.ErrRefused) {
+		v.mu.Lock()
+		p.stopped = !stop
+		if tells && p.halts > 0 { // nor of one that it refused
+			p.halts--
+		}
+		v.mu.Unlock()
+		return
+	}
+	v.runs(p, !stop)
 }
 
 // typeText has the guest that runs read text at its console, as far as it reads.
@@ -269,11 +321,12 @@ func (v *VM) typeText(start uint64, text string) {
 
 // exec runs a command of the monitor. What it fails with is not the order's to answer: a monitor that broke is a loss, which
 // watch tells, and one that refused leaves the guest as it was.
-func (v *VM) exec(p *proc, command string) {
+func (v *VM) exec(p *proc, command string) error {
 	v.mu.Lock()
 	c := p.client
 	v.mu.Unlock()
-	if c != nil {
-		_ = c.Run(v.base, command, nil)
+	if c == nil {
+		return nil
 	}
+	return c.Run(v.base, command, nil)
 }

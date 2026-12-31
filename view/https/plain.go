@@ -20,17 +20,27 @@ import (
 )
 
 // ServeStream answers the plain HTTP requests that arrive on conn in turn as do does, until one cannot be framed, gets no
-// answer or asks for the close, or the stream ends. It applies no fault and waits for the next request as long as the
-// caller lets it: it is for a stream of the node's own making, which the caller ends. A write that does not finish within
-// stall on clk closes conn, as the far end may be an emulator that stops while its writes are not taken.
+// answer or asks for the close, or the stream ends. A chunked write is answered 411 before that end. It applies no fault and
+// waits for the next request as long as the caller lets it: it is for a stream of the node's own making, which the caller ends.
+// A write that does not finish within stall on clk closes conn, as the far end may be an emulator that stops while its writes
+// are not taken.
 func ServeStream(ctx context.Context, clk clock.Clock, conn net.Conn,
 	do func(context.Context, *controller.Request) controller.Answer, stall time.Duration) {
 	br := bufio.NewReader(conn)
 	w := stalled{conn, clk, stall}
 	for ctx.Err() == nil {
 		req, err := wire.ReadRequest(br)
+		if unsized(req, err) {
+			_ = writeLengthRequired(w)
+			return
+		}
 		if err != nil || req.Length > maxBody {
 			return
+		}
+		if waits(req) {
+			if _, err := io.WriteString(w, goOn); err != nil {
+				return
+			}
 		}
 		body, err := bounded.Read(req.Body, maxBody)
 		if err != nil {
@@ -53,13 +63,21 @@ func ServeStream(ctx context.Context, clk clock.Clock, conn net.Conn,
 func request(req *wire.IncomingRequest, body []byte, whole bool) *controller.Request {
 	path, query, _ := strings.Cut(req.Target, "?")
 	r := &controller.Request{Method: req.Method, Path: path, RawQuery: query, Header: req.Headers, Body: body}
-	switch req.Method {
-	case http.MethodPatch, http.MethodPut, http.MethodPost, http.MethodDelete:
+	if writes(req.Method) {
 		if sets, ok := redfish.ReadPatch(body); ok && whole {
 			r.Write = &controller.Write{Props: sets}
 		}
 	}
 	return r
+}
+
+// writes says whether a request of method is a write.
+func writes(method string) bool {
+	switch method {
+	case http.MethodPatch, http.MethodPut, http.MethodPost, http.MethodDelete:
+		return true
+	}
+	return false
 }
 
 // streamAnswer writes a, and says whether the stream may carry another. An answer that goes on has no end to frame the
@@ -76,7 +94,7 @@ func streamAnswer(conn io.Writer, method string, a controller.Answer) bool {
 	if wire.WriteHead(w, framed(a)) != nil {
 		return false
 	}
-	if method != http.MethodHead {
+	if method != http.MethodHead && !controller.EndsAtHead(a.Status) {
 		for _, p := range append([][]byte{a.Body}, a.Parts...) {
 			_, _ = w.Write(p) // a write that fails fails the flush too
 		}

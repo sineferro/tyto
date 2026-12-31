@@ -7,7 +7,8 @@
 // A machine gives a backend its orders one at a time and in order, on a goroutine that serves that backend alone: Do may
 // take as long as it likes, and may call the machine, which never waits for it. A start is the computer's power coming on,
 // numbered from 1 for each computer, and every order carries the number of the start it is of; a kill, that of the start it
-// ends. It carries too how many resets the machine has ordered of that start, a reset order itself the last of them, and that
+// ends. A backend that can end a start that is still under way is told of a kill as soon as it waits, as a Doomer. An order
+// carries too how many resets the machine has ordered of that start, a reset order itself the last of them, and that
 // count tells a guest's word from before a reset from one after it.
 //
 // # Bounds
@@ -111,6 +112,14 @@ type Parts interface {
 type Mains interface {
 	Backend
 	FollowsAC() bool
+}
+
+// Doomer is a Backend whose start may take long, and which can end it sooner. Doom says that a kill of start waits for Do to
+// return from an order before it, and Do is given that kill all the same. It must not wait, and comes on another goroutine than
+// Do's: at any time, after the kill too, and of a start that Do was never given.
+type Doomer interface {
+	Backend
+	Doom(start uint64)
 }
 
 // Order is one thing a backend is told to do to its host, of the start numbered Start, of which the machine has ordered

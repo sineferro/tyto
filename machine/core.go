@@ -11,6 +11,7 @@ import (
 
 	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/physics"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine/signal"
 )
@@ -53,7 +54,8 @@ var maxHistEvents, maxHistBytes = 1 << 18, 16 << 20
 // sampled as the machine starts, a count at zero. Delays are each computer's power and reset times, zero when the profile
 // gives none. Hosts are the computers run by timers and canned progress; any other has no POST and no OS. History is how
 // many batches the event stream keeps. Supplied are the components whose own power coming back is counted, at their
-// Supplies region. PCI are the trees of the computers that have a layout of their PCI functions.
+// Supplies region. PCI are the trees of the computers that have a layout of their PCI functions. Physics is what the parts
+// draw and how they warm, nil for a machine whose hardware does not say: its signals then read what they are defined as.
 type Config struct {
 	SKU      string
 	Hardware *platform.Hardware
@@ -65,6 +67,16 @@ type Config struct {
 	History  int
 	Supplied []string
 	PCI      []*PCITree
+	Physics  *physics.Device
+	// AlarmsOff starts the machine with every alarm of the hardware turned off.
+	AlarmsOff bool
+	// Kept is the path that a capture has a resource under, for one that it answers with a slash at its end and without; nil
+	// where each is its own. The alarms that the machine takes name their places by it.
+	Kept func(path string) string
+	// Ranges are what the sensors of a signal can tell, by its id. A threshold beyond that is refused.
+	Ranges map[string]Range
+	// ThresholdsOf is the controller that tells by the thresholds, "" for none: they are its to forget, whatever another powers.
+	ThresholdsOf string
 }
 
 // Delays are one computer's power-on and power-off transition times, and how long each reset class takes.
@@ -128,12 +140,16 @@ var _ Machine = (*Core)(nil)
 //	{"format": 3, "sku": "<id>", "seed": <uint64>, "now": "<RFC 3339>",
 //	 "state": {"<key>": {"text": "<text>", "validity": "<validity>"}},
 //	 "scheduled": [{"due": "<RFC 3339>", "target": "<computer or component>", "event": "<what the transition ends>"}],
-//	 "lostFeeds": ["<feed>"], "setup": true, "baseline": {"<key>": "<text>"}}
+//	 "lostFeeds": ["<feed>"], "setup": true, "baseline": {"<key>": "<text>"},
+//	 "physics": {"parts": {"<part>": <C>}, "supplies": {"<part>": <C>}, "told": {"<signal>": "<text>"},
+//	             "stands": <bool>, "outOfRange": <seconds>}}
 //
 // The lost feeds are there only while some external feeds are lost and others are not: without AC all of them are lost. The
 // setup is there only while no computer has booted since the machine started, and the baseline only where the numbers that
 // the hardware counts as having started with are others than those that the machine starts with. Format 2 has neither, and
-// Restore reads it as of a machine that has booted.
+// Restore reads it as of a machine that has booted. The physics are there for a machine that has them: the temperature that the
+// metal of each part has, what each signal is told, and whether the readings that the machine started with still stand. Without
+// them the metal starts anew, from what the signals read.
 //
 // A transition ends a power request ("power-on", "power-off") or a reset ("host-reset", "dc-cycle", "ac-cycle"),
 // moves a POST to its next state ("boot-progress"), or is an OS acting on a graceful request ("shutdown",
@@ -144,14 +160,21 @@ var _ Machine = (*Core)(nil)
 // a transition not due after the snapshot's instant: a save never holds one.
 type Core struct {
 	// What the machine is built from, which nothing changes once it is built.
-	clk     clock.Clock
-	id      string
-	hw      *platform.Hardware
-	pl      plan
-	delays  map[string]Delays
-	hosts   map[string]Host
-	maxHist int
-	seed    uint64
+	clk       clock.Clock
+	id        string
+	hw        *platform.Hardware
+	pl        plan
+	delays    map[string]Delays
+	hosts     map[string]Host
+	maxHist   int
+	seed      uint64
+	alarmsOff bool
+	formOf    func(string) string // Config's Kept
+	ranges    map[string]Range
+	keeper    string              // the controller of Config's ThresholdsOf
+	rated     []string            // what the platform's alarms may worsen the health of
+	unarmed   *alarmTable         // the alarms of a machine whose alarms no operator changed
+	healthy   map[string]struct{} // the parts and the computers
 
 	start *view // the state that the machine started in
 	parts Parts // the parts' identities in it
@@ -172,6 +195,8 @@ type Core struct {
 	sched schedule // writer.go
 	hooks hookSet  // writer.go
 	sig   signals  // tick.go
+	hl    healths  // health.go
+	metal *metal   // physics.go; nil for a machine without physics
 
 	computers map[string]*computer // every one of the hardware's
 	given     []hostOrder          // the orders of this step, which the backends get once readers see it
@@ -225,11 +250,13 @@ func newCore(cfg Config) (*Core, error) {
 		h.Post = slices.Clone(h.Post)
 		hosts[id] = h
 	}
-	m := &Core{clk: cfg.Clock, id: cfg.SKU, hw: cfg.Hardware, delays: delays, hosts: hosts, maxHist: cfg.History,
-		seed:      cfg.Seed,
+	m := &Core{clk: cfg.Clock, id: cfg.SKU, formOf: cfg.Kept, ranges: cfg.Ranges, keeper: cfg.ThresholdsOf, delays: delays,
+		hosts:   hosts,
+		maxHist: cfg.History, seed: cfg.Seed, alarmsOff: cfg.AlarmsOff,
 		w:         writerLoop{jobs: make(chan *job), quit: make(chan struct{}), done: make(chan struct{})},
 		pub:       published{changed: map[statekey.Key]uint64{}, more: make(chan struct{}), restMore: make(chan struct{})},
 		computers: map[string]*computer{}}
+	m.hw = m.allInForm(cfg.Hardware)
 	if !m.build(rules) || !savable(cfg.SKU) {
 		return nil, ErrConfig
 	}
@@ -270,8 +297,24 @@ func newCore(cfg Config) (*Core, error) {
 	}
 	m.startChoices(vals)
 	m.startLinks(vals)
-	m.signals(signal.Of(rules.Signals), vals)
+	dev, err := deviceOf(cfg.Physics)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrConfig, err)
+	}
+	var told []string
+	if dev != nil {
+		told = dev.Tells()
+	}
+	m.rated = m.hw.Rated()
+	m.unarmed, _ = m.table(nil, &alarmTable{})
+	if err := m.signals(signal.Of(rules.Signals, told...), dev, vals); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrConfig, err)
+	}
 	m.counters()
+	m.planHealth()
+	m.startAlarms(vals, false)
+	m.startHealth(vals)
+	m.startAlarms(vals, true)
 	if err := m.clearings(vals); err != nil {
 		return nil, err
 	}
@@ -296,6 +339,10 @@ func newCore(cfg Config) (*Core, error) {
 	}
 	m.parts = PartsOf(m.hw, vals)
 	m.head = m.sig.lay.view(0, vals)
+	m.head.alarms = m.unarmed
+	if m.metal != nil {
+		m.head.crosses = m.crossing(m.head.slot, m.metal.told)
+	}
 	m.start, m.first = m.head, &baseline{parts: m.parts, seed: cfg.Seed}
 	m.pub.cur.Store(m.head)
 	m.pub.first.Store(m.first)

@@ -612,7 +612,8 @@ func noAct(r *rig) {
 }
 
 func suits(r *rig) {
-	has := []string{"clock-scale", nodeapi.MachineLinks, nodeapi.SnapshotTake, nodeapi.MachineIdentity, nodeapi.RestoreCheck}
+	has := []string{"clock-scale", nodeapi.MachineLinks, nodeapi.MachineInputs, nodeapi.SnapshotTake,
+		nodeapi.MachineIdentity, nodeapi.RestoreCheck}
 	if err := r.Node.Suits(r.Context(), has...); err != nil {
 		r.Errorf("for what it has: %v", err)
 	}

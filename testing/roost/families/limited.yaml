@@ -1,0 +1,13 @@
+# As the plain family, on a controller that says of a sensor that it reads nothing, as one of a part that has no power.
+apiVersion: roost/v1
+kind: Family
+baseline: dmtf
+roles:
+  system: /redfish/v1/Systems/1
+  manager: /redfish/v1/Managers/1
+defaults:
+  bodies:
+    invalid:
+      sensor-reading: {value: {reading: "null", state: UnavailableOffline}, from: manual}
+  writes:
+    precondition: {value: {status: 412, form: redfish, messageId: PreconditionFailed}, from: manual}

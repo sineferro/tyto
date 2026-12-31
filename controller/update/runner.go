@@ -30,6 +30,9 @@ type Controller struct {
 	Reset  func(machine.Reset) machine.Result
 	// Refusal is the id of the message that a write is answered with where the machine refuses it so, "" where that has none.
 	Refusal func(machine.Result) string
+	// Stops says whether something refuses, by now, an update that was taken before its image came, and the ids of the messages
+	// that say what. It is called in the controller's turn at writes, and not with the Runner's lock held.
+	Stops func() (messages []string, stopped bool)
 }
 
 // Runner runs the updates of one controller and holds its Tasks. Its lock is held over a flash, and so over the hooks that the

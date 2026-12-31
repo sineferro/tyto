@@ -24,6 +24,12 @@ func (s *Sim) Lockdown(on bool) {
 	s.locked = on
 }
 
+func (s *Sim) lockedDown() bool {
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
+	return s.locked
+}
+
 // StopReports stops the refresh of the controller's metric report entries, as a report service that hangs does: each
 // holds its value and Timestamp, with nothing to say it is stale, while the machine and every live read move on. A resume,
 // or the controller's reset or restore, has them refresh again from the first refresh due after it. A controller that
@@ -45,9 +51,9 @@ func (s *Sim) Recover() {
 	s.reboot(false, false, ByRecovery)
 }
 
-// FactoryDefault is a reset that also clears the lockdown, empties the configuration store but for the certificates that clients
-// posted, drops the event subscriptions that clients made, and takes a boot override away. The logs keep their entries.
-// The unmodelled writes stay listed: they describe the run, not the controller. It must not be called from within a
+// FactoryDefault is a reset that also takes back all that clients set, of its accounts, its IPMI, its certificate and its clock
+// too, and a boot override. What stays are the certificates that clients posted, the entries of the logs, and the list of the
+// unmodelled writes, which describes the run and not the controller. It must not be called from within a
 // request, which resets by reboot.
 func (s *Sim) FactoryDefault() {
 	defer s.operate()()
@@ -147,6 +153,9 @@ func (s *Sim) reboot(factory, clean bool, by string) {
 	s.book.rebooted(until)
 	if factory {
 		s.disarm(func(a machine.Act) { s.actOn(a) })
+		if machine.ThresholdsChanged(s.m.View()) {
+			s.actOn(machine.ClearThresholds{}) // which the machine takes from the controller of its computer alone
+		}
 	} else {
 		s.invalidate(s.counting())
 	}

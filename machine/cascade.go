@@ -48,7 +48,7 @@ func (m *Core) effect(tx *txn, part, ev string) {
 		}
 	}
 	pk, bk := statekey.Region(part, statekey.PowerRegion), statekey.Region(part, statekey.BootProgress)
-	_, hasPower := tx.get(pk)
+	was, hasPower := tx.get(pk)
 	_, hasBoot := tx.get(bk)
 	switch ev {
 	case "ac-loss", "power-off", "standby", "dc-cycle", "ac-cycle":
@@ -56,9 +56,7 @@ func (m *Core) effect(tx *txn, part, ev string) {
 		m.interrupt(tx, []string{part})
 		tx.lost = m.riders(append(tx.lost, part), part)
 		if _, computer := m.hw.Computers[part]; computer {
-			if tx.text(pk) != statekey.PowerOff {
-				tx.cut = append(tx.cut, part)
-			}
+			m.cut(tx, part)
 			m.told(tx, part, backend.Kill)
 		}
 	}
@@ -78,8 +76,9 @@ func (m *Core) effect(tx *txn, part, ev string) {
 			tx.quiet(part)
 		}
 		if _, computer := m.hw.Computers[part]; computer {
-			n, _ := strconv.ParseUint(tx.text(statekey.Region(part, statekey.Resets)), 10, 64)
-			tx.put(statekey.Region(part, statekey.Resets), strconv.FormatUint(n+1, 10))
+			if tx.text(pk) != was.Text { // what is off already loses nothing
+				m.countReset(tx, part)
+			}
 			tx.unread = append(tx.unread, part)
 			m.interrupt(tx, m.installing(tx, part))
 			tx.clear(statekey.Region(part, statekey.Halted))
@@ -93,6 +92,19 @@ func (m *Core) effect(tx *txn, part, ev string) {
 			}
 		}
 	}
+}
+
+// cut notes that the computer loses its power, where it has any.
+func (m *Core) cut(tx *txn, computer string) {
+	if tx.text(statekey.Region(computer, statekey.PowerRegion)) != statekey.PowerOff {
+		tx.cut = append(tx.cut, computer)
+	}
+}
+
+func (m *Core) countReset(tx *txn, computer string) {
+	k := statekey.Region(computer, statekey.Resets)
+	n, _ := strconv.ParseUint(tx.text(k), 10, 64)
+	tx.put(k, strconv.FormatUint(n+1, 10))
 }
 
 // riders is every part part carries, at any depth, that has no chart of its own and so goes through what its board does.

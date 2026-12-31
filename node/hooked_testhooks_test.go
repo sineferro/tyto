@@ -200,7 +200,7 @@ func TestDoorHurries(t *testing.T) {
 			left.Done()
 			hurried, closed := make(chan struct{}), make(chan func(bool), 1)
 			a.Waited(func() { close(hurried) })
-			go func() { closed <- h.door.close(func() {}) }()
+			go func() { closed <- h.door.close(func(func()) {}) }()
 			nodetest.Within(t, hurried)
 			select {
 			case <-closed:

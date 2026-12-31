@@ -49,6 +49,8 @@ var leveled = []struct {
 	{sensors, getThresholds, []byte{1}, user, 0},
 	{sensors, getHysteresis, []byte{1, 0xff}, user, 0},
 	{sensors, getFactors, []byte{1, 0}, user, 0},
+	{sensors, setThresholds, []byte{1, 0, 0, 0, 0, 0, 0, 0}, operator, 0xcd}, // of a sensor whose record lets nobody
+	{sensors, setHysteresis, []byte{1, 0xff, 0, 0}, operator, 0xcd},
 
 	{storage, getLogInfo, nil, user, 0},
 	{storage, reserveLog, nil, user, 0},

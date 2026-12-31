@@ -3,19 +3,22 @@
 package serve
 
 import (
+	"bufio"
 	"context"
 	"io"
 	"net"
+	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"slices"
 	"strings"
 	"syscall"
 	"testing"
 
 	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/program/exit"
+	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 )
 
@@ -54,11 +57,22 @@ func TestServeEnded(t *testing.T) {
 	t.Run("a hangup is left ignored where the run was started so, as nohup does", func(t *testing.T) {
 		signal.Ignore(syscall.SIGHUP)
 		t.Cleanup(heeded)
-		if got := ending(); slices.Contains(got, os.Signal(syscall.SIGHUP)) || len(got) != 2 {
-			t.Errorf("the run ends on %v", got)
+		ctx, cancel := context.WithTimeout(context.Background(), failsafe)
+		defer cancel()
+		served := false
+		err := invoked(ctx, Env{Stdout: announced(func() { served = signal.Ignored(syscall.SIGHUP); cancel() }),
+			Stderr: &guardedBuffer{}, Clock: clock.NewDriven(epoch)},
+			capturedAs([]string{"--replay", dump, "--addr", testkit.Loopback(), "--admin-addr", testkit.Loopback()})...)
+		if exit.Code(err) != 0 || !served {
+			t.Errorf("serve = %v, a hangup ignored while it served: %v; want 0 and true", err, served)
 		}
 	})
 }
+
+// announced is a standard output that is called once the addresses are written to it.
+type announced func()
+
+func (a announced) Write(p []byte) (int, error) { a(); return len(p), nil }
 
 // endsInput is a standard output that ends the run's input once the addresses are written to it.
 type endsInput struct{ in io.Closer }
@@ -110,4 +124,68 @@ func socketDir(t *testing.T) string {
 	testkit.Must(t, err)
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	return dir
+}
+
+// childLine is the variable that has TestServeChild serve, by the lines of its value.
+const childLine = "SERVE_TEST_CHILD"
+
+// TestServeChild is tyto serve in a process of its own, for a test that starts it.
+func TestServeChild(t *testing.T) {
+	line := os.Getenv(childLine)
+	if line == "" {
+		t.Skip("another test starts it")
+	}
+	t.Setenv("TYTO_ADMIN_TOKEN", adminSecret)
+	os.Exit(exit.Code(invoked(context.Background(), Env{Stdout: os.Stdout, Stderr: os.Stderr, Clock: clock.Real()},
+		strings.Split(line, "\n")...)))
+}
+
+// A log that is piped to a program that has ended is lost, and the node is not: Go would end the process at its next line.
+func TestServeOutlivesItsLogsReader(t *testing.T) {
+	dir := t.TempDir()
+	crash, path := filepath.Join(dir, "crash"), filepath.Join(dir, "software")
+	testkit.Must(t, syscall.Mkfifo(crash, 0o600))
+	script := "#!/bin/sh\nread x < " + crash + "\nexit 3\n"
+	testkit.Must(t, os.WriteFile(path, []byte(script), 0o700)) //nolint:gosec // it is to be run
+	m := machines.Named(t, "host-on")                          // whose computer has booted as the node starts
+	line := modelledFrom(t, m).line("--platform", m.Machine.Platform, "--bundle", m.Bundles(t)[0], "--host-program", path,
+		"--addr", testkit.Loopback(), "--admin-addr", testkit.Loopback())
+	reader, log, err := os.Pipe()
+	testkit.Must(t, err)
+	cmd := exec.Command(os.Args[0], "-test.run=^TestServeChild$")
+	cmd.Env, cmd.Stderr = append(os.Environ(), childLine+"="+strings.Join(line, "\n")), log
+	out, err := cmd.StdoutPipe()
+	testkit.Must(t, err)
+	testkit.Must(t, cmd.Start())
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	testkit.Must(t, reader.Close())
+	testkit.Must(t, log.Close())
+	admin := ""
+	for sc := bufio.NewScanner(out); admin == "" && sc.Scan(); {
+		if a, ok := strings.CutPrefix(sc.Text(), "admin "); ok {
+			admin = a
+		}
+	}
+	if admin == "" {
+		t.Fatalf("the run ended before it served: %v", cmd.Wait())
+	}
+	testkit.Must(t, os.WriteFile(crash, []byte("now\n"), 0)) // waits for the program to read it
+	ctx, cancel := context.WithTimeout(t.Context(), failsafe)
+	defer cancel()
+	for told := false; !told; { // the failure is listed as its line is logged
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+admin+"/admin/v1/status", nil)
+		testkit.Must(t, err)
+		req.Header.Set("Authorization", "Bearer "+adminSecret)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("the node is gone once it has logged: %v", err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		told = strings.Contains(string(b), `"kind":"host"`)
+	}
+	testkit.Must(t, cmd.Process.Signal(syscall.SIGTERM))
+	if err := cmd.Wait(); err != nil {
+		t.Errorf("the run ended with %v, want 0 at the SIGTERM", err)
+	}
 }

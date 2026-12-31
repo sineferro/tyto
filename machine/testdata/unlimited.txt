@@ -1,0 +1,397 @@
+2026-03-04T05:06:07Z operator {Quantity:gpu1.temp Text:95.5}
+  1 f:gpu1.temp.hold {Text:95.5 Validity:valid} gone=false
+  2 q:gpu1.temp {Text:95.5 Validity:valid} gone=false
+2026-03-04T05:06:08Z scheduler {}
+  3 q:fan1.power {Text:2.74 Validity:valid} gone=false
+  4 q:fan1.energy {Text:2.74 Validity:valid} gone=false
+  5 q:fan1.rpm {Text:8960 Validity:valid} gone=false
+  6 q:gpu1.mixed {Text:4 Validity:valid} gone=false
+  7 q:gpu1.rate {Text:3 Validity:valid} gone=false
+  8 q:gpu1.read {Text:3 Validity:valid} gone=false
+  9 q:gpu1.margin {Text:11 Validity:valid} gone=false
+  10 q:host.cpu {Text:51 Validity:valid} gone=false
+  11 q:psu1.draw {Text:296 Validity:valid} gone=false
+  12 q:psu1.out {Text:12.03 Validity:valid} gone=false
+  13 q:psu1.gated {Text:3000 Validity:valid} gone=false
+2026-03-04T05:06:09Z scheduler {}
+  14 q:fan1.power {Text:2.29 Validity:valid} gone=false
+  15 q:fan1.energy {Text:5.03 Validity:valid} gone=false
+  16 q:fan1.rpm {Text:8959 Validity:valid} gone=false
+  17 q:gpu1.mixed {Text:2 Validity:valid} gone=false
+  18 q:gpu1.rate {Text:6 Validity:valid} gone=false
+  19 q:gpu1.read {Text:6 Validity:valid} gone=false
+  20 q:psu1.gated {Text:6000 Validity:valid} gone=false
+2026-03-04T05:06:10Z scheduler {}
+  21 q:fan1.power {Text:2.68 Validity:valid} gone=false
+  22 q:fan1.energy {Text:7.71 Validity:valid} gone=false
+  23 q:fan1.rpm {Text:9026 Validity:valid} gone=false
+  24 q:gpu1.mixed {Text:4 Validity:valid} gone=false
+  25 q:gpu1.rate {Text:9 Validity:valid} gone=false
+  26 q:gpu1.read {Text:9 Validity:valid} gone=false
+  27 q:psu1.out {Text:12.14 Validity:valid} gone=false
+  28 q:psu1.gated {Text:9000 Validity:valid} gone=false
+2026-03-04T05:06:10Z operator {Component:gpu1 Health:critical}
+  29 gpu1.health {Text:critical Validity:valid} gone=false
+  30 gpu1.health-kept {Text:critical Validity:valid} gone=false
+2026-03-04T05:06:11Z scheduler {}
+  31 q:fan1.power {Text:2.42 Validity:valid} gone=false
+  32 q:fan1.energy {Text:10.13 Validity:valid} gone=false
+  33 q:fan1.rpm {Text:9014 Validity:valid} gone=false
+  34 q:gpu1.mixed {Text:2 Validity:valid} gone=false
+  35 q:gpu1.rate {Text:12 Validity:valid} gone=false
+  36 q:gpu1.read {Text:12 Validity:valid} gone=false
+  37 q:host.cpu {Text:49 Validity:valid} gone=false
+  38 q:psu1.out {Text:12.19 Validity:valid} gone=false
+  39 q:psu1.gated {Text:12000 Validity:valid} gone=false
+2026-03-04T05:06:12Z scheduler {}
+  40 q:fan1.power {Text:2.39 Validity:valid} gone=false
+  41 q:fan1.energy {Text:12.52 Validity:valid} gone=false
+  42 q:fan1.rpm {Text:9029 Validity:valid} gone=false
+  43 q:gpu1.mixed {Text:3 Validity:valid} gone=false
+  44 q:gpu1.rate {Text:15 Validity:valid} gone=false
+  45 q:gpu1.read {Text:15 Validity:valid} gone=false
+  46 q:host.cpu {Text:50 Validity:valid} gone=false
+  47 q:psu1.out {Text:12.17 Validity:valid} gone=false
+  48 q:psu1.gated {Text:15000 Validity:valid} gone=false
+2026-03-04T05:06:13Z scheduler {}
+  49 q:fan1.power {Text:2.65 Validity:valid} gone=false
+  50 q:fan1.energy {Text:15.17 Validity:valid} gone=false
+  51 q:fan1.rpm {Text:8983 Validity:valid} gone=false
+  52 q:gpu1.rate {Text:18 Validity:valid} gone=false
+  53 q:gpu1.read {Text:18 Validity:valid} gone=false
+  54 q:psu1.out {Text:12.15 Validity:valid} gone=false
+  55 q:psu1.gated {Text:18000 Validity:valid} gone=false
+2026-03-04T05:06:13Z operator {Quantity:psu1.out By:-3.5}
+  56 f:psu1.out.offset {Text:-3.5 Validity:valid} gone=false
+2026-03-04T05:06:14Z scheduler {}
+  57 q:fan1.power {Text:2.60 Validity:valid} gone=false
+  58 q:fan1.energy {Text:17.77 Validity:valid} gone=false
+  59 q:fan1.rpm {Text:8967 Validity:valid} gone=false
+  60 q:gpu1.mixed {Text:4 Validity:valid} gone=false
+  61 q:gpu1.rate {Text:21 Validity:valid} gone=false
+  62 q:gpu1.read {Text:21 Validity:valid} gone=false
+  63 q:host.cpu {Text:49 Validity:valid} gone=false
+  64 q:psu1.out {Text:8.75 Validity:valid} gone=false
+  65 q:psu1.gated {Text:21000 Validity:valid} gone=false
+2026-03-04T05:06:15Z scheduler {}
+  66 q:fan1.power {Text:2.71 Validity:valid} gone=false
+  67 q:fan1.energy {Text:20.48 Validity:valid} gone=false
+  68 q:fan1.rpm {Text:9002 Validity:valid} gone=false
+  69 q:gpu1.mixed {Text:3 Validity:valid} gone=false
+  70 q:gpu1.rate {Text:24 Validity:valid} gone=false
+  71 q:gpu1.read {Text:24 Validity:valid} gone=false
+  72 q:psu1.out {Text:8.53 Validity:valid} gone=false
+  73 q:psu1.gated {Text:24000 Validity:valid} gone=false
+2026-03-04T05:06:16Z scheduler {}
+  74 q:fan1.power {Text:2.51 Validity:valid} gone=false
+  75 q:fan1.energy {Text:22.99 Validity:valid} gone=false
+  76 q:fan1.rpm {Text:8994 Validity:valid} gone=false
+  77 q:gpu1.mixed {Text:4 Validity:valid} gone=false
+  78 q:gpu1.rate {Text:27 Validity:valid} gone=false
+  79 q:gpu1.read {Text:27 Validity:valid} gone=false
+  80 q:host.cpu {Text:50 Validity:valid} gone=false
+  81 q:psu1.out {Text:8.40 Validity:valid} gone=false
+  82 q:psu1.gated {Text:27000 Validity:valid} gone=false
+2026-03-04T05:06:16Z operator {Quantity:gpu1.temp Text:}
+  83 f:gpu1.temp.hold {Text: Validity:} gone=true
+2026-03-04T05:06:17Z scheduler {}
+  84 q:fan1.power {Text:2.61 Validity:valid} gone=false
+  85 q:fan1.energy {Text:25.60 Validity:valid} gone=false
+  86 q:fan1.rpm {Text:8965 Validity:valid} gone=false
+  87 q:gpu1.rate {Text:30 Validity:valid} gone=false
+  88 q:gpu1.read {Text:30 Validity:valid} gone=false
+  89 q:gpu1.temp {Text:40 Validity:valid} gone=false
+  90 q:gpu1.margin {Text:-45 Validity:valid} gone=false
+  91 q:psu1.draw {Text:240 Validity:valid} gone=false
+  92 q:psu1.out {Text:8.43 Validity:valid} gone=false
+  93 q:psu1.gated {Text:30000 Validity:valid} gone=false
+2026-03-04T05:06:18Z scheduler {}
+  94 q:fan1.power {Text:2.62 Validity:valid} gone=false
+  95 q:fan1.energy {Text:28.22 Validity:valid} gone=false
+  96 q:fan1.rpm {Text:9042 Validity:valid} gone=false
+  97 q:gpu1.rate {Text:33 Validity:valid} gone=false
+  98 q:gpu1.read {Text:33 Validity:valid} gone=false
+  99 q:psu1.out {Text:8.57 Validity:valid} gone=false
+  100 q:psu1.gated {Text:33000 Validity:valid} gone=false
+2026-03-04T05:06:19Z scheduler {}
+  101 q:fan1.power {Text:2.53 Validity:valid} gone=false
+  102 q:fan1.energy {Text:30.75 Validity:valid} gone=false
+  103 q:fan1.rpm {Text:9033 Validity:valid} gone=false
+  104 q:gpu1.rate {Text:36 Validity:valid} gone=false
+  105 q:gpu1.read {Text:36 Validity:valid} gone=false
+  106 q:gpu1.temp {Text:42 Validity:valid} gone=false
+  107 q:gpu1.margin {Text:-43 Validity:valid} gone=false
+  108 q:host.cpu {Text:49 Validity:valid} gone=false
+  109 q:psu1.draw {Text:242 Validity:valid} gone=false
+  110 q:psu1.out {Text:8.26 Validity:valid} gone=false
+  111 q:psu1.gated {Text:36000 Validity:valid} gone=false
+2026-03-04T05:06:19Z operator {Target:gpu1 Name:absent Arg: Clear:false}
+  112 f:gpu1.absent {Text: Validity:valid} gone=false
+  113 q:gpu1.flat {Text:7.0 Validity:absent} gone=false
+  114 q:gpu1.given {Text:25 Validity:absent} gone=false
+  115 q:gpu1.idle {Text:0 Validity:absent} gone=false
+  116 q:gpu1.mixed {Text:4 Validity:absent} gone=false
+  117 q:gpu1.rate {Text:36 Validity:absent} gone=false
+  118 q:gpu1.read {Text:36 Validity:absent} gone=false
+  119 q:gpu1.sum {Text:32.5 Validity:absent} gone=false
+  120 q:gpu1.temp {Text:42 Validity:absent} gone=false
+  121 q:gpu1.margin {Text:-43 Validity:absent} gone=false
+  122 q:psu1.draw {Text:242 Validity:absent} gone=false
+2026-03-04T05:06:20Z scheduler {}
+  123 q:fan1.power {Text:2.63 Validity:valid} gone=false
+  124 q:fan1.energy {Text:33.38 Validity:valid} gone=false
+  125 q:fan1.rpm {Text:9004 Validity:valid} gone=false
+  126 q:host.cpu {Text:51 Validity:valid} gone=false
+  127 q:psu1.out {Text:8.44 Validity:valid} gone=false
+  128 q:psu1.gated {Text:39000 Validity:valid} gone=false
+2026-03-04T05:06:21Z scheduler {}
+  129 q:fan1.power {Text:2.45 Validity:valid} gone=false
+  130 q:fan1.energy {Text:35.83 Validity:valid} gone=false
+  131 q:fan1.rpm {Text:9025 Validity:valid} gone=false
+  132 q:host.cpu {Text:50 Validity:valid} gone=false
+  133 q:psu1.out {Text:8.30 Validity:valid} gone=false
+  134 q:psu1.gated {Text:42000 Validity:valid} gone=false
+2026-03-04T05:06:22Z scheduler {}
+  135 q:fan1.power {Text:2.32 Validity:valid} gone=false
+  136 q:fan1.energy {Text:38.15 Validity:valid} gone=false
+  137 q:fan1.rpm {Text:8995 Validity:valid} gone=false
+  138 q:host.cpu {Text:49 Validity:valid} gone=false
+  139 q:psu1.out {Text:8.75 Validity:valid} gone=false
+  140 q:psu1.gated {Text:45000 Validity:valid} gone=false
+2026-03-04T05:06:22Z operator {Quantity:fan1.rpm}
+  141 f:fan1.rpm.hold {Text:8995 Validity:valid} gone=false
+2026-03-04T05:06:23Z scheduler {}
+  142 q:fan1.power {Text:2.75 Validity:valid} gone=false
+  143 q:fan1.energy {Text:40.90 Validity:valid} gone=false
+  144 q:host.cpu {Text:50 Validity:valid} gone=false
+  145 q:psu1.out {Text:8.62 Validity:valid} gone=false
+  146 q:psu1.gated {Text:48000 Validity:valid} gone=false
+2026-03-04T05:06:24Z scheduler {}
+  147 q:fan1.power {Text:2.55 Validity:valid} gone=false
+  148 q:fan1.energy {Text:43.45 Validity:valid} gone=false
+  149 q:psu1.out {Text:8.26 Validity:valid} gone=false
+  150 q:psu1.gated {Text:51000 Validity:valid} gone=false
+2026-03-04T05:06:25Z scheduler {}
+  151 q:fan1.power {Text:2.47 Validity:valid} gone=false
+  152 q:fan1.energy {Text:45.92 Validity:valid} gone=false
+  153 q:host.cpu {Text:51 Validity:valid} gone=false
+  154 q:psu1.out {Text:8.65 Validity:valid} gone=false
+  155 q:psu1.gated {Text:54000 Validity:valid} gone=false
+2026-03-04T05:06:25Z operator {Target:gpu1 Name:absent Arg: Clear:true}
+  156 f:gpu1.absent {Text: Validity:} gone=true
+  157 q:gpu1.flat {Text:7.0 Validity:valid} gone=false
+  158 q:gpu1.given {Text:25 Validity:valid} gone=false
+  159 q:gpu1.idle {Text:0 Validity:valid} gone=false
+  160 q:gpu1.mixed {Text:2 Validity:valid} gone=false
+  161 q:gpu1.rate {Text:36 Validity:valid} gone=false
+  162 q:gpu1.read {Text:36 Validity:valid} gone=false
+  163 q:gpu1.sum {Text:32.5 Validity:valid} gone=false
+  164 q:gpu1.temp {Text:39 Validity:valid} gone=false
+  165 q:gpu1.margin {Text:-46 Validity:valid} gone=false
+  166 q:psu1.draw {Text:239 Validity:valid} gone=false
+2026-03-04T05:06:26Z scheduler {}
+  167 q:fan1.power {Text:2.68 Validity:valid} gone=false
+  168 q:fan1.energy {Text:48.60 Validity:valid} gone=false
+  169 q:gpu1.rate {Text:39 Validity:valid} gone=false
+  170 q:gpu1.read {Text:39 Validity:valid} gone=false
+  171 q:gpu1.temp {Text:42 Validity:valid} gone=false
+  172 q:gpu1.margin {Text:-43 Validity:valid} gone=false
+  173 q:host.cpu {Text:50 Validity:valid} gone=false
+  174 q:psu1.draw {Text:242 Validity:valid} gone=false
+  175 q:psu1.out {Text:8.67 Validity:valid} gone=false
+  176 q:psu1.gated {Text:57000 Validity:valid} gone=false
+2026-03-04T05:06:27Z scheduler {}
+  177 q:fan1.power {Text:2.64 Validity:valid} gone=false
+  178 q:fan1.energy {Text:51.24 Validity:valid} gone=false
+  179 q:gpu1.rate {Text:42 Validity:valid} gone=false
+  180 q:gpu1.read {Text:42 Validity:valid} gone=false
+  181 q:gpu1.temp {Text:40 Validity:valid} gone=false
+  182 q:gpu1.margin {Text:-45 Validity:valid} gone=false
+  183 q:host.cpu {Text:51 Validity:valid} gone=false
+  184 q:psu1.draw {Text:240 Validity:valid} gone=false
+  185 q:psu1.out {Text:8.39 Validity:valid} gone=false
+  186 q:psu1.gated {Text:60000 Validity:valid} gone=false
+2026-03-04T05:06:28Z scheduler {}
+  187 q:fan1.power {Text:2.66 Validity:valid} gone=false
+  188 q:fan1.energy {Text:53.90 Validity:valid} gone=false
+  189 q:gpu1.mixed {Text:4 Validity:valid} gone=false
+  190 q:gpu1.rate {Text:45 Validity:valid} gone=false
+  191 q:gpu1.read {Text:45 Validity:valid} gone=false
+  192 q:gpu1.temp {Text:42 Validity:valid} gone=false
+  193 q:gpu1.margin {Text:-43 Validity:valid} gone=false
+  194 q:host.cpu {Text:49 Validity:valid} gone=false
+  195 q:psu1.draw {Text:242 Validity:valid} gone=false
+  196 q:psu1.out {Text:8.74 Validity:valid} gone=false
+  197 q:psu1.gated {Text:63000 Validity:valid} gone=false
+2026-03-04T05:06:28Z operator {Component:gpu1 Health:ok}
+  198 gpu1.health {Text:ok Validity:valid} gone=false
+2026-03-04T05:06:29Z scheduler {}
+  199 q:fan1.power {Text:2.72 Validity:valid} gone=false
+  200 q:fan1.energy {Text:56.62 Validity:valid} gone=false
+  201 q:gpu1.mixed {Text:2 Validity:valid} gone=false
+  202 q:gpu1.rate {Text:48 Validity:valid} gone=false
+  203 q:gpu1.read {Text:48 Validity:valid} gone=false
+  204 q:gpu1.temp {Text:41 Validity:valid} gone=false
+  205 q:gpu1.margin {Text:-44 Validity:valid} gone=false
+  206 q:psu1.draw {Text:241 Validity:valid} gone=false
+  207 q:psu1.out {Text:8.42 Validity:valid} gone=false
+  208 q:psu1.gated {Text:66000 Validity:valid} gone=false
+2026-03-04T05:06:30Z scheduler {}
+  209 q:fan1.power {Text:2.60 Validity:valid} gone=false
+  210 q:fan1.energy {Text:59.22 Validity:valid} gone=false
+  211 q:gpu1.mixed {Text:4 Validity:valid} gone=false
+  212 q:gpu1.rate {Text:51 Validity:valid} gone=false
+  213 q:gpu1.read {Text:51 Validity:valid} gone=false
+  214 q:gpu1.temp {Text:39 Validity:valid} gone=false
+  215 q:gpu1.margin {Text:-46 Validity:valid} gone=false
+  216 q:host.cpu {Text:50 Validity:valid} gone=false
+  217 q:psu1.draw {Text:239 Validity:valid} gone=false
+  218 q:psu1.out {Text:8.63 Validity:valid} gone=false
+  219 q:psu1.gated {Text:69000 Validity:valid} gone=false
+2026-03-04T05:06:31Z scheduler {}
+  220 q:fan1.power {Text:2.37 Validity:valid} gone=false
+  221 q:fan1.energy {Text:61.59 Validity:valid} gone=false
+  222 q:gpu1.mixed {Text:3 Validity:valid} gone=false
+  223 q:gpu1.rate {Text:54 Validity:valid} gone=false
+  224 q:gpu1.read {Text:54 Validity:valid} gone=false
+  225 q:gpu1.temp {Text:40 Validity:valid} gone=false
+  226 q:gpu1.margin {Text:-45 Validity:valid} gone=false
+  227 q:host.cpu {Text:51 Validity:valid} gone=false
+  228 q:psu1.draw {Text:240 Validity:valid} gone=false
+  229 q:psu1.out {Text:8.50 Validity:valid} gone=false
+  230 q:psu1.gated {Text:72000 Validity:valid} gone=false
+2026-03-04T05:06:31Z operator {Computer:host Op:off}
+  231 host.power {Text:powering-off Validity:valid} gone=false
+  232 q:host.cpu {Text:51 Validity:unpowered} gone=false
+2026-03-04T05:06:32Z scheduler {Computer:host Op:off}
+  233 host.power {Text:off Validity:valid} gone=false
+  234 host.boot-progress {Text:none Validity:valid} gone=false
+  235 host.boot-progress-since {Text:2026-03-04T05:06:32Z Validity:valid} gone=false
+  236 host.resets {Text:1 Validity:valid} gone=false
+  237 q:gpu1.idle {Text:0 Validity:unpowered} gone=false
+  238 q:gpu1.rate {Text:0 Validity:unpowered} gone=false
+  239 gpu1.power {Text:off Validity:valid} gone=false
+  240 node.power {Text:standby Validity:valid} gone=false
+  241 q:gpu1.flat {Text:7.0 Validity:unpowered} gone=false
+  242 q:gpu1.given {Text:25 Validity:unpowered} gone=false
+  243 q:gpu1.mixed {Text:3 Validity:unpowered} gone=false
+  244 q:gpu1.read {Text:54 Validity:unpowered} gone=false
+  245 q:gpu1.sum {Text:32.5 Validity:unpowered} gone=false
+  246 q:gpu1.temp {Text:40 Validity:unpowered} gone=false
+  247 q:gpu1.margin {Text:-45 Validity:unpowered} gone=false
+  248 q:psu1.draw {Text:240 Validity:unpowered} gone=false
+2026-03-04T05:06:32Z scheduler {}
+  249 q:fan1.power {Text:2.64 Validity:valid} gone=false
+  250 q:fan1.energy {Text:64.23 Validity:valid} gone=false
+  251 q:psu1.aux {Text:0 Validity:valid} gone=false
+  252 q:psu1.in {Text:40 Validity:valid} gone=false
+  253 q:psu1.out {Text:8.69 Validity:valid} gone=false
+  254 q:psu1.standing {Text:40 Validity:valid} gone=false
+2026-03-04T05:06:33Z scheduler {}
+  255 q:fan1.power {Text:2.69 Validity:valid} gone=false
+  256 q:fan1.energy {Text:66.92 Validity:valid} gone=false
+  257 q:psu1.out {Text:8.44 Validity:valid} gone=false
+2026-03-04T05:06:34Z scheduler {}
+  258 q:fan1.power {Text:2.36 Validity:valid} gone=false
+  259 q:fan1.energy {Text:69.28 Validity:valid} gone=false
+  260 q:psu1.out {Text:8.74 Validity:valid} gone=false
+2026-03-04T05:06:34Z operator {Computer:host Op:on}
+  261 node.power {Text:main Validity:valid} gone=false
+  262 host.power {Text:powering-on Validity:valid} gone=false
+2026-03-04T05:06:35Z scheduler {}
+  263 q:fan1.power {Text:2.61 Validity:valid} gone=false
+  264 q:fan1.energy {Text:71.89 Validity:valid} gone=false
+  265 q:psu1.aux {Text:5 Validity:valid} gone=false
+  266 q:psu1.out {Text:8.44 Validity:valid} gone=false
+  267 q:psu1.standing {Text:45 Validity:valid} gone=false
+2026-03-04T05:06:36Z scheduler {Computer:host Op:on}
+  268 host.power {Text:on Validity:valid} gone=false
+  269 gpu1.power {Text:on Validity:valid} gone=false
+  270 q:node.baseline {Text:0 Validity:valid} gone=false
+  271 q:gpu1.flat {Text:7.0 Validity:valid} gone=false
+  272 q:gpu1.given {Text:25 Validity:valid} gone=false
+  273 q:gpu1.idle {Text:0 Validity:valid} gone=false
+  274 q:gpu1.mixed {Text:2 Validity:valid} gone=false
+  275 q:gpu1.rate {Text:0 Validity:valid} gone=false
+  276 q:gpu1.read {Text:0 Validity:valid} gone=false
+  277 q:gpu1.sum {Text:32.5 Validity:valid} gone=false
+  278 q:gpu1.temp {Text:39 Validity:valid} gone=false
+  279 q:gpu1.margin {Text:-46 Validity:valid} gone=false
+  280 q:host.cpu {Text:50 Validity:valid} gone=false
+  281 q:psu1.draw {Text:239 Validity:valid} gone=false
+2026-03-04T05:06:36Z scheduler {}
+  282 q:fan1.power {Text:2.33 Validity:valid} gone=false
+  283 q:fan1.energy {Text:74.22 Validity:valid} gone=false
+  284 q:gpu1.rate {Text:3 Validity:valid} gone=false
+  285 q:gpu1.read {Text:3 Validity:valid} gone=false
+  286 q:psu1.in {Text:300 Validity:valid} gone=false
+  287 q:psu1.out {Text:8.29 Validity:valid} gone=false
+  288 q:psu1.gated {Text:75000 Validity:valid} gone=false
+  289 q:psu1.standing {Text:305 Validity:valid} gone=false
+2026-03-04T05:06:37Z scheduler {}
+  290 q:fan1.power {Text:2.72 Validity:valid} gone=false
+  291 q:fan1.energy {Text:76.94 Validity:valid} gone=false
+  292 q:gpu1.mixed {Text:3 Validity:valid} gone=false
+  293 q:gpu1.rate {Text:6 Validity:valid} gone=false
+  294 q:gpu1.read {Text:6 Validity:valid} gone=false
+  295 q:psu1.out {Text:8.28 Validity:valid} gone=false
+  296 q:psu1.gated {Text:78000 Validity:valid} gone=false
+2026-03-04T05:06:37Z operator {Feed:feed-a On:false}
+  297 node.power {Text:ac-off Validity:valid} gone=false
+  298 q:gpu1.idle {Text:0 Validity:unpowered} gone=false
+  299 q:gpu1.rate {Text:0 Validity:unpowered} gone=false
+  300 host.power {Text:off Validity:valid} gone=false
+  301 host.resets {Text:2 Validity:valid} gone=false
+  302 gpu1.power {Text:off Validity:valid} gone=false
+  303 psu1.power {Text:off Validity:valid} gone=false
+  304 q:fan1.power {Text:2.72 Validity:unpowered} gone=false
+  305 q:fan1.energy {Text:76.94 Validity:unpowered} gone=false
+  306 q:fan1.rpm {Text:8995 Validity:unpowered} gone=false
+  307 q:fan1.trim {Text:2 Validity:unpowered} gone=false
+  308 q:fan1.top {Text:999999992 Validity:unpowered} gone=false
+  309 q:fan1.over {Text:999999990 Validity:unpowered} gone=false
+  310 q:gpu1.flat {Text:7.0 Validity:unpowered} gone=false
+  311 q:gpu1.given {Text:25 Validity:unpowered} gone=false
+  312 q:gpu1.mixed {Text:3 Validity:unpowered} gone=false
+  313 q:gpu1.read {Text:6 Validity:unpowered} gone=false
+  314 q:gpu1.sum {Text:32.5 Validity:unpowered} gone=false
+  315 q:gpu1.temp {Text:39 Validity:unpowered} gone=false
+  316 q:gpu1.margin {Text:-46 Validity:unpowered} gone=false
+  317 q:host.cpu {Text:50 Validity:unpowered} gone=false
+  318 q:psu1.aux {Text:5 Validity:unpowered} gone=false
+  319 q:psu1.draw {Text:239 Validity:unpowered} gone=false
+  320 q:psu1.errors {Text:1.5e-12 Validity:unpowered} gone=false
+  321 q:psu1.in {Text:300 Validity:unpowered} gone=false
+  322 q:psu1.out {Text:8.28 Validity:unpowered} gone=false
+  323 q:psu1.rating {Text:3000 Validity:unpowered} gone=false
+  324 q:psu1.gated {Text:78000 Validity:unpowered} gone=false
+  325 q:psu1.standing {Text:305 Validity:unpowered} gone=false
+2026-03-04T05:06:40Z operator {Feed:feed-a On:true}
+  326 node.power {Text:standby Validity:valid} gone=false
+  327 psu1.power {Text:on Validity:valid} gone=false
+  328 q:fan1.power {Text:2.70 Validity:valid} gone=false
+  329 q:fan1.energy {Text:76.94 Validity:valid} gone=false
+  330 q:fan1.rpm {Text:8995 Validity:valid} gone=false
+  331 q:fan1.trim {Text:2 Validity:valid} gone=false
+  332 q:fan1.top {Text:999999992 Validity:valid} gone=false
+  333 q:fan1.over {Text:999999990 Validity:valid} gone=false
+  334 q:psu1.aux {Text:0 Validity:valid} gone=false
+  335 q:psu1.errors {Text:1.5e-12 Validity:valid} gone=false
+  336 q:psu1.in {Text:40 Validity:valid} gone=false
+  337 q:psu1.out {Text:8.44 Validity:valid} gone=false
+  338 q:psu1.rating {Text:3000 Validity:valid} gone=false
+  339 q:psu1.gated {Text:78000 Validity:valid} gone=false
+  340 q:psu1.standing {Text:40 Validity:valid} gone=false
+2026-03-04T05:06:41Z scheduler {}
+  341 q:fan1.power {Text:2.34 Validity:valid} gone=false
+  342 q:fan1.energy {Text:79.28 Validity:valid} gone=false
+  343 q:psu1.out {Text:8.56 Validity:valid} gone=false
+2026-03-04T05:06:42Z scheduler {}
+  344 q:fan1.power {Text:2.40 Validity:valid} gone=false
+  345 q:fan1.energy {Text:81.68 Validity:valid} gone=false
+  346 q:psu1.out {Text:8.27 Validity:valid} gone=false
+2026-03-04T05:06:43Z scheduler {}
+  347 q:fan1.power {Text:2.55 Validity:valid} gone=false
+  348 q:fan1.energy {Text:84.23 Validity:valid} gone=false
+  349 q:psu1.out {Text:8.62 Validity:valid} gone=false
+{"format":3,"sku":"rig","seed":7,"now":"2026-03-04T05:06:43Z","state":{"f:fan1.rpm.hold":{"text":"8995","validity":"valid"},"f:psu1.out.offset":{"text":"-3.5","validity":"valid"},"gpu1.health":{"text":"ok","validity":"valid"},"gpu1.health-kept":{"text":"critical","validity":"valid"},"gpu1.power":{"text":"off","validity":"valid"},"host.boot-progress":{"text":"none","validity":"valid"},"host.boot-progress-since":{"text":"2026-03-04T05:06:32Z","validity":"valid"},"host.power":{"text":"off","validity":"valid"},"host.resets":{"text":"2","validity":"valid"},"node.power":{"text":"standby","validity":"valid"},"psu1.power":{"text":"on","validity":"valid"},"q:fan1.energy":{"text":"84.23","validity":"valid"},"q:fan1.over":{"text":"999999990","validity":"valid"},"q:fan1.power":{"text":"2.55","validity":"valid"},"q:fan1.rpm":{"text":"8995","validity":"valid"},"q:fan1.top":{"text":"999999992","validity":"valid"},"q:fan1.trim":{"text":"2","validity":"valid"},"q:gpu1.flat":{"text":"7.0","validity":"unpowered"},"q:gpu1.given":{"text":"25","validity":"unpowered"},"q:gpu1.idle":{"text":"0","validity":"unpowered"},"q:gpu1.margin":{"text":"-46","validity":"unpowered"},"q:gpu1.mixed":{"text":"3","validity":"unpowered"},"q:gpu1.rate":{"text":"0","validity":"unpowered"},"q:gpu1.read":{"text":"6","validity":"unpowered"},"q:gpu1.sum":{"text":"32.5","validity":"unpowered"},"q:gpu1.temp":{"text":"39","validity":"unpowered"},"q:host.cpu":{"text":"50","validity":"unpowered"},"q:node.baseline":{"text":"0","validity":"valid"},"q:psu1.aux":{"text":"0","validity":"valid"},"q:psu1.draw":{"text":"239","validity":"unpowered"},"q:psu1.errors":{"text":"1.5e-12","validity":"valid"},"q:psu1.gated":{"text":"78000","validity":"valid"},"q:psu1.in":{"text":"40","validity":"valid"},"q:psu1.out":{"text":"8.62","validity":"valid"},"q:psu1.rating":{"text":"3000","validity":"valid"},"q:psu1.standing":{"text":"40","validity":"valid"}},"scheduled":[]}

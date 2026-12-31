@@ -29,6 +29,14 @@ type Machine struct {
 	// Baseline and Numbers are of the same instant, and made for a question in the same way.
 	Baseline func() operator.MachineBaseline
 	Numbers  func() []operator.MachineNumber
+	// Alarms are of the same instant, by name and without their parts, and made in the same way. AlarmParts are those of the
+	// alarm at a place in them, AlarmWorsens what has a worse health while it stands by a key, "" for nothing, and AlarmSets what
+	// it sets meanwhile. AlarmLog is what logs tell of alarms.
+	Alarms       func() []bodies.Alarm
+	AlarmParts   func(alarm int) []bodies.AlarmPart
+	AlarmWorsens func(alarm int, key string) string
+	AlarmSets    func(alarm int, key string) []operator.AlarmPlace
+	AlarmLog     func() []operator.AlarmEntry
 }
 
 // parsed is the schema. The first question of the process makes it, and it knows nothing of any node.
@@ -62,6 +70,72 @@ type question struct {
 	shown                                                func() *shown
 	baseline                                             func() operator.MachineBaseline
 	numbers                                              func() *numbers
+	alarms                                               func() *alarms
+	logged                                               func() *logged
+}
+
+// alarms are those of the machine, and the ways to their parts once one was looked for.
+type alarms struct {
+	all    []bodies.Alarm
+	named  map[string][]int
+	parts  func(alarm int) []alarmPart
+	ofKeys func() *alarmParts
+}
+
+// alarmParts are the parts of every alarm, by what their keys are of, and what has a worse health by them.
+type alarmParts struct {
+	all               []alarmPart
+	byOwner, bySignal map[string][]int
+}
+
+func (q *question) waysToAlarms() *alarms {
+	a := &alarms{all: q.Alarms()}
+	a.named = by(a.all, func(x *bodies.Alarm) string { return x.Name })
+	made := make([][]alarmPart, len(a.all))
+	a.parts = func(i int) []alarmPart {
+		if made[i] == nil {
+			for _, is := range q.AlarmParts(i) {
+				made[i] = append(made[i], alarmPart{q, i, is})
+			}
+		}
+		return made[i]
+	}
+	a.ofKeys = sync.OnceValue(func() *alarmParts {
+		p := &alarmParts{}
+		for i := range a.all {
+			parts := a.parts(i)
+			if !q.Visit(1 + len(parts)) { // each was looked through
+				break
+			}
+			p.all = append(p.all, parts...)
+		}
+		p.byOwner = map[string][]int{}
+		for i := range p.all {
+			x := &p.all[i]
+			p.byOwner[x.is.Owner] = append(p.byOwner[x.is.Owner], i)
+			if worse := x.worsens(); worse != "" && worse != x.is.Owner {
+				p.byOwner[worse] = append(p.byOwner[worse], i)
+			}
+		}
+		p.bySignal = by(p.all, func(x *alarmPart) string { return x.signal() })
+		return p
+	})
+	return a
+}
+
+// logged are the entries that tell of alarms, by the alarm and its key.
+type logged struct {
+	all    []operator.AlarmEntry
+	byPart map[[2]string][]int
+}
+
+func waysToLogged(all []operator.AlarmEntry) *logged {
+	l := &logged{all: all, byPart: map[[2]string][]int{}}
+	for i := range all {
+		of := [2]string{all[i].Alarm, all[i].Key}
+		l.byPart[of] = append(l.byPart[of], i)
+	}
+	return l
 }
 
 // numbers are those of the hardware, by what has each and by the keys of the state.
@@ -149,6 +223,8 @@ func about(m Machine, b *gqlguard.Budget) *question {
 		numbers:  sync.OnceValue(func() *numbers { return waysTo(m.Numbers()) }),
 		bodied:   lazily(s.Controllers, func(c *operator.StructureController) string { return c.Component }),
 	}
+	q.alarms = sync.OnceValue(q.waysToAlarms)
+	q.logged = sync.OnceValue(func() *logged { return waysToLogged(m.AlarmLog()) })
 	return q
 }
 

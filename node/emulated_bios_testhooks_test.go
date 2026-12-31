@@ -24,30 +24,30 @@ import (
 // bmcFirmware plays the controller's answers to what the BIOS asks, and keeps what it was asked.
 type bmcFirmware struct {
 	mu    sync.Mutex
-	reqs  []emulated.Request
-	flags []byte                                               // the data of a Get of the boot flags, after its two bytes
-	acked bool                                                 // whether it serves the acknowledge parameter
-	fail  func(emulated.Request) (emulated.Reply, error, bool) // an answer in place of the script's
-	asked chan struct{}                                        // gets a value as the boot flags are asked
-	sets  chan struct{}                                        // gets a value as a Set of boot options is taken
+	reqs  []ipmi.Request
+	flags []byte                                        // the data of a Get of the boot flags, after its two bytes
+	acked bool                                          // whether it serves the acknowledge parameter
+	fail  func(ipmi.Request) (ipmi.Answer, error, bool) // an answer in place of the script's
+	asked chan struct{}                                 // gets a value as the boot flags are asked
+	sets  chan struct{}                                 // gets a value as a Set of boot options is taken
 }
 
 // ask takes a request as the controller does: one whose ctx has ended by the time the script has played it never reaches the
 // firmware.
-func (f *bmcFirmware) ask(ctx context.Context, r emulated.Request) (emulated.Reply, error) {
+func (f *bmcFirmware) ask(ctx context.Context, r ipmi.Request, _ bool) (ipmi.Answer, error) {
 	f.mu.Lock()
 	fail := f.fail
 	f.mu.Unlock()
-	if r.Cmd == board.CmdGetBootOptions && r.Data[0] == 5 {
+	if r.Command == board.CmdGetBootOptions && r.Data[0] == 5 {
 		select {
 		case f.asked <- struct{}{}:
 		default:
 		}
 	}
-	if r.Cmd == board.CmdSetBootOptions {
+	if r.Command == board.CmdSetBootOptions {
 		defer func() { f.sets <- struct{}{} }()
 	}
-	var reply emulated.Reply
+	var reply ipmi.Answer
 	var err error
 	scripted := false
 	if fail != nil {
@@ -55,10 +55,10 @@ func (f *bmcFirmware) ask(ctx context.Context, r emulated.Request) (emulated.Rep
 	}
 	if scripted && err != nil {
 		<-ctx.Done()
-		return emulated.Reply{Code: emulated.CodeTimeout}, err
+		return ipmi.Answer{Completion: emulated.CodeTimeout}, err
 	}
 	if ctx.Err() != nil {
-		return emulated.Reply{Code: emulated.CodeTimeout}, emulated.ErrStalled
+		return ipmi.Answer{Completion: emulated.CodeTimeout}, emulated.ErrStalled
 	}
 	f.mu.Lock()
 	f.reqs = append(f.reqs, r)
@@ -67,14 +67,14 @@ func (f *bmcFirmware) ask(ctx context.Context, r emulated.Request) (emulated.Rep
 		return reply, nil
 	}
 	switch {
-	case r.Cmd == board.CmdGetBootOptions && r.Data[0] == 5:
-		return emulated.Reply{Data: append([]byte{1, 5}, f.flags...)}, nil
-	case r.Cmd == board.CmdGetBootOptions && r.Data[0] == 4 && f.acked:
-		return emulated.Reply{Data: []byte{1, 4, 0, 0}}, nil
-	case r.Cmd == board.CmdGetBootOptions:
-		return emulated.Reply{Code: 0x80}, nil
+	case r.Command == board.CmdGetBootOptions && r.Data[0] == 5:
+		return ipmi.Answer{Data: append([]byte{1, 5}, f.flags...)}, nil
+	case r.Command == board.CmdGetBootOptions && r.Data[0] == 4 && f.acked:
+		return ipmi.Answer{Data: []byte{1, 4, 0, 0}}, nil
+	case r.Command == board.CmdGetBootOptions:
+		return ipmi.Answer{Completion: 0x80}, nil
 	}
-	return emulated.Reply{}, nil
+	return ipmi.Answer{}, nil
 }
 
 // sent is the requests of cmd that the bmcFirmware took, by their data.
@@ -83,7 +83,7 @@ func (f *bmcFirmware) sent(cmd uint8) [][]byte {
 	defer f.mu.Unlock()
 	var out [][]byte
 	for _, r := range f.reqs {
-		if r.Cmd == cmd {
+		if r.Command == cmd {
 			out = append(out, r.Data)
 		}
 	}
@@ -149,15 +149,15 @@ func TestBIOSAsk(t *testing.T) {
 	})
 	t.Run("an answer late in the hold is still cleared, past the hold's end", func(t *testing.T) {
 		late, setting, gate := make(chan struct{}), make(chan struct{}, 1), make(chan struct{})
-		fw := &bmcFirmware{flags: once, fail: func(r emulated.Request) (emulated.Reply, error, bool) {
+		fw := &bmcFirmware{flags: once, fail: func(r ipmi.Request) (ipmi.Answer, error, bool) {
 			switch {
-			case r.Cmd == board.CmdGetBootOptions && r.Data[0] == 5:
+			case r.Command == board.CmdGetBootOptions && r.Data[0] == 5:
 				<-late
-			case r.Cmd == board.CmdSetBootOptions:
+			case r.Command == board.CmdSetBootOptions:
 				setting <- struct{}{}
 				<-gate
 			}
-			return emulated.Reply{}, nil, false
+			return ipmi.Answer{}, nil, false
 		}}
 		e, _ := biosRig(t, fw)
 		powerHost(e)
@@ -180,15 +180,15 @@ func TestBIOSAsk(t *testing.T) {
 		}
 	})
 	t.Run("the node's end ends an ask under way and waits for it, unlogged", func(t *testing.T) {
-		fw := &bmcFirmware{flags: once, fail: func(r emulated.Request) (emulated.Reply, error, bool) {
-			return emulated.Reply{}, emulated.ErrStalled, r.Cmd == board.CmdGetBootOptions && r.Data[0] == 5
+		fw := &bmcFirmware{flags: once, fail: func(r ipmi.Request) (ipmi.Answer, error, bool) {
+			return ipmi.Answer{}, emulated.ErrStalled, r.Command == board.CmdGetBootOptions && r.Data[0] == 5
 		}}
 		e, b := biosRig(t, fw)
 		var asking atomic.Int32
-		b.AskWith(func(ctx context.Context, r emulated.Request) (emulated.Reply, error) {
+		b.AskWith(func(ctx context.Context, r ipmi.Request, once bool) (ipmi.Answer, error) {
 			asking.Add(1)
 			defer asking.Add(-1)
-			return fw.ask(ctx, r)
+			return fw.ask(ctx, r, once)
 		})
 		powerHost(e)
 		<-fw.asked
@@ -201,8 +201,8 @@ func TestBIOSAsk(t *testing.T) {
 		}
 	})
 	t.Run("a clear the firmware refuses is logged once", func(t *testing.T) {
-		fw := &bmcFirmware{flags: once, fail: func(r emulated.Request) (emulated.Reply, error, bool) {
-			return emulated.Reply{Code: 0xd5}, nil, r.Cmd == board.CmdSetBootOptions
+		fw := &bmcFirmware{flags: once, fail: func(r ipmi.Request) (ipmi.Answer, error, bool) {
+			return ipmi.Answer{Completion: 0xd5}, nil, r.Command == board.CmdSetBootOptions
 		}}
 		e, _ := biosRig(t, fw)
 		powerHost(e)
@@ -216,8 +216,8 @@ func TestBIOSAsk(t *testing.T) {
 	})
 	t.Run("a clear the firmware never answers ends at its own bound of 15 seconds", func(t *testing.T) {
 		const bound = 15 * time.Second
-		fw := &bmcFirmware{flags: once, fail: func(r emulated.Request) (emulated.Reply, error, bool) {
-			return emulated.Reply{}, emulated.ErrStalled, r.Cmd == board.CmdSetBootOptions
+		fw := &bmcFirmware{flags: once, fail: func(r ipmi.Request) (ipmi.Answer, error, bool) {
+			return ipmi.Answer{}, emulated.ErrStalled, r.Command == board.CmdSetBootOptions
 		}}
 		e, _ := biosRig(t, fw)
 		powerHost(e)
@@ -231,13 +231,13 @@ func TestBIOSAsk(t *testing.T) {
 		}
 		awaitLog(t, e.n.cfg.Log.(*guardedBuffer), "did not clear")
 	})
-	for name, answer := range map[string]emulated.Reply{
+	for name, answer := range map[string]ipmi.Answer{
 		"an answer too short":              {Data: []byte{1, 5, 0x80}},
-		"a refusal that carries the flags": {Code: 0xc1, Data: append([]byte{1, 5}, once...)},
+		"a refusal that carries the flags": {Completion: 0xc1, Data: append([]byte{1, 5}, once...)},
 	} {
 		t.Run(name+" starts the host with no request", func(t *testing.T) {
-			fw := &bmcFirmware{flags: once, fail: func(r emulated.Request) (emulated.Reply, error, bool) {
-				return answer, nil, r.Cmd == board.CmdGetBootOptions && r.Data[0] == 5
+			fw := &bmcFirmware{flags: once, fail: func(r ipmi.Request) (ipmi.Answer, error, bool) {
+				return answer, nil, r.Command == board.CmdGetBootOptions && r.Data[0] == 5
 			}}
 			e, _ := biosRig(t, fw)
 			powerHost(e)
@@ -286,12 +286,12 @@ func TestBIOSAsk(t *testing.T) {
 	})
 	t.Run("an answer that comes after the bound is refused, logged once, and nothing is sent", func(t *testing.T) {
 		late := make(chan struct{})
-		fw := &bmcFirmware{flags: once, fail: func(r emulated.Request) (emulated.Reply, error, bool) {
-			if r.Cmd == board.CmdGetBootOptions && r.Data[0] == 5 {
+		fw := &bmcFirmware{flags: once, fail: func(r ipmi.Request) (ipmi.Answer, error, bool) {
+			if r.Command == board.CmdGetBootOptions && r.Data[0] == 5 {
 				<-late
-				return emulated.Reply{Data: append([]byte{1, 5}, once...)}, nil, true
+				return ipmi.Answer{Data: append([]byte{1, 5}, once...)}, nil, true
 			}
-			return emulated.Reply{}, nil, false
+			return ipmi.Answer{}, nil, false
 		}}
 		e, _ := biosRig(t, fw)
 		powerHost(e)
@@ -310,12 +310,12 @@ func TestBIOSAsk(t *testing.T) {
 			t.Errorf("the firmware was set %v for a request the machine refused", got)
 		}
 	})
-	for name, silent := range map[string]func(emulated.Request) (emulated.Reply, error, bool){
-		"a refusal": func(emulated.Request) (emulated.Reply, error, bool) {
-			return emulated.Reply{Code: 0xd3}, nil, true
+	for name, silent := range map[string]func(ipmi.Request) (ipmi.Answer, error, bool){
+		"a refusal": func(ipmi.Request) (ipmi.Answer, error, bool) {
+			return ipmi.Answer{Completion: 0xd3}, nil, true
 		},
-		"no answer in time": func(emulated.Request) (emulated.Reply, error, bool) {
-			return emulated.Reply{}, emulated.ErrStalled, true
+		"no answer in time": func(ipmi.Request) (ipmi.Answer, error, bool) {
+			return ipmi.Answer{}, emulated.ErrStalled, true
 		},
 	} {
 		t.Run(name+" ends the hold at its bound, with no request, logged once, and nothing is sent", func(t *testing.T) {
@@ -350,18 +350,18 @@ func TestBIOSAsk(t *testing.T) {
 func TestGuestAsk(t *testing.T) {
 	t.Parallel()
 	_, b := biosRig(t, &bmcFirmware{})
-	b.AskWith(func(_ context.Context, r emulated.Request) (emulated.Reply, error) {
-		if r.NetFn != 6 || r.LUN != 2 || r.Cmd != 1 || len(r.Data) != 1 || r.Data[0] != 9 {
-			return emulated.Reply{Code: 0xc1}, nil
+	b.AskWith(func(_ context.Context, r ipmi.Request, _ bool) (ipmi.Answer, error) {
+		if r.NetFn != 6 || r.LUN != 2 || r.Command != 1 || len(r.Data) != 1 || r.Data[0] != 9 {
+			return ipmi.Answer{Completion: 0xc1}, nil
 		}
-		return emulated.Reply{Data: []byte{7, 8}}, nil
+		return ipmi.Answer{Data: []byte{7, 8}}, nil
 	})
 	answer := b.HostIPMI().Ask(context.Background(), ipmi.Request{NetFn: 6, LUN: 2, Command: 1, Data: []byte{9}})
 	if answer.Completion != 0 || !slices.Equal(answer.Data, []byte{7, 8}) {
 		t.Errorf("the answer: %+v", answer)
 	}
-	b.AskWith(func(context.Context, emulated.Request) (emulated.Reply, error) {
-		return emulated.Reply{Code: emulated.CodeTimeout, Data: []byte{1}}, emulated.ErrStalled
+	b.AskWith(func(context.Context, ipmi.Request, bool) (ipmi.Answer, error) {
+		return ipmi.Answer{Completion: emulated.CodeTimeout, Data: []byte{1}}, emulated.ErrStalled
 	})
 	answer = b.HostIPMI().Ask(context.Background(), ipmi.Request{NetFn: 6, Command: 1})
 	if answer.Completion != emulated.CodeTimeout || len(answer.Data) != 0 {
@@ -391,11 +391,11 @@ func selfMove(t *testing.T, n *Node, bundle string) {
 func TestBIOSAcrossLevelMove(t *testing.T) {
 	t.Parallel()
 	late := make(chan struct{})
-	fw := &bmcFirmware{flags: []byte{0x80, 1 << 2, 0, 0, 0}, fail: func(r emulated.Request) (emulated.Reply, error, bool) {
-		if r.Cmd == board.CmdGetBootOptions && r.Data[0] == 5 {
+	fw := &bmcFirmware{flags: []byte{0x80, 1 << 2, 0, 0, 0}, fail: func(r ipmi.Request) (ipmi.Answer, error, bool) {
+		if r.Command == board.CmdGetBootOptions && r.Data[0] == 5 {
 			<-late
 		}
-		return emulated.Reply{}, nil, false
+		return ipmi.Answer{}, nil, false
 	}}
 	e, _ := biosRig(t, fw, toB2)
 	powerHost(e)

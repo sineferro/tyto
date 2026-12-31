@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/tyto/machine/signal"
 )
 
 // txn is one command's working copy, or that of several done together: nothing reaches the machine until it is finished.
@@ -18,8 +19,10 @@ type txn struct {
 	done []deed
 	over map[statekey.Key]cell // what it sets outside the slots
 	// whether it is a tick straight after another, which leaves the validity of every signal as it sets it
-	again bool
-	sched []pending
+	again   bool
+	sched   []pending
+	alarms  *alarmTable
+	rearmed bool // whether it judges an alarm that is another than it was
 	// the external feeds lost while another gives AC, sorted; never changed in place
 	lostFeeds []string
 	first     *baseline
@@ -37,6 +40,15 @@ type txn struct {
 	asking   []string       // the computers whose start it holds for a BIOS
 	answered []string       // the computers whose hold it ends
 	cause    Command        // what the batch is caused by in place of the command that made it, when that has one
+	renewed  []string       // the parts that came from outside: new ones, and those that were out
+	// the parts whose health an alarm may worsen, whose kept health is to be the health that they have once the command is
+	// done: what worsens that and is to end with the command has to end in it
+	unkept []string
+	// by part, the worst health that alarms gave which it takes back: what a part keeps goes back with it, but for a worse one,
+	// which came of something else
+	withdrawn map[string]string
+	crosses   map[statekey.Key]string // the view's that it leaves
+	told      []signal.Told           // what tellAgain has it tell the signals, nil for what the metal last told them
 }
 
 // scratch is what a txn uses that the next can use again, so nothing keeps any of it past the txn.
@@ -56,11 +68,13 @@ type deed struct {
 	changes []Change
 	targets []statekey.Key
 	left    *view
+	crossed bool // whether it changed which limits are passed
 }
 
 type cell struct {
 	v    Value
 	gone bool
+	anew bool // whether it is told of though the key held the same: what it was went before
 }
 
 type slotCell struct {
@@ -69,7 +83,7 @@ type slotCell struct {
 }
 
 func (m *Core) begin(at time.Time) *txn {
-	tx := &txn{at: at, base: m.head, scratch: m.spare, sched: slices.Clone(m.sched.due),
+	tx := &txn{at: at, base: m.head, scratch: m.spare, sched: slices.Clone(m.sched.due), alarms: m.head.alarms,
 		lostFeeds: m.lostFeeds, first: m.first}
 	m.spare = scratch{}
 	return tx
@@ -87,10 +101,13 @@ func (t *txn) get(k statekey.Key) (Value, bool) {
 }
 
 func (t *txn) slot(i int) (Value, bool) {
-	if t.slots != nil && t.slots[i].set {
-		return t.slots[i].v, !t.slots[i].gone
+	switch {
+	case t.slots == nil || !t.slots[i].set:
+		return t.base.slot(i)
+	case t.slots[i].gone: // that of a limit has the text that its change tells
+		return Value{}, false
 	}
-	return t.base.slot(i)
+	return t.slots[i].v, true
 }
 
 func (t *txn) text(k statekey.Key) string {
@@ -132,6 +149,17 @@ func (t *txn) putOrDrop(k statekey.Key, text string) {
 		t.drop(k)
 	} else {
 		t.put(k, text)
+	}
+}
+
+// writeTo gives vals what t sets.
+func (t *txn) writeTo(vals map[statekey.Key]Value) {
+	for _, k := range t.order {
+		if v, ok := t.get(k); ok {
+			vals[k] = v
+		} else {
+			delete(vals, k)
+		}
 	}
 }
 
@@ -181,11 +209,12 @@ func (m *Core) did(tx *txn, cause Command) {
 	if tx.cause.Act != nil {
 		cause = tx.cause
 	}
-	changes, slots := m.diff(tx, tx.changes, tx.slotted)
+	changes, slots, crossed := m.diff(tx, tx.changes, tx.slotted)
 	tx.changes, tx.slotted = nil, slots[:0]
-	d := deed{cause: cause, changes: changes, targets: tx.order, left: tx.base}
+	d := deed{cause: cause, changes: changes, targets: tx.order, left: tx.base, crossed: crossed}
 	if len(changes) > 0 {
 		d.left = tx.base.next(tx.base.seq+uint64(len(changes)), changes, slots)
+		d.left.alarms, d.left.crosses = tx.alarms, tx.crosses
 		if len(tx.cut) > 0 {
 			d.left.cuts = maps.Clone(d.left.cuts)
 			if d.left.cuts == nil {
@@ -204,7 +233,7 @@ func (m *Core) did(tx *txn, cause Command) {
 func (t *txn) goOn() {
 	t.unset()
 	t.base, t.order, t.place, t.over = t.done[len(t.done)-1].left, nil, nil, nil
-	t.cause, t.forced = Command{}, false
+	t.cause, t.forced, t.unkept, t.withdrawn = Command{}, false, nil, nil
 }
 
 // unset clears the slot cells that t set.
@@ -224,18 +253,31 @@ func (m *Core) release(tx *txn) {
 }
 
 // diff appends to changes what tx changes of its base, in the order it set the keys, once the validity of the signals
-// is taken again for what it changed, and to slots the slot of each change, or -1 for a key outside them.
-func (m *Core) diff(tx *txn, changes []Change, slots []int) ([]Change, []int) {
+// is taken again for what it changed and with it the limits they are past and the healths, and to slots the slot of each change,
+// or -1 for a key outside them. It says whether any limit is passed that was not, or the other way round.
+func (m *Core) diff(tx *txn, changes []Change, slots []int) ([]Change, []int, bool) {
 	if !tx.again && m.revalidate(tx) {
+		if m.metal != nil {
+			m.tellAgain(tx)
+		}
 		// A sensor has a value as soon as its part has power: a guard on it, and whoever reads next, need not wait for a tick.
 		m.open(tx, tx.at, func(v Value) bool { return v.Validity == Valid })
+	}
+	if m.metal != nil {
+		m.tellEdge(tx, m.toldIn(tx))
+	}
+	crossed := m.judge(tx, false)
+	m.judgeAlarms(tx, false)
+	if tx.rates() {
+		m.updateHealth(tx)
+		m.judgeAlarms(tx, true)
 	}
 	for i := range tx.order {
 		if c, ok := tx.change(i, tx.base); ok {
 			changes, slots = append(changes, c), append(slots, tx.place[i])
 		}
 	}
-	return changes, slots
+	return changes, slots, crossed
 }
 
 // change is what the i-th key tx set changes of old, if anything.
@@ -252,7 +294,11 @@ func (t *txn) change(i int, old *view) (Change, bool) {
 		was, had = old.vals[k]
 	}
 	if c.gone {
-		return Change{Key: k, Gone: true}, had
+		gone := Change{Key: k, Gone: true}
+		if class := k.Class(); class == statekey.LimitKey || class == statekey.AlarmKey {
+			gone.Value = c.v
+		}
+		return gone, had
 	}
-	return Change{Key: k, Value: c.v}, !had || was != c.v
+	return Change{Key: k, Value: c.v}, !had || was != c.v || c.anew || t.crosses[k] != old.crosses[k]
 }

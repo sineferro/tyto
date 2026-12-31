@@ -19,7 +19,7 @@ func (v *VM) FollowsAC() bool { return v.cfg.Orders != "" }
 
 // darken tells the program that the machine lost its AC, and begins an era. The caller has the turn of the orders.
 func (v *VM) darken() {
-	ctx, done := v.answering(nil)
+	ctx, done := v.answering(v.base, nil)
 	defer done()
 	switch status, _ := post(ctx, v.cfg.Orders, outagePath, nil); status {
 	case http.StatusNoContent:
@@ -40,7 +40,7 @@ func (v *VM) darken() {
 // none, as before it was told of the loss, and ends as that did. Else the program is not told again: what it serves may be in
 // use elsewhere, and would lose its power once more. The caller has the turn of the orders.
 func (v *VM) lighten() {
-	ctx, done := v.answering(nil)
+	ctx, done := v.answering(v.base, nil)
 	defer done()
 	switch o, err := v.askOrder(ctx, nil); {
 	case err != nil:

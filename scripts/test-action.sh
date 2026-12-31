@@ -68,11 +68,11 @@ GOWORK=off ${GO:-go} build -C "$LIBHOOTL" -o "$work/play" ./internal/playaction
 # Two in one job, the second with a login and a machine of its own.
 start one program="$tyto" || fail 'the first does not start'
 start two program="$tyto" roost="$PWD/testing/roost" platform=desync username=root \
-	password=$'example-password-2\n' args=$'--seed=01\n\n  --node-number=3\n--deployment-id=two' ||
+	password=$' example password 2 \n' args=$'--seed=01\n\n  --node-number=3\n--deployment-id=two' ||
 	fail 'the second does not start'
 is 'the first' "$(power one)" On
 is 'the second' "$(power two)" On
-is 'the login that was given' "$(out two username) $(out two password)" 'root example-password-2'
+is 'the login that was given' "$(out two username) $(out two password)" 'root  example password 2 '
 is 'the port of IPMI of a machine without it' "$(out one ipmi-port)" ''
 [[ $(out two ipmi-port) =~ ^[1-9][0-9]*$ ]] || fail 'the second does not say where IPMI is'
 is 'the flags of args' "$("$(out two act)" status | jq -r .seed)" 01
@@ -122,6 +122,8 @@ is 'after all' "$(left)" '0 directories, 0 processes'
 refused 'platforms/none is refused' program="$tyto" platform=none
 refused 'name the capture directory' program="$tyto" roost="$PWD/testing/roost"
 refused "redfish-port: 'x' is no port" program="$tyto" redfish-port=x
+refused 'password: it has a line break' program="$tyto" password=$'example\npassword'
+refused 'username: it has a colon' program="$tyto" username=a:b
 refused "args: '--seed 01' is not one flag" program="$tyto" args='--seed 01'
 refused 'args: --addr is for the action' program="$tyto" args=--addr=0.0.0.0:0
 refused 'ended with ENOENT' program=none

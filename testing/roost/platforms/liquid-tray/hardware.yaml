@@ -1,0 +1,76 @@
+apiVersion: roost/v1
+kind: Hardware
+sku: synth
+computers:
+  host: {}
+components:
+  cpu1: {kind: cpu}
+  cpu2: {kind: cpu}
+  gpu1: {kind: gpu}
+  gpu2: {kind: gpu}
+  gpu3: {kind: gpu}
+  gpu4: {kind: gpu}
+  nic1: {kind: nic}
+  nic2: {kind: nic}
+  fan1: {kind: fan}
+  fan2: {kind: fan}
+  fan3: {kind: fan}
+  fan4: {kind: fan}
+signals:
+  host.inlet: {from: 25, kind: temperature, input: true}
+  host.supply: {from: 35, kind: temperature, input: true}
+  host.flow-left: {from: 3, input: true}
+  host.flow-right: {from: 3, input: true}
+  host.return: {from: 35.0, kind: temperature}
+  host.draw: {from: 0.0, kind: power}
+  host.exhaust: {from: 0.0, kind: power}
+  host.shed: {from: 0.0, kind: power}
+  host.speed: {from: 0.000}
+  host.heat-left: {from: 0.0, kind: power}
+  host.heat-right: {from: 0.0, kind: power}
+  host.passes-left: {from: 0.00}
+  host.passes-right: {from: 0.00}
+  gpu1.load: {from: 0, input: true}
+  gpu1.foul: {from: 1, input: true}
+  gpu1.temp0: {from: 40.0, kind: temperature}
+  gpu2.load: {from: 0, input: true}
+  gpu2.foul: {from: 1, input: true}
+  gpu2.temp0: {from: 40.0, kind: temperature}
+  gpu3.load: {from: 0, input: true}
+  gpu3.foul: {from: 1, input: true}
+  gpu3.temp0: {from: 40.0, kind: temperature}
+  gpu4.load: {from: 0, input: true}
+  gpu4.foul: {from: 1, input: true}
+  gpu4.temp0: {from: 40.0, kind: temperature}
+limits:
+  gpu-hot: {of: "gpu{i}.temp0", from: invented, upper-critical: 70, hysteresis: 5}
+alarms:
+  gpu-hot: {when: {past: "gpu{i}.temp0.upper-critical"}, health: {of: "gpu{i}", is: critical}, log: [{in: events}]}
+physics:                  # what each stream passes is in layout.yaml
+  from: invented
+  tells: {draw: host.draw, exhaust: host.exhaust, shed: host.shed, speed: host.speed}
+  air:
+    inlet: host.inlet
+    streams: {main: {full: 3, walls: 0.7}}
+  coolant:
+    left: {full: 3, capacity: 4.05e6, passes: 1, inlet: host.supply, flow: host.flow-left,
+      tells: {outlet: host.return, heat: host.heat-left, passes: host.passes-left}}
+    right: {full: 3, capacity: 4.05e6, passes: 1, inlet: host.supply, flow: host.flow-right,
+      tells: {heat: host.heat-right, passes: host.passes-right}}
+  movers:
+    "fan{1..4}": {turning: 15, while: host.power}
+  parts:
+    "gpu{1..4}": {idle: 70, busy: 700, load: load, foul: foul, while: host.power, stores: 300, within: 0.01, passes: 50,
+      toAir: 0.7, tells: {temperature: temp0}}
+    "cpu{1..2}": {idle: 150, while: host.power, stores: 200, within: 0.02, passes: 25, toAir: 0.7}
+    "nic{1..2}": {idle: 25, while: host.power, stores: 200, passes: 7, toAir: 0.2}
+power:
+  sources: {feed-a: {external: true}}
+wiring:
+  bmc: {power: host}
+statechart:
+  host: {regions: [power, boot-progress], parentEvents: {ac-loss: propagate, ac-restore: propagate}}
+  gpu1: {parent: host}
+  gpu2: {parent: host}
+  gpu3: {parent: host}
+  gpu4: {parent: host}

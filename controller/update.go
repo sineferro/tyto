@@ -44,7 +44,7 @@ func answersUpdates(u *update.Config) bool {
 // newUpdates has the controller run its updates as cfg says, which may be nil for one that only follows another's.
 func (s *Sim) newUpdates(cfg *update.Config) *update.Runner {
 	return update.New(update.Controller{ID: s.id, Machine: s.m, Clock: s.clk, Tell: s.clock.tell, Guard: s.guard,
-		Itself: s.itself, Reset: s.resetBy, Refusal: s.refusalID}, cfg)
+		Itself: s.itself, Reset: s.resetBy, Refusal: s.refusalID, Stops: s.stopsUpdate}, cfg)
 }
 
 // carryUpdates has the controller go on with the updates of from, the one it replaces. A controller that takes no updates
@@ -262,17 +262,52 @@ func (s *Sim) endAbandoned(id int) Answer {
 	return Answer{Unanswered: true}
 }
 
-// unmet is the answer to an update while something that the service requires does not hold, before any of its image is read. It
+// lacks is the name of the refusal for the first thing that the service requires for an update and that does not hold. It
 // reports false where all of it does.
-func (s *Sim) unmet(id int, r *Request, now time.Time) (Answer, bool) {
+func (s *Sim) lacks() (refusal string, lacking bool) {
 	view := s.m.View()
 	for _, q := range s.writeRules.Update.Requires {
 		if !machine.Met(view.Value, q.That) {
-			a, task := s.updateRefusal(id, q.Refusal, s.writeRules.Forms.Unsupported.V, now, action(r.Path))
-			return s.endRefused(id, a, update.PhaseTransfer, task), true
+			return q.Refusal, true
 		}
 	}
-	return Answer{}, false
+	return "", false
+}
+
+// unmet is the answer to an update while something that the service requires does not hold. It reports false where all of it
+// does.
+func (s *Sim) unmet(id int, r *Request, now time.Time) (Answer, bool) {
+	refusal, lacking := s.lacks()
+	if !lacking {
+		return Answer{}, false
+	}
+	a, task := s.updateRefusal(id, refusal, s.writeRules.Forms.Unsupported.V, now, action(r.Path))
+	return s.endRefused(id, a, update.PhaseTransfer, task), true
+}
+
+// stopsUpdate says whether a lockdown, or what the service requires, refuses by now an update that was answered before its image
+// came, and the messages that its Task is to say it by.
+func (s *Sim) stopsUpdate() (messages []string, stopped bool) {
+	form := s.writeRules.Forms.Lockdown.V
+	if !s.lockedDown() {
+		refusal, lacking := s.lacks()
+		if !lacking {
+			return nil, false
+		}
+		r, stated := s.writeRules.Update.Refusals[refusal]
+		switch {
+		case r.Task != nil:
+			return r.Task.Messages, true
+		case stated:
+			form = *r.Now
+		default:
+			form = s.writeRules.Forms.Unsupported.V
+		}
+	}
+	if id := s.messageID(form); id != "" {
+		messages = []string{id}
+	}
+	return messages, true
 }
 
 // busy is the answer to an update begun while another holds the controller.
@@ -282,8 +317,8 @@ func (s *Sim) busy(id int, r *Request, now time.Time) Answer {
 }
 
 // judgedInTurn judges the image of digest sum in its turn at writes, once it has been read: an update that a reset or the
-// controller's being down overtook while it was is abandoned, and sets nothing. It is refused
-// where its account is gone by then, or has a role that may not make it.
+// controller's being down overtook while it was is abandoned, and sets nothing. It is refused where its account is gone by then,
+// or has a role that may not make it, and by a lockdown or a requirement as one that comes then is.
 func (s *Sim) judgedInTurn(ctx context.Context, r *Request, id, epoch int, sum update.Digest, named map[update.Slot]bool,
 	now time.Time) Answer {
 	digest := hex.EncodeToString(sum.Whole[:])
@@ -297,6 +332,12 @@ func (s *Sim) judgedInTurn(ctx context.Context, r *Request, id, epoch int, sum u
 	}
 	if !s.mayStill(r) {
 		return s.endRefused(id, s.form(s.table.rules.Forbidden, r.Path, s.clk.Now()), update.PhaseTransfer, nil)
+	}
+	if s.lockedDown() {
+		return s.endRefused(id, s.reply(s.writeRules.Forms.Lockdown.V, s.clk.Now(), ""), update.PhaseTransfer, nil)
+	}
+	if a, refused := s.unmet(id, r, s.clk.Now()); refused {
+		return a
 	}
 	return s.judged(id, sum, named, now, action(r.Path))
 }

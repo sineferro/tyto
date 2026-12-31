@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/emulated"
 )
@@ -22,7 +23,7 @@ const patience = time.Minute
 // kcsChannels is how many KCS channels the emulated SoCs have; the emulator refuses those of one that has fewer.
 const kcsChannels = 4
 
-var getDeviceID = emulated.Request{NetFn: 6, Cmd: 1}
+var getDeviceID = ipmi.Request{NetFn: 6, Command: 1}
 
 // Inband is what the firmware's in-band interfaces did with a request for the device id, asked once the service answered.
 type Inband struct {
@@ -85,10 +86,10 @@ func (in *Inband) ask(ctx context.Context, c *emulated.Controller, kcs int, name
 	in.Channels = append(in.Channels, Channel{name, said(err, reply, took, ctx, why)})
 }
 
-func said(err error, reply emulated.Reply, took float64, ctx context.Context, why func() string) string {
+func said(err error, reply ipmi.Answer, took float64, ctx context.Context, why func() string) string {
 	switch {
 	case err == nil:
-		return fmt.Sprintf("answered in %.1fs, completion code 0x%02x", took, reply.Code)
+		return fmt.Sprintf("answered in %.1fs, completion code 0x%02x", took, reply.Completion)
 	case ctx.Err() != nil:
 		return "not asked to its end: " + why()
 	case errors.Is(err, emulated.ErrUntaken):

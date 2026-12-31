@@ -12,21 +12,18 @@ capabilities:
         full: stop
         entries:
           card-in:
-            on: [{key: "f:card1.absent", gone: true}]
             entryType: SEL
             severity: OK
             message: Card inserted
             event: {generator: "0x0020", sensorType: Entity Presence, sensorNumber: 0x40, eventType: 0x6f, direction: assert,
               data: "00"}
           card-out:
-            on: [{key: "f:card1.absent"}]
             entryType: SEL
             severity: Critical
             message: Card removed
             event: {generator: "0x0020", sensorType: Entity Presence, sensorNumber: 0x40, eventType: 0x6f, direction: deassert,
               data: "00"}
           power-off:
-            on: [{key: host.power, to: "off"}]
             entryType: SEL
             severity: OK
             message: Host powered off

@@ -311,7 +311,7 @@ func TestRoundTrip(t *testing.T) {
 				}
 			}
 		})
-		machines.Each(t, []string{"sensors"}, func(t *testing.T, m *machines.M) {
+		machines.Each(t, []string{"sensors", "metric-report"}, func(t *testing.T, m *machines.M) {
 			s, _ := capturedStore(t, m, fixtures.CrawlDir)
 			check(t, inputs(s), answersOf(s))
 		})

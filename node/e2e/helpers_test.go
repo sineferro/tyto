@@ -19,6 +19,7 @@ import (
 
 	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/libhootl/net/wire"
+	_ "github.com/sineferro/libhootl/redact/credential/credentialtest" // makes the keys of captures cheap
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"

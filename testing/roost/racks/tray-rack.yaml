@@ -1,0 +1,13 @@
+# Eighteen trays on a manifold that is fed from outside of the rack. Every value is invented.
+apiVersion: roost/v1
+kind: Rack
+from: invented
+size: [600, 2300, 1200]
+units: 48
+foot: 90
+inset: 100
+slots:
+  "tray-{1..18}": {platform: liquid-tray, unit: 8}
+  "leaf-{1..2}": {platform: leaf, unit: 40, faces: rear}
+manifolds:
+  main: {serves: ["tray-{1..18}"]}

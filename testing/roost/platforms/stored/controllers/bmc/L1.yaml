@@ -15,7 +15,6 @@ capabilities:
         full: wrap
         entries:
           power-off:
-            on: [{key: host.power, to: "off"}]
             entryType: SEL
             severity: OK
             message: Host powered off

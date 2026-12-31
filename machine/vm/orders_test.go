@@ -315,3 +315,87 @@ func TestResetOfNoStart(t *testing.T) {
 	r.start(v, 1)
 	within(t, "the end of the VM", v.Close)
 }
+
+// A kill that waits ends the start in front of it, whose program has not greeted: no clock is advanced in any of these.
+func TestDoom(t *testing.T) {
+	// hangs is a VM whose start n waits for the greeting of its program, and what closes once Do has returned from it.
+	hangs := func(t *testing.T, n uint64) (*rig, *VM, *fake, <-chan struct{}) {
+		t.Helper()
+		r := newRig(t)
+		v := r.open()
+		r.configure(fakeConf{Hang: "greeting"})
+		done := make(chan struct{})
+		go func() { v.Do(order(backend.Start, n)); close(done) }()
+		f := r.next()
+		must(t, r.clk.BlockUntil(1, failsafe))
+		return r, v, f, done
+	}
+	ended := func(t *testing.T, f *fake, done <-chan struct{}) {
+		t.Helper()
+		within(t, "the start", func() { <-done })
+		if f.Alive() {
+			t.Error("the process was left")
+		}
+	}
+	t.Run("the program is gone, no loss is told, and the next start runs", func(t *testing.T) {
+		r, v, f, done := hangs(t, 1)
+		r.configure(fakeConf{})
+		v.Doom(1)
+		ended(t, f, done)
+		v.Do(order(backend.Kill, 1))
+		r.wantTold(v)
+		r.start(v, 2).GuestShutdown()
+		r.wantTold(v, off(2))
+	})
+	t.Run("a kill of a later start ends it too", func(t *testing.T) {
+		r, v, f, done := hangs(t, 1)
+		v.Doom(3)
+		ended(t, f, done)
+		r.wantTold(v)
+	})
+	t.Run("a kill of an older start leaves it", func(t *testing.T) {
+		r, v, f, done := hangs(t, 2)
+		v.Doom(1)
+		if !f.Alive() {
+			t.Error("the process was ended")
+		}
+		r.clk.Advance(time.Hour)
+		ended(t, f, done)
+		r.wantTold(v, lostFor(2, ungreeted))
+	})
+	t.Run("a start whose kill came first runs no program", func(t *testing.T) {
+		r := newRig(t)
+		v := r.open()
+		v.Doom(1)
+		v.Do(order(backend.Start, 1))
+		v.Do(order(backend.Kill, 1))
+		if len(r.procs) != 0 {
+			t.Error("a process was started")
+		}
+		r.start(v, 2)
+		r.wantTold(v)
+	})
+	t.Run("a program that has greeted is left to the kill itself", func(t *testing.T) {
+		r := newRig(t)
+		v := r.open()
+		f := r.start(v, 1)
+		v.Doom(1)
+		v.Do(order(backend.Press, 1))
+		if got := f.Sync(); !slices.Equal(got, []string{"system_powerdown"}) {
+			t.Errorf("the program was asked %v", got)
+		}
+		v.Do(order(backend.Kill, 1))
+		if f.Alive() {
+			t.Error("the kill left the process")
+		}
+		r.wantTold(v)
+	})
+	t.Run("a VM that closes meanwhile leaves nothing", func(t *testing.T) {
+		r, v, f, done := hangs(t, 1)
+		go v.Doom(1)
+		within(t, "the end of the VM", v.Close)
+		ended(t, f, done)
+		r.wantTold(v)
+		noneLeft(t)
+	})
+}

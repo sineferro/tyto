@@ -53,6 +53,7 @@ type scope struct {
 	own      string   // a controller, which alone reaches itself
 	flash    []string // parts, reached by a controller whose wiring flashes all of them
 	active   bool     // of flash: an active slot, which no controller writes
+	sensors  bool     // what is told of the sensors, which any controller that is wired reaches
 	seats    []string // parts, to have a link or a seat, that must not be out
 
 	guest              Guest  // the guest whose word it is, and no other's
@@ -66,6 +67,7 @@ type scope struct {
 type Result struct {
 	Outcome    Outcome
 	Constraint string
+	At         statekey.Key // of LimitOrder and LimitRange, the limit or the hysteresis whose number is refused
 }
 
 // Outcome is a command's result class; every outcome but Applied changed nothing.
@@ -116,6 +118,15 @@ func owned(c Command) Command {
 		c.Act = a
 	case Links:
 		a.Links, a.Ports = slices.Clone(a.Links), slices.Clone(a.Ports)
+		c.Act = a
+	case SetInputs:
+		a.Inputs = slices.Clone(a.Inputs)
+		c.Act = a
+	case SetThresholds:
+		a.Numbers = maps.Clone(a.Numbers)
+		c.Act = a
+	case SetAlarm:
+		a.Alarm = ownedAlarm(a.Alarm)
 		c.Act = a
 	case Together:
 		a.Acts = slices.Clone(a.Acts)
@@ -278,7 +289,7 @@ func (m *Core) wired(controller string, s scope) Result {
 		return refused(statekey.ACOff)
 	case m.out(m.head.Value, controller):
 		return refused(statekey.FaultAbsent)
-	case s.own != "" && s.own == controller || s.computer != "" && s.computer == w.Power:
+	case s.sensors, s.own != "" && s.own == controller || s.computer != "" && s.computer == w.Power:
 		return Result{}
 	case s.flash == nil || slices.ContainsFunc(s.flash, func(part string) bool { return !flashes(w, part) }):
 		return Result{Outcome: Unreachable}

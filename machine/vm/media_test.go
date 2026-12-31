@@ -395,6 +395,21 @@ func TestMediaFetchNeverHoldsAnOrderUp(t *testing.T) {
 				v.Do(order(backend.Resume, 1))
 				wantAsked(t, f, "cont")
 			})
+		t.Run("a guest that the program refused to let go is still paused, and is let go when that is asked again",
+			func(t *testing.T) {
+				r := newRig(t)
+				v := r.mediaVM()
+				r.configure(fakeConf{Refuse: "cont"})
+				srv := slow(t, isoImage())
+				v.Do(startOrder(1, "Cd", slots("Cd", srv.URL)))
+				<-srv.begun
+				v.Do(order(backend.Pause, 1))
+				srv.let()
+				f := r.next()
+				v.Do(order(backend.Resume, 1)) // after the launch, which holds the orders up while it runs
+				v.Do(order(backend.Resume, 1))
+				wantAsked(t, f, greet(append(plugCD(r.dir, 1), "cont", "cont")...)...)
+			})
 		// The launch may look for the images in the moment between the first image's going and the second's coming, which
 		// a run of the case meets about half the time; so it is run again.
 		t.Run("another image put in the slot while the launch waits is waited for in turn", func(t *testing.T) {

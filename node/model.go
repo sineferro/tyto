@@ -48,7 +48,8 @@ type model struct {
 func (n *Node) modelOf(bp *blueprint.Blueprint, r *admission.Resolved, t *recorded.Tree) (*model, error) {
 	mo := &model{pl: r.Platform(), tree: r.Tree(), bundle: r.Bundle(), computer: bp.Computer, host: bp.Host, hosted: bp.Hosted}
 	made, err := bp.Model(r, t, blueprint.Settings{Clock: n.clk, Index: n.index, Seed: n.cfg.Seed, Ledger: n.ledger,
-		Attesting: n.att, NextID: func() int { return int(mo.ids.Add(1)) }, Numbers: n.cfg.numbers})
+		Attesting: n.att, NextID: func() int { return int(mo.ids.Add(1)) }, Numbers: n.cfg.numbers,
+		AlarmsOff: n.cfg.AlarmsOff})
 	if err != nil {
 		return nil, err
 	}

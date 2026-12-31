@@ -31,3 +31,12 @@ func TestLevelApart(t *testing.T) {
 		}
 	})
 }
+
+// An act that cannot wait for the node's clock may come as the move before it has just been made.
+func TestHurryOfAnOpenDoor(t *testing.T) {
+	b := &barrier{}
+	b.hurry()
+	if err := b.waitsUntil().Err(); err != nil {
+		t.Errorf("the waits of a request that no move waits for have ended: %v", err)
+	}
+}

@@ -5,8 +5,10 @@ package ipmi_test
 import (
 	"bytes"
 	"slices"
+	"strings"
 	"testing"
 
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/ipmi/records"
 	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 	"github.com/sineferro/tyto/controller/ipmitable"
@@ -18,7 +20,9 @@ const (
 	sensors           = 0x04
 	storage           = 0x0a
 	getFactors        = 0x23
+	setHysteresis     = 0x24
 	getHysteresis     = 0x25
+	setThresholds     = 0x26
 	getThresholds     = 0x27
 	getReading        = 0x2d
 	getRepository     = 0x20
@@ -27,6 +31,19 @@ const (
 )
 
 func (d *desk) Readings() ipmitable.SensorReadings { return d.readings }
+
+func (d *desk) Thresholds(id ipmi.SensorID) (ipmitable.SensorThresholds, bool) {
+	h, changed := d.held[id]
+	return h, changed
+}
+
+func (d *desk) SetThresholds(id ipmi.SensorID, set uint8, raw [6]uint8) error {
+	return d.ask("thresholds of %d: %02x % x", id.Number, set, raw)
+}
+
+func (d *desk) SetHysteresis(id ipmi.SensorID, positive, negative uint8) error {
+	return d.ask("hysteresis of %d: %d %d", id.Number, positive, negative)
+}
 
 // storedOf gives records ids from 10h on, each the next by 10h.
 func storedOf(t testing.TB, list ...records.Record) []records.Stored {
@@ -161,6 +178,66 @@ func TestSensorCommands(t *testing.T) {
 			wantErr(t, "the answer", err, code(c.code))
 			if !bytes.Equal(m.Data, c.out) {
 				t.Errorf("answered % x, want % x", m.Data, c.out)
+			}
+		})
+	}
+}
+
+// The thresholds and the hysteresis of a sensor of which somebody changed one are those of the controller, by the readable mask.
+func TestChangedThresholds(t *testing.T) {
+	t.Parallel()
+	d := deskOf()
+	d.held = map[ipmi.SensorID]ipmitable.SensorThresholds{{Number: 1}: {Raw: [6]uint8{21, 22, 23, 24, 25, 26}, Has: 0x2f,
+		Positive: 5, Negative: 6}}
+	r, _, s := sensorRig(t, d, view.Config{})
+	for which, c := range map[byte]struct{ data, want []byte }{getThresholds: {[]byte{1}, []byte{0x09, 21, 0, 0, 24, 0, 0}},
+		getHysteresis: {[]byte{1, 0xff}, []byte{5, 6}}} {
+		if m, err := s.Command(r.ctx, sensors, which, c.data...); err != nil || !bytes.Equal(m.Data, c.want) {
+			t.Errorf("command %02x answers % x, %v, want % x", which, m.Data, err, c.want)
+		}
+	}
+}
+
+func TestSetThresholds(t *testing.T) {
+	t.Parallel()
+	of := sensorOf(1, 1, 2)
+	of.ReadingMask |= 0x18 << 8
+	list := storedOf(t, &records.Full{Sensor: of}, &records.Full{Sensor: sensorOf(2, 1, 1)},
+		&records.Compact{Sensor: sensorOf(3, 0x6f, 0)})
+	for _, c := range []struct {
+		name  string
+		which uint8
+		data  []byte
+		says  error // what the controller says
+		code  uint8
+		asked string
+	}{
+		{"those that can be set", setThresholds, []byte{1, 0x18, 1, 2, 3, 4, 5, 6}, nil, 0,
+			"thresholds of 1: 18 01 02 03 04 05 06"},
+		{"one that cannot be", setThresholds, []byte{1, 0x19, 1, 2, 3, 4, 5, 6}, nil, 0xcc, ""},
+		{"a bit that is of none", setThresholds, []byte{1, 0x58, 1, 2, 3, 4, 5, 6}, nil, 0xcc, ""},
+		{"out of order", setThresholds, []byte{1, 0x08, 1, 2, 3, 4, 5, 6}, ipmitable.ErrField, 0xcc,
+			"thresholds of 1: 08 01 02 03 04 05 06"},
+		{"of a sensor that is only read", setThresholds, []byte{2, 0, 1, 2, 3, 4, 5, 6}, nil, 0xcd, ""},
+		{"of states", setThresholds, []byte{3, 0, 1, 2, 3, 4, 5, 6}, nil, 0xcd, ""},
+		{"of no sensor", setThresholds, []byte{9, 0, 1, 2, 3, 4, 5, 6}, nil, 0xcb, ""},
+		{"thresholds, short", setThresholds, []byte{1, 0, 1, 2, 3, 4, 5}, nil, 0xc7, ""},
+		{"a hysteresis", setHysteresis, []byte{1, 0xff, 7, 8}, nil, 0, "hysteresis of 1: 7 8"},
+		{"a hysteresis that is only read", setHysteresis, []byte{2, 0xff, 7, 8}, nil, 0xcd, ""},
+		{"a hysteresis of states", setHysteresis, []byte{3, 0xff, 7, 8}, nil, 0xcd, ""},
+		{"a hysteresis, short", setHysteresis, []byte{1, 0xff, 7}, nil, 0xc7, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			d := deskOf()
+			d.err = c.says
+			r := tabled(t, d, view.Config{Records: list})
+			s := r.raised(r.console(1), as("root"), operator)
+			d.asked = nil
+			_, err := s.Command(r.ctx, sensors, c.which, c.data...)
+			wantErr(t, "the answer", err, code(c.code))
+			if got := strings.Join(d.asked, "; "); got != c.asked {
+				t.Errorf("the controller is asked for %q, want %q", got, c.asked)
 			}
 		})
 	}

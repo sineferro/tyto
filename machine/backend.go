@@ -533,8 +533,16 @@ type orderQueue struct {
 
 // give queues o for the backend, by the bounds that package backend states, and never waits for it. No reset is dropped: a
 // machine that counts one its backend never hears of would take no word of the guest again. A start always goes in, as it
-// follows a kill. A typing that follows one goes with it, so that one-byte typings fill no slot.
+// follows a kill. A typing that follows one goes with it, so that one-byte typings fill no slot. A kill ends the start in front
+// of it, where the backend can.
 func (q *orderQueue) give(o backend.Order) {
+	q.queue(o)
+	if d, ok := q.b.(backend.Doomer); ok && o.Op == backend.Kill {
+		d.Doom(o.Start)
+	}
+}
+
+func (q *orderQueue) queue(o backend.Order) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	switch o.Op {

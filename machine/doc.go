@@ -81,19 +81,24 @@
 //
 // Each act is with its check, what it does and the helpers of its kind:
 //
-//   - command.go: the way of a command from its check to its transaction
+//   - command.go: the way of a command from its check to its transaction; together.go: several acts as one
 //   - power.go: the feed, a computer's power and resets, and what guards and constrains them; cascade.go: how each goes on to
 //     the parts below
+//   - limit.go: the limits that signals are past, and the computers that these turn off; health.go: the healths that rules give
 //   - fault.go: parts pulled, replaced, badly seated or unwell, and their links; hold.go: signals held, offset or given
 //   - pci.go: what a computer finds by its PCI layout, and what a broken bridge takes from it
 //   - flash.go, found.go: firmware written, realised, cut short and read back; install.go: an image that installs a computer;
 //     choice.go: the choices of parts, and what keeps a computer from running
 //   - mailbox.go: boot requests, boot orders and settings; attached.go: virtual media, cables and the
 //     links of network ports
+//   - identity.go, address.go: the numbers of parts and of places, their kinds and how each is written; renumber.go: numbers set
+//     up; swap.go: a part replaced by another, with numbers of its own; baseline.go: what the machine counts as having
+//     started with
 //   - guest.go, handover.go, clock.go: what a computer's guest tells
 //   - host.go, bios.go, backend.go, console.go: what runs a host, what its start waits for, and its console
 //
-// The state is made and checked in plan.go, by the keys and words of roost's platform/statekey and the rules of the hardware;
+// The interface that observers have is in machine.go, and Core, which is behind it, in core.go. The state is made and checked in
+// plan.go, by the keys and words of roost's platform/statekey and the rules of the hardware;
 // written by the one goroutine of writer.go, a transaction of txn.go at a time, and read in view.go; sampled by tick.go and
 // counter.go, brought to rest by settle.go, and saved and restored by snapio.go.
 package machine

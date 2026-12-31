@@ -19,9 +19,26 @@ import (
 	"github.com/sineferro/tyto/node/nodetest"
 )
 
+// onOneFeed runs on each modelled machine whose AC is lost with its one feed, and passes over the others. There has to be one.
+func onOneFeed(t *testing.T, run func(t *testing.T, m *machines.M)) {
+	t.Helper()
+	var ran atomic.Int32
+	t.Cleanup(func() {
+		if ran.Load() == 0 {
+			t.Error("no machine has one feed")
+		}
+	})
+	machines.Each(t, []string{machines.Platform}, func(t *testing.T, m *machines.M) {
+		if len(m.PlatformAt(t, m.Bundles(t)[0]).Hardware.Power.Sources) == 1 {
+			ran.Add(1)
+			run(t, m)
+		}
+	})
+}
+
 func TestACLossTakesControllersDark(t *testing.T) {
 	t.Run("T-MODEL-293", func(t *testing.T) {
-		machines.Each(t, []string{machines.Platform}, func(t *testing.T, m *machines.M) {
+		onOneFeed(t, func(t *testing.T, m *machines.M) {
 			r := modelServed(t, storedAt(t, m))
 			feed, boot := feedBody(t, m), bootOf(t, m, answerer.BMC)
 			token := tokenOf(t, r)
@@ -47,7 +64,7 @@ func TestACLossTakesControllersDark(t *testing.T) {
 
 func TestACLossRestored(t *testing.T) {
 	t.Run("T-MODEL-294", func(t *testing.T) {
-		machines.Each(t, []string{machines.Platform}, func(t *testing.T, m *machines.M) {
+		onOneFeed(t, func(t *testing.T, m *machines.M) {
 			restore := func(t *testing.T, r *replay, snap string) {
 				t.Helper()
 				if code, body := adminSend(t, r.n, "POST", "/admin/v1/restore", snap); code != 204 {
@@ -94,7 +111,7 @@ func TestACLossRestored(t *testing.T) {
 
 func TestACCycleTakesControllersDark(t *testing.T) {
 	t.Run("T-MODEL-296", func(t *testing.T) {
-		machines.Each(t, []string{machines.Platform}, func(t *testing.T, m *machines.M) {
+		onOneFeed(t, func(t *testing.T, m *machines.M) {
 			r := modelServed(t, storedAt(t, m))
 			pl := m.PlatformAt(t, m.Bundles(t)[0])
 			computer := fmt.Sprintf(`{"computer":%q}`, nodetest.OnlyKey(t, "computers", pl.Hardware.Computers))
@@ -130,7 +147,7 @@ func TestACCycleTakesControllersDark(t *testing.T) {
 
 func TestACActsHoldControllers(t *testing.T) {
 	t.Run("T-MODEL-297", func(t *testing.T) {
-		machines.Each(t, []string{machines.Platform}, func(t *testing.T, m *machines.M) {
+		onOneFeed(t, func(t *testing.T, m *machines.M) {
 			r := modelServed(t, storedAt(t, m))
 			pl := m.PlatformAt(t, m.Bundles(t)[0])
 			computer := fmt.Sprintf(`{"computer":%q}`, nodetest.OnlyKey(t, "computers", pl.Hardware.Computers))

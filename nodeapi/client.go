@@ -61,12 +61,15 @@ type needs struct {
 
 var (
 	getStatus = operation{http.MethodGet, "/admin/v1/status",
-		needs{[]string{"runValidity"}, map[string][]string{"captures": {"name", "digest"}}}}
+		needs{[]string{"runValidity"}, map[string][]string{"captures": {"name", "digest"},
+			"emulated": {"controller", "image", "level", "emulator"}}}}
 	getClock   = operation{http.MethodGet, "/admin/v1/clock", needs{must: []string{"now", "scale"}}}
 	getMachine = operation{http.MethodGet, "/admin/v1/machine",
 		needs{[]string{"now", "life", "seq"}, map[string][]string{"state": {"key"}}}}
 	getMachineChanges = operation{http.MethodGet, "/admin/v1/machine/changes",
 		needs{[]string{"now", "life", "seq", "whole"}, map[string][]string{"changes": {"seq", "at", "key"}}}}
+	getAlarms = operation{http.MethodGet, "/admin/v1/alarms",
+		needs{rows: map[string][]string{"": {"name", "when", "of", "parts"}}}}
 	getControllerClocks = operation{http.MethodGet, "/admin/v1/controller/clocks",
 		needs{rows: map[string][]string{"": {"controller"}}}}
 	getSchedule = operation{http.MethodGet, "/admin/v1/schedule",
@@ -135,8 +138,9 @@ func Transport(address string) (host string, t *http.Transport, err error) {
 
 // statusBody is what the client reads of a status. What is in the validity is the server's own.
 type statusBody struct {
-	Seed     string          `json:"seed"`
-	Validity json.RawMessage `json:"runValidity"`
+	Seed     string            `json:"seed"`
+	Validity json.RawMessage   `json:"runValidity"`
+	Emulated []bodies.Emulated `json:"emulated"`
 	bodies.Origin
 }
 
@@ -181,6 +185,12 @@ func (c *Client) Status(ctx context.Context) (Status, error) {
 			s.Captures = map[string]string{}
 		}
 		s.Captures[c.Name] = c.Digest
+	}
+	for _, e := range w.Emulated {
+		if s.Emulated == nil {
+			s.Emulated = map[string]Emulated{}
+		}
+		s.Emulated[e.Controller] = Emulated{Image: e.Image, Level: e.Level, Emulator: e.Emulator}
 	}
 	return s, nil
 }
@@ -231,6 +241,11 @@ func (c *Client) Changes(ctx context.Context, after uint64) (Changes, error) {
 		out.Changes = append(out.Changes, Change{Seq: v.Seq, At: v.At, Key: v.Key, Value: valueOf(v.MachineValue), Gone: v.Gone})
 	}
 	return out, nil
+}
+
+// Alarms are the alarms of the machine, by name.
+func (c *Client) Alarms(ctx context.Context) (out []bodies.Alarm, err error) {
+	return out, c.call(ctx, getAlarms, "", nil, &out)
 }
 
 // ControllerClocks is the date that each controller shows, or why it shows none. A node that has none to give refuses, or gives

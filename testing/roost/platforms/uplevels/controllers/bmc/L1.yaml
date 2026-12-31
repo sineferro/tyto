@@ -21,7 +21,6 @@ capabilities:
         firmwareClears: true
         entries:
           board-out:
-            on: [{key: "f:board.absent"}]
             entryType: SEL
             severity: Critical
             message: Board removed
@@ -30,14 +29,13 @@ capabilities:
             event: {generator: "0x0020", sensorType: Add-in Card, sensorNumber: 7, eventType: 111, direction: assert,
               data: "00FFFF"}
           board-in:
-            on: [{key: "f:board.absent", gone: true}]
             entryType: SEL
             severity: OK
             message: Board reseated
             event: {generator: "0x0020", sensorType: Add-in Card, sensorNumber: 7, eventType: 111, direction: deassert,
               data: "00FFFF"}
-          power-on: {on: [{key: host.power, to: "on"}], entryType: Event, severity: OK, message: Host powered on}
-          power-off: {on: [{key: host.power, to: "off"}], entryType: Event, severity: OK, message: Host powered off}
+          power-on: {entryType: Event, severity: OK, message: Host powered on}
+          power-off: {entryType: Event, severity: OK, message: Host powered off}
           bmc-reset: {on: [{event: controller-reset}], entryType: Event, severity: Warning, message: Controller reset}
           note: {entryType: Oem, severity: OK, message: Operator note}
   event-service: {subscriptions: 2, streams: 1, timeout: 5s}

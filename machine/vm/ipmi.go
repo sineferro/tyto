@@ -4,6 +4,7 @@ package vm
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -15,6 +16,7 @@ import (
 	"github.com/sineferro/libhootl/net/unixsocket"
 	"github.com/sineferro/libhootl/qemu/child"
 	"github.com/sineferro/libhootl/qemu/devices/inband"
+	"github.com/sineferro/libhootl/qemu/qmp"
 )
 
 const (
@@ -60,7 +62,7 @@ func ipmiArgs(i *IPMI, kcs, dir string) []string {
 
 // bridge carries the guest's requests to the controller and its answers back, over the program's socket, until the process ends.
 // It is made once the program has greeted and not before, since the program ends where it is connected to before its machine
-// is built.
+// is built. A connection that the program lets go of while it runs is logged and not made again.
 func (v *VM) bridge(p *proc) {
 	i := v.cfg.IPMI
 	conn, err := new(net.Dialer).Dial("unix", filepath.Join(v.cfg.Directory, ipmiSocket))
@@ -82,6 +84,14 @@ func (v *VM) bridge(p *proc) {
 	v.goroutine(func() {
 		defer cancel()
 		_ = inband.Serve(conn, func(r ipmi.Request) ipmi.Answer { return v.answer(ctx, i, r) })
+		// The connection goes with the process too, whose monitor then answers no more.
+		if err := p.client.Run(v.base, "query-status", nil); err != nil && !errors.Is(err, qmp.ErrRefused) {
+			return
+		}
+		v.logMu.Lock()
+		defer v.logMu.Unlock()
+		_, _ = io.WriteString(v.cfg.Log, "the program let go of the guest's IPMI interface: "+
+			"it gets no more answers in this start\n")
 	})
 }
 

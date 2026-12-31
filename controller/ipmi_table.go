@@ -84,10 +84,7 @@ func (t *table) userTable() ipmitable.UserTable {
 // write runs f in the turn of a write, once the gates let it by.
 func (i IPMITable) write(f func() error) error {
 	return i.turn(func() error {
-		i.s.wmu.Lock()
-		locked := i.s.locked
-		i.s.wmu.Unlock()
-		if locked {
+		if i.s.lockedDown() {
 			return ipmitable.ErrState
 		}
 		return f()

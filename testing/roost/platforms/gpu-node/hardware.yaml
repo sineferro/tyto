@@ -1,0 +1,161 @@
+apiVersion: roost/v1
+kind: Hardware
+sku: synth
+computers:
+  host: {}
+components:
+  gpu1: {kind: gpu}
+  gpu2: {kind: gpu}
+  gpu3: {kind: gpu}
+  gpu4: {kind: gpu}
+  gpu5: {kind: gpu}
+  gpu6: {kind: gpu}
+  gpu7: {kind: gpu}
+  gpu8: {kind: gpu}
+  cpu1: {kind: cpu}
+  cpu2: {kind: cpu}
+  nic1: {kind: nic}
+  nic2: {kind: nic}
+  nic3: {kind: nic}
+  nic4: {kind: nic}
+  nic5: {kind: nic}
+  nic6: {kind: nic}
+  nic7: {kind: nic}
+  nic8: {kind: nic}
+  psu1: {kind: psu}
+  psu2: {kind: psu}
+  psu3: {kind: psu}
+  psu4: {kind: psu}
+  psu5: {kind: psu}
+  psu6: {kind: psu}
+  fan1: {kind: fan}
+  fan2: {kind: fan}
+  fan3: {kind: fan}
+  fan4: {kind: fan}
+  fan5: {kind: fan}
+  fan6: {kind: fan}
+  fan7: {kind: fan}
+  fan8: {kind: fan}
+  fan9: {kind: fan}
+  fan10: {kind: fan}
+  bmc: {kind: bmc}
+  chassis: {kind: chassis}
+  gpu1-port: {kind: port, board: gpu1}
+  gpu2-port: {kind: port, board: gpu2}
+  gpu3-port: {kind: port, board: gpu3}
+  gpu4-port: {kind: port, board: gpu4}
+  gpu5-port: {kind: port, board: gpu5}
+  gpu6-port: {kind: port, board: gpu6}
+  gpu7-port: {kind: port, board: gpu7}
+  gpu8-port: {kind: port, board: gpu8}
+power:
+  sources: {feed-a: {external: true}, feed-b: {external: true}}
+  graph: {feed-a: [psu1, psu2, psu3], feed-b: [psu4, psu5, psu6]}
+signals:
+  chassis.inlet: {from: 25, kind: temperature, input: true}
+  chassis.airflow: {from: 0, input: true}
+  chassis.draw: {from: 1255.2, kind: power}
+  chassis.exhaust: {from: 0.0, kind: power}
+  chassis.shed: {from: 0.0, kind: power}
+  chassis.speed: {from: 0.000}
+  chassis.hottest: {from: "max(gpu1.temp0, gpu2.temp0, gpu3.temp0, gpu4.temp0, gpu5.temp0, gpu6.temp0, gpu7.temp0, gpu8.temp0)",
+    kind: temperature}
+  # The curve of the fans is invented, as is that they wait until it is 2 K cooler. Without a reading of a GPU they do all they can.
+  chassis.warmth: {from: "hysteresis(chassis.hottest, 2)", kind: temperature}
+  chassis.fans: {from: "on(host.power, table(chassis.warmth, 30: 0.30, 60: 0.60, 75: 1.00), 0.30)"}
+  chassis.gpu-cap: {from: 700, kind: power, input: true} # what each of its GPUs may draw, for whoever caps the server
+  fan1.speed: {from: 0, kind: rotation}
+  fan1.power: {from: 0.0, kind: power}
+  gpu1.load: {from: 0, input: true}
+  gpu1.foul: {from: 1, input: true}
+  gpu1.temp0: {from: 40.0, kind: temperature}
+  gpu1.power: {from: 70.0, kind: power}
+  gpu1.cap: {from: "min(chassis.gpu-cap, past(gpu1.temp0.upper-critical, 400, 700))", kind: power}
+  gpu2.load: {from: 0, input: true}
+  gpu2.foul: {from: 1, input: true}
+  gpu2.temp0: {from: 40.0, kind: temperature}
+  gpu2.power: {from: 70.0, kind: power}
+  gpu2.cap: {from: "min(chassis.gpu-cap, past(gpu2.temp0.upper-critical, 400, 700))", kind: power}
+  gpu3.load: {from: 0, input: true}
+  gpu3.foul: {from: 1, input: true}
+  gpu3.temp0: {from: 40.0, kind: temperature}
+  gpu3.power: {from: 70.0, kind: power}
+  gpu3.cap: {from: "min(chassis.gpu-cap, past(gpu3.temp0.upper-critical, 400, 700))", kind: power}
+  gpu4.load: {from: 0, input: true}
+  gpu4.foul: {from: 1, input: true}
+  gpu4.temp0: {from: 40.0, kind: temperature}
+  gpu4.power: {from: 70.0, kind: power}
+  gpu4.cap: {from: "min(chassis.gpu-cap, past(gpu4.temp0.upper-critical, 400, 700))", kind: power}
+  gpu5.load: {from: 0, input: true}
+  gpu5.foul: {from: 1, input: true}
+  gpu5.temp0: {from: 40.0, kind: temperature}
+  gpu5.power: {from: 70.0, kind: power}
+  gpu5.cap: {from: "min(chassis.gpu-cap, past(gpu5.temp0.upper-critical, 400, 700))", kind: power}
+  gpu6.load: {from: 0, input: true}
+  gpu6.foul: {from: 1, input: true}
+  gpu6.temp0: {from: 40.0, kind: temperature}
+  gpu6.power: {from: 70.0, kind: power}
+  gpu6.cap: {from: "min(chassis.gpu-cap, past(gpu6.temp0.upper-critical, 400, 700))", kind: power}
+  gpu7.load: {from: 0, input: true}
+  gpu7.foul: {from: 1, input: true}
+  gpu7.temp0: {from: 40.0, kind: temperature}
+  gpu7.power: {from: 70.0, kind: power}
+  gpu7.cap: {from: "min(chassis.gpu-cap, past(gpu7.temp0.upper-critical, 400, 700))", kind: power}
+  gpu8.load: {from: 0, input: true}
+  gpu8.foul: {from: 1, input: true}
+  gpu8.temp0: {from: 40.0, kind: temperature}
+  gpu8.power: {from: 70.0, kind: power}
+  gpu8.cap: {from: "min(chassis.gpu-cap, past(gpu8.temp0.upper-critical, 400, 700))", kind: power}
+  psu1.load: {from: 0.10}
+  psu2.load: {from: 0.10}
+  psu3.load: {from: 0.10}
+  psu4.load: {from: 0.10}
+  psu5.load: {from: 0.10}
+  psu6.load: {from: 0.10}
+limits:
+  # A sensor reads 6 K less at once as its GPU falls from 700 to 400 W, and some 17 K less in the end. With a clean sink the GPU then
+  # stays throttled until the air is cooler; with a fouled one it may come back and be throttled again, a minute or so apart.
+  gpu-hot: {of: "gpu{i}.temp0", from: invented, upper-critical: 90, hysteresis: 20}
+  # Nothing runs without a supply. One that gives more than it is rated for goes on, and its limit tells of it.
+  no-supply: {of: chassis.draw, from: invented, lower-fatal: 1, turnsOff: {lower-fatal: host}}
+  supply-over: {of: "psu{n}.load", from: invented, upper-critical: 1, hysteresis: 0.05}
+alarms:
+  # DMTF's messages stand in for the words of a firmware, as the log is told of each with no entry.
+  gpu-hot: {when: {past: "gpu{i}.temp0.upper-critical"}, health: {of: "gpu{i}", is: critical}, log: [{in: events}]}
+  fan-out: {when: {key: "f:fan{n}.absent"}, health: {of: host, is: warning}, log: [{in: events}]}
+  no-supply: {when: {past: chassis.draw.lower-fatal}, log: [{in: events}]}
+  supply-overload: {when: {past: "psu{n}.load.upper-critical"}, health: {of: host, is: warning}, log: [{in: events}]}
+physics:                  # what each stream passes is in layout.yaml
+  from: invented
+  tells: {draw: chassis.draw, exhaust: chassis.exhaust, shed: chassis.shed, speed: chassis.speed}
+  air:
+    inlet: chassis.inlet
+    flow: chassis.airflow
+    stops: 175
+    streams:
+      upper: {full: 30, walls: 0.7, chassis: 0.4, hole: 0.5}
+      lower: {full: 12, walls: 0.7, chassis: 0.4, hole: 0.5}
+  movers:
+    fan1: {turning: 150, speed: chassis.fans, rotation: 12000, tells: {rotation: speed, power: power}}
+    "fan{2..10}": {turning: 150, speed: chassis.fans}
+  parts:
+    "gpu{1..8}": {idle: 70, busy: 700, load: load, cap: cap, foul: foul, while: host.power, stores: 900, within: 0.02,
+      passes: 40, toAir: 0.5, tells: {temperature: temp0, power: power}}
+    "cpu{1..2}": {idle: 150, while: host.power, stores: 600, within: 0.03, passes: 25, toAir: 0.5}
+    "nic{1..8}": {idle: 20, while: host.power, stores: 200, passes: 7, toAir: 0.2}
+    bmc: {idle: 10, stores: 200, passes: 7, toAir: 0.2}
+  supplies:
+    "psu{1..6}": {rated: 2700, stores: 2000, passes: 50, toAir: 0.5,
+      efficiency: [[0.1, 0.90], [0.2, 0.94], [0.5, 0.96], [1, 0.94]], tells: {load: load}}
+wiring:
+  bmc: {power: host}
+statechart:
+  host: {regions: [power, boot-progress], parentEvents: {ac-loss: propagate, ac-restore: propagate}}
+  gpu1: {parent: host}
+  gpu2: {parent: host}
+  gpu3: {parent: host}
+  gpu4: {parent: host}
+  gpu5: {parent: host}
+  gpu6: {parent: host}
+  gpu7: {parent: host}
+  gpu8: {parent: host}

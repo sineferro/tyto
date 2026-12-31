@@ -136,9 +136,16 @@ var errShut = errors.New("vm: closed")
 
 // spawn runs the program with the full command line and returns it once its monitor has greeted. A process that is to run
 // the host, rather than prove the settings, is the VM's current one from the moment it runs, so that Close reaches it, and is
-// lost, and no longer current, if it does not greet. A Close that comes before it runs finds none, so it is ended here.
+// lost, and no longer current, if it does not greet. A Close that comes before it runs finds none, so it is ended here, as one
+// is whose start is to be killed before it has greeted.
 func (v *VM) spawn(start, resets uint64, b backend.Boot, d *directBoot) (*proc, error) {
 	host := start != proofStart
+	ctx := v.base
+	if host {
+		var done func()
+		ctx, done = v.launching.begins(ctx, start)
+		defer done()
+	}
 	if b.Nothing {
 		d = nil
 	}
@@ -177,7 +184,7 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot, d *directBoot) (*proc, 
 		args = append(args, redirectArgs(v.cfg.Redirects, host)...)
 		if host {
 			fits, with = v.fit()
-			v.introduceAll(fits, with)
+			v.introduceAll(ctx, fits, with)
 		}
 		args = append(args, v.cfg.Slots.args(v.set.Memory, with)...)
 		if host {
@@ -251,7 +258,7 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot, d *directBoot) (*proc, 
 		p.look.kernel = p.direct
 		p.look.arm()
 	}
-	failed, closed := unmade, v.isClosed()
+	failed, closed := unmade, v.isClosed() || ctx.Err() != nil
 	if failed == nil && !closed {
 		failed = v.run(p, child.Command{Path: v.set.QEMU, Args: args, Stderr: few, Files: inherited})
 	} else {
@@ -263,6 +270,7 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot, d *directBoot) (*proc, 
 		port.close()
 	}
 	if closed {
+		v.end(p)
 		return nil, errShut
 	}
 	v.mu.Lock()
@@ -275,6 +283,14 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot, d *directBoot) (*proc, 
 		v.end(p)
 		return nil, errShut
 	}
+	drop := func() {
+		v.end(p)
+		v.mu.Lock()
+		if v.cur == p {
+			v.cur = nil
+		}
+		v.mu.Unlock()
+	}
 	fail := func(err error, cause string) (*proc, error) {
 		if host {
 			v.finish(p)
@@ -286,12 +302,7 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot, d *directBoot) (*proc, 
 			}
 			v.lose(p, cause)
 		}
-		v.end(p)
-		v.mu.Lock()
-		if v.cur == p {
-			v.cur = nil
-		}
-		v.mu.Unlock()
+		drop()
 		if p.few.held {
 			err = errHeld
 		}
@@ -303,7 +314,11 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot, d *directBoot) (*proc, 
 	if host {
 		v.goroutine(func() { v.typeTo(p) })
 	}
-	c, err := qmp.New(v.base, v.tapConn(p), qmp.Options{Clock: v.cfg.Clock, Handler: func(e qmp.Event) { v.event(p, e) }})
+	c, err := qmp.New(ctx, v.tapConn(p), qmp.Options{Clock: v.cfg.Clock, Handler: func(e qmp.Event) { v.event(p, e) }})
+	if err != nil && ctx.Err() != nil { // nobody waits for it any more, so it is not lost
+		drop()
+		return nil, errShut
+	}
 	if errors.Is(err, qmp.ErrLate) {
 		return fail(ErrLate, ungreeted)
 	}

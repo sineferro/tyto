@@ -13,7 +13,9 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/sineferro/roost/testing/testkit"
@@ -80,16 +82,24 @@ func TestAnswerBounds(t *testing.T) {
 		}
 	})
 	t.Run("a whole answer may take longer than a piece of it", func(t *testing.T) {
-		const stall = 500 * time.Millisecond
-		conn := answered(t, guestBounds{conns: 1, ask: stall, stall: stall}, func(w http.ResponseWriter, _ *http.Request) {
-			_, _ = io.WriteString(w, "wh")
-			_ = http.NewResponseController(w).Flush()
-			time.Sleep(stall + stall/5)
-			_, _ = io.WriteString(w, "ole")
-		})()
-		if b, err := io.ReadAll(get(t, conn, "Connection: close\r\n").Body); string(b) != "whole" || err != nil {
-			t.Errorf("%q, %v", b, err)
-		}
+		synctest.Test(t, func(t *testing.T) {
+			conn, guest := duplex()
+			defer conn.Close()
+			l := &oneConn{conn: guest, closed: make(chan struct{})}
+			b := guestBounds{conns: 1, ask: time.Minute, stall: time.Minute}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			go answer(ctx, guestListener{l, make(chan struct{}, 1), b.stall}, http.HandlerFunc(
+				func(w http.ResponseWriter, _ *http.Request) {
+					_, _ = io.WriteString(w, "wh")
+					_ = http.NewResponseController(w).Flush()
+					time.Sleep(2 * b.stall)
+					_, _ = io.WriteString(w, "ole")
+				}), b)
+			if b, err := io.ReadAll(get(t, conn, "Connection: close\r\n").Body); string(b) != "whole" || err != nil {
+				t.Errorf("%q, %v", b, err)
+			}
+		})
 	})
 	t.Run("a head that is too long is refused", func(t *testing.T) {
 		conn := answered(t, guestBounds{conns: 1, ask: long, stall: long}, says("").ServeHTTP)()
@@ -144,6 +154,51 @@ func TestAnswerBounds(t *testing.T) {
 		}
 		get(t, dial(), "")
 	})
+}
+
+// halves is one end of a connection in memory, whose deadlines go by the clock of a synctest bubble.
+type halves struct {
+	net.Conn // what it writes to
+	in       net.Conn
+}
+
+// duplex is a connection in memory of which each end can end its own direction.
+func duplex() (a, b halves) {
+	ab, ba := net.Pipe()
+	bb, aa := net.Pipe()
+	return halves{ab, aa}, halves{bb, ba}
+}
+
+func (h halves) Read(b []byte) (int, error)         { return h.in.Read(b) }
+func (h halves) SetReadDeadline(at time.Time) error { return h.in.SetReadDeadline(at) }
+func (h halves) CloseWrite() error                  { return h.Conn.Close() }
+func (h halves) Close() error                       { return errors.Join(h.Conn.Close(), h.in.Close()) }
+
+func (h halves) SetDeadline(at time.Time) error {
+	return errors.Join(h.Conn.SetDeadline(at), h.in.SetReadDeadline(at))
+}
+
+// oneConn is a listener that takes one connection.
+type oneConn struct {
+	conn   net.Conn
+	closed chan struct{}
+	once   sync.Once
+}
+
+func (l *oneConn) Accept() (net.Conn, error) {
+	if conn := l.conn; conn != nil {
+		l.conn = nil
+		return conn, nil
+	}
+	<-l.closed
+	return nil, net.ErrClosed
+}
+
+func (l *oneConn) Addr() net.Addr { return &net.UnixAddr{Net: "unix"} }
+
+func (l *oneConn) Close() error {
+	l.once.Do(func() { close(l.closed) })
+	return nil
 }
 
 // far is a service that a guest's connections are passed on to, by its listener.
@@ -246,22 +301,26 @@ func TestPass(t *testing.T) {
 		_, _ = io.Copy(io.Discard, held)
 	})
 	t.Run("a service may take longer than that for a whole answer after the guest's end", func(t *testing.T) {
-		b := bounds
-		b.stall = 600 * time.Millisecond
-		service, dial := far(t, b)
-		conn := dial()
-		held := take(t, service)
-		must(t, conn.CloseWrite())
-		_, _ = io.Copy(io.Discard, held) // until the end has come
-		for _, piece := range []string{"w", "h", "o", "le"} {
-			time.Sleep(b.stall / 3)
-			_, err := io.WriteString(held, piece)
-			must(t, err)
-		}
-		held.Close()
-		if got, err := io.ReadAll(conn); string(got) != "whole" || err != nil {
-			t.Errorf("%q, %v", got, err)
-		}
+		synctest.Test(t, func(t *testing.T) {
+			b := guestBounds{stall: time.Minute, rest: time.Minute}
+			conn, guest := duplex()
+			held, service := duplex()
+			go join(t.Context(), guest, service, b)
+			must(t, conn.CloseWrite())
+			_, _ = io.Copy(io.Discard, held) // until the end has come
+			var said sync.WaitGroup
+			defer said.Wait()
+			said.Go(func() {
+				defer held.Close()
+				for _, piece := range []string{"w", "h", "o", "le"} {
+					time.Sleep(b.stall - 1)
+					_, _ = io.WriteString(held, piece)
+				}
+			})
+			if got, err := io.ReadAll(conn); string(got) != "whole" || err != nil {
+				t.Errorf("%q, %v", got, err)
+			}
+		})
 	})
 	t.Run("one past the bound is closed", func(t *testing.T) {
 		b := bounds

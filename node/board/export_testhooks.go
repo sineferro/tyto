@@ -5,7 +5,6 @@
 package board
 
 import (
-	"context"
 	"time"
 
 	"github.com/sineferro/libhootl/qemu/devices/i2c"
@@ -40,7 +39,7 @@ func (e *Controller) Run() uint64 { return e.run }
 func (e *Controller) Word(w emulated.Word) { e.word(w) }
 
 // AskWith has f answer the controller's in-band requests in the firmware's place.
-func (e *Controller) AskWith(f func(context.Context, emulated.Request) (emulated.Reply, error)) {
+func (e *Controller) AskWith(f askFunc) {
 	e.ask = f
 }
 

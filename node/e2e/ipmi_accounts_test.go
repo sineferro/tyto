@@ -3,6 +3,7 @@
 package e2e_test
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -82,7 +83,17 @@ func TestIPMIAccountsThroughALevelWithout(t *testing.T) {
 	if got := withoutIPMI(r.n); !slices.Equal(got, wide) {
 		t.Errorf("where IPMI is served the status lists %q, want %q", got, wide)
 	}
+	types := func(want string) {
+		t.Helper()
+		var a struct{ AccountTypes []string }
+		err := json.Unmarshal(r.Fetch(t, "GET", paths[0], "").Body, &a)
+		if err != nil || strings.Join(a.AccountTypes, " ") != want {
+			t.Errorf("the account is of %q (%v), want %q", a.AccountTypes, err, want)
+		}
+	}
+	types("Redfish IPMI")
 	adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"b2"}`)
+	types("Redfish")
 	if got := withoutIPMI(r.n); len(got) != 0 {
 		t.Errorf("where no IPMI is served the status lists %q", got)
 	}

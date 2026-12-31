@@ -5,6 +5,7 @@ package controller
 import (
 	jsonv2 "encoding/json/v2"
 	"errors"
+	"net/http"
 	"slices"
 	"strings"
 )
@@ -144,6 +145,31 @@ func (p *privileges) needs(entity, method, path string) ([][]string, bool) {
 	}
 	sets, ok := p.entities[entity][method]
 	return sets, ok
+}
+
+// needed is what a write by method to path, a resource of entity, needs: what the map says, or def where it says nothing
+// or names no privilege a session must hold.
+func (s *Sim) needed(entity, method, path string, def [][]string) [][]string {
+	if s.priv == nil {
+		return def
+	}
+	sets, ok := s.priv.needs(entity, method, path)
+	if !ok || slices.ContainsFunc(sets, func(set []string) bool { return slices.Contains(set, "NoAuth") }) {
+		return def
+	}
+	return sets
+}
+
+// mayEnd says whether role may end the session of another account at path. ConfigureSelf, which the DMTF's base map names
+// too, grants a session's own account alone.
+func (s *Sim) mayEnd(role, path string) bool {
+	sets := s.needed("Session", http.MethodDelete, path, [][]string{{"ConfigureManager"}})
+	return satisfied(others(sets), s.held(role))
+}
+
+// others is sets without those that grant an account only itself.
+func others(sets [][]string) [][]string {
+	return slices.DeleteFunc(slices.Clone(sets), func(set []string) bool { return slices.Contains(set, "ConfigureSelf") })
 }
 
 // entity is the type of the resource a write to path reaches, an action's owner's, as its @odata.type names it.

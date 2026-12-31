@@ -13,13 +13,15 @@ if [ -z "$code" ] || [ "$code" = "(devel)" ]; then
 fi
 setting() { awk -v k="$1=" '$1 == "build" && index($2, k) == 1 { print substr($2, length(k) + 1) }' <<<"$info"; }
 if [ "$(setting GOOS)/$(setting GOARCH)" != "$("$go" env GOHOSTOS)/$("$go" env GOHOSTARCH)" ]; then exit; fi
-# An identity map is a marked output that takes no BMC and no capture to make.
+# An output with a finding stays marked, and one of a metrics file takes no BMC and no capture to make.
 made=$(mktemp -d)
 trap 'rm -r "$made"' EXIT
-echo 'up 1' >"$made/metrics"
-if ! said=$("$bin" record sanitize --metrics "$made/metrics" --metrics-out "$made/out" --emit-map "$made/map" 2>&1); then
-	echo "$bin made no marked output: $said" >&2; exit 1
+echo 'up{mac="02:00:5e:a1:b2:c3",nic_02005ea1b2c3="1"} 1' >"$made/metrics" # a label keeps its name, and so the address in it
+run=0
+said=$("$bin" record sanitize --metrics "$made/metrics" --metrics-out "$made/out" 2>&1) || run=$?
+if [ $run != 1 ]; then
+	echo "$bin made no marked output: exit $run: $said" >&2; exit 1
 fi
-if ! grep -qF -- "\"tool\":\"roost sanitize $code\"" "$made/map/UNSANITIZED"; then
-	echo "$bin marks its output $(cat "$made/map/UNSANITIZED"), want version $code" >&2; exit 1
+if ! grep -qF -- "\"tool\":\"roost sanitize $code\"" "$made/out.UNSANITIZED"; then
+	echo "$bin marks its output $(cat "$made/out.UNSANITIZED"), want version $code" >&2; exit 1
 fi

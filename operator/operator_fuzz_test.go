@@ -107,6 +107,8 @@ func FuzzOperatorBody(f *testing.F) {
 	seed("/admin/v1/machine/links", `{"links":[{"computer":"host","port":"eth0","up":true},{"component":"gpu1","width":1}]}`,
 		`{"links":[{"component":"gpu1","width":4},{"component":"gpu2","width":0}]}`,
 		`{"links":[]}`, `{"links":[{}]}`, `{"links":[null]}`, `{"links":{"component":"gpu1","width":4}}`)
+	seed("/admin/v1/machine/inputs", `{"inputs":[{"signal":"psu1.load0","value":"1"},{"signal":"psu2.load0"}]}`,
+		`{"inputs":[]}`, `{"inputs":[{"value":"1"}]}`, `{"inputs":[{"signal":"psu1.load0","value":null}]}`)
 	seed("/admin/v1/machine/baseline", `{}`, `{"again":true}`, `{"again":null}`)
 	seed("/admin/v1/machine/cable", `{"computer":"host","port":"eth0","out":true}`,
 		`{"computer":"host","port":"eth0","out":false}`, `{"computer":"host","port":"eth0"}`,

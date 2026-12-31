@@ -1,0 +1,62 @@
+# A server of GPUs heats itself. Its GPUs come under load and warm, and its fans turn faster by the curve that its hardware file has,
+# faster still while the air at the inlet is warm. A fan is pulled and hot air gets to the inlet, a GPU passes its limit and draws
+# less until it is back. No step states a temperature of a part: each is what the loads, the fans and the air
+# come to. The readings, the healths, the event log and IPMI tell of it.
+apiVersion: roost/v1
+kind: Scenario
+needs: [ipmi, sensors, event-log]
+with: {fan: fan1, sensors: /redfish/v1/Chassis/1/Sensors, log: /redfish/v1/Systems/1/LogServices/Events/Entries}
+require:
+  - {wait: {polls: 1, request: {method: GET, path: "{sensors}/GPU5_Power"},
+      expect: {outcome: ok, at: {/Reading: 70.0}}}}
+steps:
+  - operator: {act: machine-inputs, body: {inputs: [
+      {signal: gpu1.load, value: "1"}, {signal: gpu2.load, value: "1"}, {signal: gpu3.load, value: "1"},
+      {signal: gpu4.load, value: "1"}, {signal: gpu5.load, value: "1"}, {signal: gpu6.load, value: "1"},
+      {signal: gpu7.load, value: "1"}, {signal: gpu8.load, value: "1"}]}}
+  - operator: {act: clock-advance, body: {by: 10m}}
+  - {request: {login: admin, method: GET, path: "{sensors}/GPU5_Power", expect: {at: {/Reading: 700.0}}}}
+  - {request: {login: admin, method: GET, path: "{sensors}/GPU1_Temp", expect: {at: {/Reading: 61.4}}}}
+  - {name: behind another GPU it is warmer, request: {login: admin, method: GET, path: "{sensors}/GPU5_Temp",
+      expect: {at: {/Reading: 67.1, /Status/Health: OK}}}}
+  - {request: {login: admin, method: GET, path: "{sensors}/Fan1", expect: {at: {/Reading: 9480}}}}
+  - {request: {login: admin, method: GET, path: "{sensors}/Total_Power", expect: {at: {/Reading: 7110.1}}}}
+  - operator: {act: machine-input, body: {signal: chassis.inlet, value: "33"}}
+  - operator: {act: clock-advance, body: {by: 10m}}
+  - {name: warm air, request: {login: admin, method: GET, path: "{sensors}/Fan1", expect: {at: {/Reading: 11400}}}}
+  - {name: more watts for the same work, request: {login: admin, method: GET, path: "{sensors}/Total_Power",
+      expect: {at: {/Reading: 7680.7}}}}
+  - operator: {act: machine-input, body: {signal: chassis.inlet, value: "25"}}
+  - operator: {act: clock-advance, body: {by: 10m}}
+  - {name: cool air again, request: {login: admin, method: GET, path: "{sensors}/Fan1", expect: {at: {/Reading: 9480}}}}
+  - operator: {act: machine-input, body: {signal: chassis.gpu-cap, value: "500"}}
+  - operator: {act: clock-advance, body: {by: 10m}}
+  - {name: capped from outside, request: {login: admin, method: GET, path: "{sensors}/GPU5_Power",
+      expect: {at: {/Reading: 500.0}}}}
+  - operator: {act: machine-input, body: {signal: chassis.gpu-cap}}
+  - operator: {act: clock-advance, body: {by: 10m}}
+  - operator: {act: machine-remove, body: {component: "{fan}"}}
+  - operator: {act: clock-advance, body: {by: 10m}}
+  - {name: a fan out, request: {login: admin, method: GET, path: "{sensors}/GPU5_Temp",
+      expect: {at: {/Reading: 72.9, /Status/Health: OK}}}}
+  - {request: {login: admin, method: GET, path: /redfish/v1/Systems/1, expect: {at: {/Status/Health: Warning}}}}
+  - operator: {act: machine-input, body: {signal: chassis.inlet, value: "60"}}
+  - operator: {act: clock-advance, body: {by: 10m}}
+  - {name: throttled, request: {login: admin, method: GET, path: "{sensors}/GPU5_Power", expect: {at: {/Reading: 400.0}}}}
+  - {request: {login: admin, method: GET, path: "{sensors}/GPU5_Temp", expect: {at: {/Status/Health: Critical}}}}
+  - {request: {login: admin, method: GET, path: /redfish/v1/Systems/1/Processors/GPU5, expect: {at: {/Status/Health: Critical}}}}
+  - {name: past the critical threshold, ipmi: {login: admin, level: user, netFn: 0x04, command: 0x2d, data: "30",
+      expect: {at: {2: {mask: "3f", equal: "10"}}}}}
+  - {request: {login: admin, method: GET, path: "{log}", save: [{name: hot, at: /Members/1/@odata.id}]}}
+  - {request: {login: admin, method: GET, path: "{$hot}", expect: {at: {/Severity: Critical}}}}
+  - operator: {act: machine-reseat, body: {component: "{fan}"}}
+  - operator: {act: machine-input, body: {signal: chassis.inlet, value: "25"}}
+  - operator: {act: clock-advance, body: {by: 10m}}
+  - {name: recovered, request: {login: admin, method: GET, path: "{sensors}/GPU5_Power", expect: {at: {/Reading: 700.0}}}}
+  - {request: {login: admin, method: GET, path: "{sensors}/GPU5_Temp", expect: {at: {/Reading: 66.6, /Status/Health: OK}}}}
+  - {request: {login: admin, method: GET, path: /redfish/v1/Systems/1/Processors/GPU5, expect: {at: {/Status/Health: OK}}}}
+  - {request: {login: admin, method: GET, path: /redfish/v1/Systems/1, expect: {at: {/Status/Health: OK}}}}
+  - {name: within its thresholds, ipmi: {login: admin, level: user, netFn: 0x04, command: 0x2d, data: "30",
+      expect: {at: {2: {mask: "3f", equal: "00"}}}}}
+  - {name: the last record of the SEL is of a sensor of temperature, ipmi: {login: admin, level: operator, netFn: 0x0a,
+      command: 0x43, data: "0000ffff00ff", expect: {length: 18, at: {12: "01"}}}}

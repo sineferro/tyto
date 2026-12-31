@@ -132,6 +132,7 @@ func TestWiresAfterLostBatches(t *testing.T) {
 		resets, cycles uint64
 	}{
 		"resets":                         {[]machine.Act{reset, reset, reset}, 1, 0},
+		"power cycles":                   {[]machine.Act{cycle, cycle, cycle}, 1, 1},
 		"a power cycle, and then others": {[]machine.Act{cycle, reset, card(statekey.HealthWarning)}, 1, 1},
 		"other events":                   {[]machine.Act{card(statekey.HealthWarning), card(statekey.HealthOK)}, 0, 0},
 	} {

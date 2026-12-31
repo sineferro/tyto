@@ -184,8 +184,8 @@ func (m *media) protocolOf(image string) string {
 }
 
 // parsable says whether image is a URL the controller can read for protocol: no blank, control, C1 or bidirectional
-// formatting character, a host, and one of the protocol's schemes. An image that may name no scheme may be host/path
-// or //host/path.
+// formatting character, a host, no login, and one of the protocol's schemes. An image that may name no scheme may be
+// host/path or //host/path.
 func parsable(image, protocol string) bool {
 	if image == "" || len(image) > maxImage || strings.ContainsFunc(image, update.Unaddressable) {
 		return false
@@ -199,7 +199,7 @@ func parsable(image, protocol string) bool {
 		text = "//" + image
 	}
 	u, err := url.Parse(text)
-	if err != nil || u.Hostname() == "" {
+	if err != nil || u.Hostname() == "" || u.User != nil {
 		return false
 	}
 	return slices.Contains(schemes, u.Scheme)

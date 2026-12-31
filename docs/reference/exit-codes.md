@@ -14,13 +14,21 @@ A command's `--help` lists the same codes.
 | 0 | complete and sanitized clean; the session deleted |
 | 1 | complete, but the sanitized output has residual findings: it stays marked, see the report |
 | 2 | usage or configuration error; nothing sent |
-| 3 | target unreachable, a login answered with no 2xx, 401 or 403, or its leaf certificate not pinned or not trusted |
+| 3 | target unreachable, a login answered with no 2xx, 401 or 403 or with a 2xx cut short, or its leaf certificate not pinned or not trusted |
 | 4 | refused by policy: the safety guard tripped, a bug; or a --roost that is no roost |
 | 5 | internal error |
-| 10 | partial, not sanitized: stopped by the load contract, a request, runtime, log, body or line cap, a signal, or a write error |
+| 10 | partial, not sanitized: stopped by the load contract, a request, runtime, log, body or line cap, a signal, a session the BMC dropped, or a write error |
 | 11 | authentication failed: the login answered 401 or 403, a resource read before came to answer 401, or none could be read |
 | 12 | complete, but the logout failed: a session may be left on the BMC |
 | 13 | complete, but sanitizing did not finish: the raw capture is kept; run tyto capture sanitize |
+
+## `tyto capture fill`
+
+| Code | Meaning |
+| ---- | ------- |
+| 0 | the output is written, or the variables |
+| 2 | usage error: a bad flag, value, map or path, or a filesystem the operator must fix |
+| 5 | internal error |
 
 ## `tyto capture sanitize`
 
@@ -83,7 +91,7 @@ A command's `--help` lists the same codes.
 | Code | Meaning |
 | ---- | ------- |
 | 2 | usage error, an ipmitool that is not there, or a log that cannot be written; ipmitool is not run |
-| any other | ipmitool's own, or 128 and the signal's number when a signal killed it |
+| any other | ipmitool's own |
 
 ## `tyto record sanitize`
 
@@ -156,7 +164,7 @@ A command's `--help` lists the same codes.
 | Code | Meaning |
 | ---- | ------- |
 | 0 | the roost says all the capture shows, but for known answers |
-| 1 | gaps were listed, or a capture that cannot be read was, among every capture |
+| 1 | gaps were listed, or a capture that cannot be read was, among every capture; or a series differs from what it is held to |
 | 2 | usage error: a bad flag, or a directory, capture, denylist or waivers file that is not there or cannot be used |
 | 4 | a capture or the roost is refused |
 | 5 | internal error: the capture could not be verified, or standard output could not be written |
@@ -171,6 +179,15 @@ A command's `--help` lists the same codes.
 | 5 | internal error |
 
 ## `tyto roost init`
+
+| Code | Meaning |
+| ---- | ------- |
+| 0 | done |
+| 2 | usage error: a bad flag or argument, or a directory that is not there or cannot be used |
+| 4 | the roost is refused |
+| 5 | internal error |
+
+## `tyto roost layout`
 
 | Code | Meaning |
 | ---- | ------- |

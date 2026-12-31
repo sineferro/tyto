@@ -241,6 +241,10 @@ func TestRoostCheckTools(t *testing.T) {
 	}
 }
 
+// madeUp are the notices of the test roost as it is.
+const madeUp = "platforms/gpu-node/hardware.yaml: /physics: every number is invented\n" +
+	"platforms/liquid-tray/hardware.yaml: /physics: every number is invented\n"
+
 // roost check also holds each machine to the platform tree that models it and to its family's profile, as serve would at
 // a node's start.
 func TestRoostCheckModels(t *testing.T) {
@@ -249,14 +253,14 @@ func TestRoostCheckModels(t *testing.T) {
 		code = Main([]string{"roost", "check", dir}, &out, &errs)
 		return code, out.String(), errs.String()
 	}
-	t.Run("tyto's own roost checks, exit 0 with the digest alone", func(t *testing.T) {
+	t.Run("tyto's own roost checks, exit 0 with the digest and what is made up in it", func(t *testing.T) {
 		code, stdout, stderr := ran(machines.Own(t))
-		if rest, named := afterDigest(stdout); code != 0 || !named || rest != "" || stderr != "" {
-			t.Errorf("exit %d, stdout %q, stderr %q; want 0 and the digest alone", code, stdout, stderr)
+		if rest, named := afterDigest(stdout); code != 0 || !named || rest != madeUp || stderr != "" {
+			t.Errorf("exit %d, stdout %q, stderr %q; want 0, the digest and %q", code, stdout, stderr, madeUp)
 		}
 	})
 	t.Run("a rule file holding a rule base also gives is a notice on stdout, exit 0", func(t *testing.T) {
-		const want = "sanitizer/acme.yaml holds a rule that base also gives\n"
+		const want = "sanitizer/acme.yaml holds a rule that base also gives\n" + madeUp
 		file := "apiVersion: roost/v1\nkind: SanitizerRules\nrevision: 1\n" +
 			"properties:\n  - {property: SerialNumber, action: replace, class: name}\n"
 		code, stdout, stderr := ran(machines.Crafted(t, machines.Write("sanitizer/acme.yaml", file)))
@@ -285,7 +289,8 @@ func TestRoostCheckModels(t *testing.T) {
 			}
 		})
 	t.Run("a join a tree cannot honour is refused, exit 4, naming the tree and not the machine", func(t *testing.T) {
-		const want = "tyto roost check: platforms/relay is refused: a join's readiness needs a host that boots\n"
+		const want = "tyto roost check: platforms/relay: platform: topology.yaml names something that does not exist: line 7: " +
+			"/joins/0/readiness: host-boot-complete, from a controller that powers no computer with a boot progress\n"
 		dir := machines.Crafted(t, machines.Replace("platforms/relay/hardware.yaml", "regions: [power, boot-progress]",
 			"regions: [power]"))
 		if code, stdout, stderr := ran(dir); code != 4 || stdout != "" || stderr != want {
@@ -559,7 +564,7 @@ func TestRoostCheckAbsentCapture(t *testing.T) {
 		return dir
 	}
 	t.Run("an absent capture is listed on stdout, one line for its set, and the exit is 0", func(t *testing.T) {
-		const want = set + " lists what is not in captures/sanitized: /captures/0\n"
+		const want = madeUp + set + " lists what is not in captures/sanitized: /captures/0\n"
 		code, stdout, stderr := ran(absent())
 		if rest, named := afterDigest(stdout); code != 0 || !named || rest != want || stderr != "" {
 			t.Errorf("exit %d, stdout %q, stderr %q; want 0, %q and nothing", code, stdout, stderr, want)

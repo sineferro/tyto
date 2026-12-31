@@ -18,6 +18,7 @@ import (
 	"unicode"
 
 	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 )
@@ -690,10 +691,12 @@ func TestReaderLimits(t *testing.T) {
 		defer machine.SetMedia(0)()
 		defer machine.SetCables(0)()
 		defer machine.SetLinksDown(0)()
+		defer machine.SetAlarmFits(0)()
 		// the rig's regions, its computer's boot progress stamp, count of resets and clock offset, its slots, an absent, a dark,
 		// a fallback and a misseat fault, a health, a health kept and a mark of a new one per part, its computer's mailbox, and
-		// that computer's transitions
-		const limit = 13 + 7 + 7*9 + 10 + 3
+		// that computer's transitions,
+		// what an operator's alarm may keep, the health given of each part and both of its computer, and the alarms themselves
+		const limit = 13 + 7 + 7*9 + 10 + 3 + (9 + 2) + platform.MaxAlarms
 		keys := func(n int) []byte {
 			return mutate(t, blob, func(v map[string]any) {
 				for i := range n - len(stateOf(v)) - 1 {
@@ -703,11 +706,13 @@ func TestReaderLimits(t *testing.T) {
 		}
 		tryRestore(t, keys(limit), machine.ErrSnapshot)
 		tryRestore(t, keys(limit+1), machine.ErrTooLarge)
-		// Each cable that its computer may have out, and each port whose link may be down, is room for one more.
+		// Each cable that its computer may have out, and each port whose link may be down, is room for one more, and for what
+		// each alarm may hold and wait for by it.
+		const each = 1 + 2*platform.MaxAlarms
 		defer machine.SetCables(2)()
 		defer machine.SetLinksDown(3)()
-		tryRestore(t, keys(limit+5), machine.ErrSnapshot)
-		tryRestore(t, keys(limit+6), machine.ErrTooLarge)
+		tryRestore(t, keys(limit+5*each), machine.ErrSnapshot)
+		tryRestore(t, keys(limit+5*each+1), machine.ErrTooLarge)
 	})
 	t.Run("nesting past the limit stops the read before the format is known", func(t *testing.T) {
 		two := mutate(t, blob, func(v map[string]any) { v["format"] = 1 })

@@ -47,9 +47,7 @@ func TestSlotPartGoingIn(t *testing.T) {
 	f := r.next()
 	f.Sync()
 	p, _ := v.live()
-	if !p.pulling.TryLock() {
-		t.Fatal("nothing goes in and none can be asked for")
-	}
+	within(t, "a lock that nothing which goes in holds", p.pulling.Lock) // the look that a launch begins has it for a moment
 	p.pulling.Unlock()
 	v.Do(partOrder(backend.Part, 1, `{"c":20}`))
 	f.Await("device_add")

@@ -11,12 +11,14 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/fw"
+	"github.com/sineferro/tyto/nodeapi/bodies"
 	"github.com/sineferro/tyto/operator"
 	"github.com/sineferro/tyto/operator/graph"
 )
@@ -24,7 +26,7 @@ import (
 // machineStructure is what the node's machine is made of and its state, for the operator.
 func (n *Node) machineStructure() operator.MachineStructure {
 	mo, life := n.living()
-	return operator.MachineStructure{MachineState: n.stateOf(mo, life), Structure: structureOf(mo.pl)}
+	return operator.MachineStructure{MachineState: n.stateOf(mo, life.number), Structure: structureOf(mo.pl)}
 }
 
 // machinePresentation is how the node's machine is shown, for the operator.
@@ -32,7 +34,7 @@ func (n *Node) machinePresentation() operator.MachinePresentation {
 	mo, life := n.living()
 	in := mo.m.Compared()
 	p := n.presentationOf(mo)
-	p.Life, p.Seq, p.Baseline, p.Numbers = life, in.Seq(), baselineOf(mo, in), n.hardwareOf(mo, in)
+	p.Life, p.Seq, p.Baseline, p.Numbers = life.number, in.Seq(), baselineOf(mo, in), n.hardwareOf(mo, in)
 	p.StructureDigest, p.PresentationDigest = n.digestsOf(mo)
 	return p
 }
@@ -41,13 +43,25 @@ func (n *Node) machinePresentation() operator.MachinePresentation {
 func (n *Node) questioned() graph.Machine {
 	mo, life := n.living()
 	in := mo.m.Compared()
-	return graph.Machine{Moment: operator.Moment{Life: life, Seq: in.Seq(), Now: in.Now()},
+	alarms, parts := sync.OnceValue(func() []listed { return listedOf(mo, in) }), sync.OnceValue(in.AlarmParts)
+	return graph.Machine{Moment: operator.Moment{Life: life.number, Seq: in.Seq(), Now: in.Now()},
 		Structure: structureOf(mo.pl), State: toldOf(in),
 		Owner:        func(key string) string { return ownerOf(&mo.pl.Hardware, statekey.Key(key)) },
 		Digests:      func() (string, string) { return n.digestsOf(mo) },
 		Presentation: func() operator.MachinePresentation { return n.presentationOf(mo) },
 		Baseline:     func() operator.MachineBaseline { return baselineOf(mo, in) },
-		Numbers:      func() []operator.MachineNumber { return n.hardwareOf(mo, in) }}
+		Numbers:      func() []operator.MachineNumber { return n.hardwareOf(mo, in) },
+		Alarms: func() []bodies.Alarm {
+			out := make([]bodies.Alarm, len(alarms()))
+			for i, a := range alarms() {
+				out[i] = a.is
+			}
+			return out
+		},
+		AlarmParts:   func(i int) []bodies.AlarmPart { return alarms()[i].partsOf(mo, in, parts()) },
+		AlarmWorsens: func(i int, key string) string { return alarms()[i].worsens(statekey.Key(key)) },
+		AlarmSets:    func(i int, key string) []operator.AlarmPlace { return alarms()[i].places(statekey.Key(key)) },
+		AlarmLog:     func() []operator.AlarmEntry { return n.alarmEntries(life, in) }}
 }
 
 // ask answers a question about the node's machine, for the operator.
@@ -55,6 +69,10 @@ func (n *Node) ask(ctx context.Context, text, operation string, variables map[st
 	error) {
 	m := n.questioned()
 	m.State = operator.ValuesFor(ctx, m.State)
+	alarms, parts, log := m.Alarms, m.AlarmParts, m.AlarmLog
+	m.Alarms = func() []bodies.Alarm { return operator.AlarmsFor(ctx, alarms()) }
+	m.AlarmParts = func(i int) []bodies.AlarmPart { return operator.AlarmPartsFor(ctx, parts(i)) }
+	m.AlarmLog = func() []operator.AlarmEntry { return operator.AlarmEntriesFor(ctx, log()) }
 	data, err := graph.Ask(ctx, m, text, operation, variables)
 	return data, m.Moment, err
 }

@@ -11,7 +11,6 @@ import (
 	"os/signal"
 	"runtime"
 	"strconv"
-	"syscall"
 	"time"
 
 	"github.com/sineferro/libhootl/clock"
@@ -184,7 +183,8 @@ func probeExit(r *probe.Report) error {
 // probeFailed is a probe that could not be run as the command's exit.
 func probeFailed(err error) error {
 	for _, known := range []error{emulated.ErrImage, emulated.ErrImageSize, emulated.ErrWriteBound, emulated.ErrSettings,
-		emulated.ErrDirectory, emulated.ErrStorage, emulated.ErrInUse, emulated.ErrDefaults, emulated.ErrVersion} {
+		emulated.ErrDirectory, emulated.ErrStorage, emulated.ErrInUse, emulated.ErrDefaults, emulated.ErrVersion,
+		emulated.ErrNoADC} {
 		if errors.Is(err, known) {
 			switch {
 			case errors.Is(err, emulated.ErrSocketPath):
@@ -215,7 +215,7 @@ func runProbe(ctx context.Context, env config.Env, set map[string]string) (err e
 		defer o.Close()
 		o.Attach(&cfg)
 	}
-	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	ctx, stop := signal.NotifyContext(ctx, exit.Signals()...)
 	defer stop()
 	r, err := probeRun(ctx, cfg)
 	if err != nil {

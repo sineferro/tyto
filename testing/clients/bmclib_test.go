@@ -248,6 +248,9 @@ func FuzzStatusOf(f *testing.F) {
 // pin cannot be fetched.
 func pinnedBmclib(t *testing.T) (gopin.Pin, string) {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("slow: builds the pinned client")
+	}
 	pin, err := clients.BmclibPin(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -427,6 +430,9 @@ func TestBmclibDriverStatus(t *testing.T) {
 }
 
 func TestInstallBmclib(t *testing.T) {
+	if testing.Short() {
+		t.Skip("slow: builds the pinned client")
+	}
 	t.Run("the driver is built into the cache and runs", func(t *testing.T) {
 		// The driver's cache is a new one, but not go's build cache, which a new XDG_CACHE_HOME would also move: the
 		// build would compile bmclib and its modules from nothing.

@@ -21,9 +21,9 @@ import (
 // interface part counts as a part of its own, unless the whole field is named.
 func TestEmulatedBMCBackendRefusesTheSimulatedController(t *testing.T) {
 	own := map[string]bool{
-		"Validity": true, "Seed": true, "Captures": true, "RoostDigest": true, "RoostRevision": true,
+		"Validity": true, "Seed": true, "Captures": true, "RoostDigest": true, "RoostRevision": true, "Emulated": true,
 		"RestoreBytes": true, "ReadGuard": true, "Clock": true, "Schedule": true, "Faults": true,
-		"Act": true, "Console": true, "Power": true, "Machine": true, "Changes": true, "Clocks": true,
+		"Act": true, "Alarms": true, "Console": true, "Power": true, "Machine": true, "Changes": true, "Clocks": true,
 		"Structure": true, "Presentation": true, "Ask": true, "Numbers": true, "Renumber": true, "Replace": true,
 		// Reads and clears, which the simulated controller answers with nothing its clients can meet.
 		"Desync.ClearAll": true, "Desync.Report": true, "Updates.Report": true, "Updates.Counts": true,
@@ -38,9 +38,10 @@ func TestEmulatedBMCBackendRefusesTheSimulatedController(t *testing.T) {
 // Beside a simulated BMC, an emulated HMC has each call refused that names it and that needs the simulated one, by the same walk.
 func TestEmulatedHMCBackendRefusesTheSimulatedController(t *testing.T) {
 	own := map[string]bool{
-		"Validity": true, "Seed": true, "Captures": true, "RoostDigest": true, "RoostRevision": true,
+		"Validity": true, "Seed": true, "Captures": true, "RoostDigest": true, "RoostRevision": true, "Emulated": true,
 		"RestoreBytes": true, "ReadGuard": true, "Clock": true, "Schedule": true, "Faults": true,
-		"Act": true, "Console": true, "Power": true, "Machine": true, "Changes": true, "Clocks": true,
+		"Act": true, "Alarms": true, "AlarmAct": true,
+		"Console": true, "Power": true, "Machine": true, "Changes": true, "Clocks": true,
 		"Structure": true, "Presentation": true, "Ask": true, "Numbers": true, "Renumber": true, "Replace": true,
 		// The BMC's: its views take each of these, whatever is behind it.
 		"SessionTimeout": true, "Requests": true, "RedfishLog": true, "IPMILog": true, "Surfaces": true,

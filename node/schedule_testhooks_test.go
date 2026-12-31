@@ -106,11 +106,8 @@ func TestScheduleLevelBarrier(t *testing.T) {
 				t.Errorf("the entry being fired through the clear is %+v, want fired, answered 204", e)
 			}
 		})
-		t.Run("a level entry is not held by a query whose client has gone", func(t *testing.T) {
-			r := modelServed(t, levelRig(t, "levels", machines.Replace("families/levels.yaml", "defaults:\n",
-				"defaults:\n  queries:\n    all: {value: {status: 400, form: empty}, from: manual}\n"+
-					"    allAfter: {value: 10m, from: manual}\n")))
-			move := scheduled(t, r.n, "1m", "level", `{"bundle":"b2"}`)
+		t.Run("a level is not held by a query whose client has gone", func(t *testing.T) {
+			r := modelServed(t, queriesWait(t, "10m"))
 			waiting := r.clk.Waiters()
 			c, req := wireClient(t, r.n.RedfishAddr().String()), r.Request("GET", levelsHost+"?$select=Id", r.Extra)
 			ctx, cancel := context.WithCancel(context.Background())
@@ -122,11 +119,8 @@ func TestScheduleLevelBarrier(t *testing.T) {
 			testkit.Must(t, r.clk.BlockUntil(waiting+1, failsafe))
 			cancel()
 			nodetest.Within(t, gone)
-			if got := nodetest.Within(t, advanceLater(r.n, "2m")); got != 200 {
-				t.Errorf("the lone advance that fired the move = %d, want 200", got)
-			}
-			if e := slotOf(t, r.n, move); e.State != "fired" || e.Status != 204 {
-				t.Errorf("the entry is %+v, want fired, answered 204", e)
+			if got := nodetest.Within(t, actLater(r.n, "level", `{"bundle":"b2"}`)); got != 204 {
+				t.Errorf("the level = %d, want 204", got)
 			}
 		})
 	})
@@ -405,6 +399,110 @@ func TestScheduleAdvanceWaitsForFiring(t *testing.T) {
 		nodetest.Within(t, done)
 		if e := slotOf(t, r.n, b); e.State != "pending" || scaleOf(t, r.n) != 2 {
 			t.Errorf("after the stop the entry is %s and the scale %v, want pending and 2", e.State, scaleOf(t, r.n))
+		}
+	})
+}
+
+// queriesWait is the levels machine whose queries are each answered after a wait on the node's clock.
+func queriesWait(t *testing.T, after string) rig {
+	return levelRig(t, "levels", machines.Replace("families/levels.yaml", "defaults:\n",
+		"defaults:\n  queries:\n    all: {value: {status: 400, form: empty}, from: manual}\n"+
+			"    allAfter: {value: "+after+", from: manual}\n"))
+}
+
+// queryWaiting sends a query that waits on the node's clock, and gives its status once answered, 0 for none.
+func queryWaiting(t *testing.T, r *replay) <-chan int {
+	t.Helper()
+	waiting := r.clk.Waiters()
+	query := r.Later(t, "GET", levelsHost+"?$select=Id")
+	testkit.Must(t, r.clk.BlockUntil(waiting+1, failsafe))
+	return query
+}
+
+// actLater has n's operator do an act, and gives the status it answered, 0 for none.
+func actLater(n *Node, path, body string) <-chan int {
+	got := make(chan int, 1)
+	go func() {
+		code, _, _ := nodetest.AdminSent(n, "POST", "/admin/v1/"+path, body)
+		got <- code
+	}()
+	return got
+}
+
+// Nobody but the advance that made it due moves the clock while a scheduled move is made, so a request that waits on the clock
+// would hold both for good.
+func TestScheduledMoveEndsClockWaits(t *testing.T) {
+	ends := func(t *testing.T, r *replay, query, advance <-chan int, move int) {
+		t.Helper()
+		if got := nodetest.Within(t, advance); got != 200 {
+			t.Errorf("the advance = %d, want 200", got)
+		}
+		if got := nodetest.Within(t, query); got != 0 {
+			t.Errorf("the query that waited on the clock = %d, want its connection closed", got)
+		}
+		if e := slotOf(t, r.n, move); e.State != "fired" || e.Status != 204 {
+			t.Errorf("the entry is %+v, want fired, answered 204", e)
+		}
+	}
+	t.Run("a level that an advance brings due", func(t *testing.T) {
+		r := modelServed(t, queriesWait(t, "10m"))
+		move := scheduled(t, r.n, "1m", "level", `{"bundle":"b2"}`)
+		query := queryWaiting(t, r)
+		ends(t, r, query, advanceLater(r.n, "2m"), move)
+		if at := r.n.Bundle(); at != "b2" {
+			t.Errorf("the node is at %s, want b2", at)
+		}
+	})
+	t.Run("one that waits for a restore, which waits for the query, and after which another waits as before", func(t *testing.T) {
+		r := modelServed(t, queriesWait(t, "10m"))
+		_, snap, _ := nodetest.AdminSent(r.n, "GET", "/admin/v1/snapshot", "")
+		move := scheduled(t, r.n, "1m", "level", `{"bundle":"b1"}`)
+		s := stopping(t, "drain")
+		query := queryWaiting(t, r)
+		restored := actLater(r.n, "restore", string(snap))
+		nodetest.Within(t, s.At["drain"])
+		s.LetAll()
+		ends(t, r, query, advanceLater(r.n, "2m"), move)
+		if got := nodetest.Within(t, restored); got != 200 && got != 204 {
+			t.Errorf("the restore = %d, want it made", got)
+		}
+		again := queryWaiting(t, r)
+		advancedBy(t, r.n, "10m")
+		if got := nodetest.Within(t, again); got != 400 {
+			t.Errorf("a query after the restore = %d, want its 400 after the wait", got)
+		}
+	})
+	t.Run("one that waits for a move of the operator's, which waits for the query", func(t *testing.T) {
+		r := modelServed(t, queriesWait(t, "10m"))
+		move := scheduled(t, r.n, "1m", "level", `{"bundle":"b1"}`)
+		s := stopping(t, "drain")
+		query := queryWaiting(t, r)
+		first := actLater(r.n, "level", `{"bundle":"b2"}`)
+		nodetest.Within(t, s.At["drain"])
+		s.LetAll()
+		ends(t, r, query, advanceLater(r.n, "2m"), move)
+		if got := nodetest.Within(t, first); got != 204 {
+			t.Errorf("the operator's move = %d, want 204", got)
+		}
+	})
+	t.Run("a query that comes to its wait only as the move waits for it", func(t *testing.T) {
+		r := modelServed(t, queriesWait(t, "10m"))
+		move := scheduled(t, r.n, "1m", "level", `{"bundle":"b2"}`)
+		s := stopping(t, "redfish", "drain")
+		query := r.Later(t, "GET", levelsHost+"?$select=Id")
+		nodetest.Within(t, s.At["redfish"])
+		advance := advanceLater(r.n, "2m")
+		nodetest.Within(t, s.At["drain"])
+		s.LetAll()
+		ends(t, r, query, advance, move)
+	})
+	t.Run("a wait outside a move is let be by a scheduled act of another kind", func(t *testing.T) {
+		r := modelServed(t, queriesWait(t, "10m"))
+		scheduled(t, r.n, "1m", "clock-scale", scaleAct(2))
+		query := queryWaiting(t, r)
+		advancedBy(t, r.n, "10m")
+		if got := nodetest.Within(t, query); got != 400 {
+			t.Errorf("the query = %d, want its 400 after the wait", got)
 		}
 	})
 }

@@ -356,6 +356,24 @@ func ciGated(t *testing.T) []string {
 	return strings.Fields(string(m[1]))
 }
 
+// Every gates file is judged by a run of CI's, as a case of one that is not may skip for ever: by make gate-ci, or for the
+// two whose cases need QEMU by make journeys and make emulation.
+func TestRepoGatesAreJudged(t *testing.T) {
+	paths, err := filepath.Glob("../../../testing/gates/*.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var files []string
+	for _, p := range paths {
+		files = append(files, filepath.Base(p))
+	}
+	slices.Sort(files)
+	if want := slices.Sorted(slices.Values(append(ciGated(t), "host-vm.txt", "emulated-live.txt"))); !slices.Equal(files, want) {
+		t.Errorf("the gates files are %q, and CI judges %q: name a new one in CIGATES, or give it a target of its own",
+			files, want)
+	}
+}
+
 // The repository's case lines name scenarios the test roost holds, and the test roost holds no scenario that no case line
 // of the files CI gates names.
 func TestRepoGatesNameScenarios(t *testing.T) {
@@ -533,5 +551,64 @@ func TestRepoLiveSuitesAreRun(t *testing.T) {
 	}
 	for _, p := range liveProblems(repoSuites(t, "emulated-live.txt"), texts[0], texts[1]) {
 		t.Error(p)
+	}
+}
+
+// docsProblems are the ways in which a workflow would pass over its tests where the script that tells a change of
+// documentation alone fails: a step that runs it in the shell GitHub takes by itself, which sees no failure ahead of a pipe,
+// and a condition that takes no answer for a yes.
+func docsProblems(workflow string) []string {
+	var out []string
+	for _, step := range regexp.MustCompile(`(?m)^ +- `).Split(workflow, -1) {
+		if strings.Contains(step, "scripts/docs-alone.sh") && !regexp.MustCompile(`(?m)^ +shell: bash$`).MatchString(step) {
+			out = append(out, "a step runs docs-alone.sh without shell: bash")
+		}
+	}
+	for _, m := range regexp.MustCompile(`outputs\.docs\b[^&|}\n]*`).FindAllString(workflow, -1) {
+		if m = strings.TrimSpace(m); m != "outputs.docs != 'yes'" {
+			out = append(out, "a condition is "+m+", want outputs.docs != 'yes'")
+		}
+	}
+	return out
+}
+
+func TestDocsProblems(t *testing.T) {
+	const run, shell = "      - name: x\n        run: scripts/docs-alone.sh | tee y\n", "        shell: bash\n"
+	const cond = "      - run: make race\n        if: ${{ !cancelled() && steps.change.outputs.docs != 'yes' }}\n"
+	for name, c := range map[string]struct {
+		workflow string
+		want     []string
+	}{
+		"a step in bash":       {run + shell + cond, nil},
+		"a step in no shell":   {run + cond, []string{"a step runs docs-alone.sh without shell: bash"}},
+		"another step's shell": {run + cond + shell, []string{"a step runs docs-alone.sh without shell: bash"}},
+		"a condition that is a no": {run + shell + strings.Replace(cond, "!= 'yes'", "== 'no'", 1),
+			[]string{"a condition is outputs.docs == 'no', want outputs.docs != 'yes'"}},
+	} {
+		if got := docsProblems(c.workflow); !slices.Equal(got, c.want) {
+			t.Errorf("%s: problems %q, want %q", name, got, c.want)
+		}
+	}
+}
+
+// A job whose question of what a pull request changes fails or goes unanswered does not pass without its tests.
+func TestRepoWorkflowsAskOfDocs(t *testing.T) {
+	paths, err := filepath.Glob("../../../.github/workflows/*.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked := false
+	for _, p := range paths {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		asked = asked || strings.Contains(string(b), "scripts/docs-alone.sh")
+		for _, problem := range docsProblems(string(b)) {
+			t.Errorf("%s: %s", filepath.Base(p), problem)
+		}
+	}
+	if !asked {
+		t.Error("no workflow runs docs-alone.sh: the check judges nothing")
 	}
 }

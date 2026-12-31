@@ -241,16 +241,7 @@ func (s *Sim) mayAccount(p principal, r *Request) (ok, handled bool) {
 		return false, false
 	}
 	held := s.held(p.role)
-	sets := func(entity, method string, def [][]string) [][]string {
-		if s.priv == nil {
-			return def
-		}
-		got, found := s.priv.needs(entity, method, r.Path)
-		if !found || slices.ContainsFunc(got, func(set []string) bool { return slices.Contains(set, "NoAuth") }) {
-			return def
-		}
-		return got
-	}
+	sets := func(entity, method string, def [][]string) [][]string { return s.needed(entity, method, r.Path, def) }
 	users := [][]string{{"ConfigureUsers"}}
 	if s.accountsCollection(r.Path) && r.Method == http.MethodPost {
 		return satisfied(sets("ManagerAccountCollection", "POST", users), held), true
@@ -272,8 +263,10 @@ func (s *Sim) mayAccount(p principal, r *Request) (ok, handled bool) {
 		}) {
 			return false, true
 		}
-		granted := slices.DeleteFunc(slices.Clone(sets("ManagerAccount", "PATCH", [][]string{{"ConfigureUsers"},
-			{"ConfigureSelf"}})), func(set []string) bool { return !own && slices.Contains(set, "ConfigureSelf") })
+		granted := sets("ManagerAccount", "PATCH", [][]string{{"ConfigureUsers"}, {"ConfigureSelf"}})
+		if !own {
+			granted = others(granted)
+		}
 		return (manager || satisfied(granted, held)) && reach, true
 	}
 	return false, false
@@ -287,7 +280,7 @@ func (s *Sim) inAccounts(path string) bool {
 }
 
 // accountAt is what a GET of the account collection or one of its members at path reads, and whether there is one there.
-func (s *Sim) accountAt(path string, now time.Time) ([]byte, bool) {
+func (s *Sim) accountAt(path string, now time.Time) (body []byte, held bool) {
 	if s.accountsCollection(path) {
 		return s.listAccounts(now).Body, true
 	}
@@ -298,7 +291,8 @@ func (s *Sim) accountAt(path string, now time.Time) ([]byte, bool) {
 	if a == nil {
 		return nil, false
 	}
-	return s.accountBody(a), true
+	body, _ = s.accountShown(a)
+	return body, true
 }
 
 func (t *table) byID(id string) *account {
@@ -332,8 +326,7 @@ func (s *Sim) serveAccounts(r *Request, p principal, now time.Time) (Answer, boo
 	f := s.writeRules.Forms
 	switch r.Method {
 	case http.MethodGet:
-		return Answer{Status: http.StatusOK, Header: s.dated(typed(s.src.Head(), profile.Redfish), now),
-			Body: s.accountBody(a)}, true
+		return s.accountAnswer(http.StatusOK, a, now), true
 	case http.MethodDelete:
 		if a.configured {
 			return s.disallowed(r.Method, "GET, PATCH", now), true
@@ -363,11 +356,15 @@ func (s *Sim) disallowed(method, allow string, now time.Time) Answer {
 // the value. It requires t.mu held.
 func (s *Sim) changePassword(r *Request, a *account, now time.Time) Answer {
 	f := s.writeRules.Forms
+	shown, tag := s.accountShown(a)
+	if tags, n := joined(r.Header, "If-Match"); n > 0 && f.Precondition.V != (profile.Refusal{}) && !names(tags, tag) {
+		return s.reply(f.Precondition.V, now, "")
+	}
 	body := setProps(r.Write)
 	if len(body) == 0 {
 		return s.reply(f.Malformed.V, now, "")
 	}
-	props, _ := asked(s.accountBody(a), body)
+	props, _ := asked(shown, body)
 	if len(props) == 0 {
 		return s.reply(f.Done.V, now, "")
 	}
@@ -429,8 +426,51 @@ func (t *table) add(a *account) {
 	t.accounts = append(t.accounts, a)
 }
 
-// accountBody is what an account reads as: never its password or its digest. It requires t.mu held.
-func (s *Sim) accountBody(a *account) []byte {
+// accountTags is how the accounts are tagged: in their heads, and in their bodies too.
+type accountTags struct{ head, body bool }
+
+// accountTagsOf is how src, whose account collection is at path, has its accounts tagged, as it has the first that it holds:
+// in their heads alone where it holds none.
+func accountTagsOf(src Recorded, path string) accountTags {
+	coll, _ := src.Captured(path)
+	for _, m := range memberItems(coll.Body) {
+		if res, ok := src.Captured(memberID(m)); ok && res.Status/100 == 2 {
+			tag, _ := header(res.Header, "ETag")
+			_, repeats := bodyTag(res.Body)
+			return accountTags{tag != "", repeats}
+		}
+	}
+	return accountTags{head: true}
+}
+
+// accountTypes are the services that a may use, or those that the capture holds of the account at path. It requires t.mu held.
+func (s *Sim) accountTypes(path string, a *account) []string {
+	var captured struct {
+		Types []string `json:"AccountTypes"`
+	}
+	res, ok := s.src.Captured(path)
+	if ok && res.Status/100 == 2 && strictly(res.Body, &captured) == nil && captured.Types != nil {
+		return captured.Types
+	}
+	if s.overIPMI(a) {
+		return []string{"Redfish", "IPMI"}
+	}
+	return []string{"Redfish"}
+}
+
+// accountAnswer is an answer of status that shows a. It requires t.mu held.
+func (s *Sim) accountAnswer(status int, a *account, now time.Time) Answer {
+	body, tag := s.accountShown(a)
+	h := s.dated(typed(s.src.Head(), profile.Redfish), now)
+	if tag != "" {
+		h = append(untagged(h), wire.Header{Name: "ETag", Value: tag})
+	}
+	return Answer{Status: status, Header: h, Body: body}
+}
+
+// accountShown is what an account reads as, never its password or its digest, and its tag, "" for none. The tag is of what the
+// body shows, by whichever surface that came to be. It requires t.mu held.
+func (s *Sim) accountShown(a *account) (body []byte, tag string) {
 	type ref struct {
 		ID string `json:"@odata.id"`
 	}
@@ -438,9 +478,11 @@ func (s *Sim) accountBody(a *account) []byte {
 		Role ref `json:"Role"`
 	}
 	id := s.table.segment(a)
-	b, _ := json.Marshal(struct { // strings, bools and a null only
+	path := s.accts + "/" + id
+	shown := struct { // strings, bools and a null only
 		Type     string    `json:"@odata.type"`
 		ODataID  string    `json:"@odata.id"`
+		Tag      string    `json:"@odata.etag,omitempty"`
 		ID       string    `json:"Id"`
 		Name     string    `json:"Name"`
 		UserName string    `json:"UserName"`
@@ -450,10 +492,19 @@ func (s *Sim) accountBody(a *account) []byte {
 		Password *struct{} `json:"Password"` // never set: an account's password is never shown
 		Types    []string  `json:"AccountTypes"`
 		Links    links     `json:"Links"`
-	}{Type: "#ManagerAccount.v1_14_2.ManagerAccount", ODataID: s.accts + "/" + id, ID: id, Name: "User Account",
+	}{Type: "#ManagerAccount.v1_14_2.ManagerAccount", ODataID: path, ID: id, Name: "User Account",
 		UserName: a.name, RoleID: a.role, Enabled: a.enabled, Locked: s.table.now().Before(a.lockedTo),
-		Types: []string{"Redfish"}, Links: links{ref{s.roles + "/" + a.role}}})
-	return b
+		Types: s.accountTypes(path, a), Links: links{ref{s.roles + "/" + a.role}}}
+	body, _ = json.Marshal(shown)
+	if !s.acctTags.head {
+		return body, ""
+	}
+	tag = s.ownTag(path, "", nil, body) // never the captured one, which is of another body
+	if s.acctTags.body || s.inBody(path) {
+		shown.Tag = tag
+		body, _ = json.Marshal(shown)
+	}
+	return body, tag
 }
 
 // listAccounts is the account collection: every account, configured and created, under a tag of its own body where
@@ -468,7 +519,7 @@ func (s *Sim) listAccounts(now time.Time) Answer {
 	res, held := s.src.Captured(s.accts)
 	body := listing(res.Body, []byte(`{}`), s.accts, ids, nil)
 	captured, _ := header(res.Header, "ETag")
-	tag := s.accountsTag(captured, res.Body, body)
+	tag := s.ownTag(s.accts, captured, res.Body, body)
 	raw, ok := bodyTag(res.Body)
 	stated := s.inBody(s.accts)
 	if ok && (tag != captured || stated) || !held && stated {
@@ -554,9 +605,9 @@ func (s *Sim) createAccount(r *Request, p principal, now time.Time) Answer {
 	a := &account{name: user, role: role, password: t.secretOf(password), enabled: string(vals["Enabled"]) != "false",
 		user: t.freeUser(t.accounts), access: defaultAccess}
 	t.add(a)
-	h := append(s.dated(typed(s.src.Head(), profile.Redfish), now),
-		wire.Header{Name: "Location", Value: s.accts + "/" + t.segment(a)})
-	return Answer{Status: http.StatusCreated, Header: h, Body: s.accountBody(a)}
+	made := s.accountAnswer(http.StatusCreated, a, now)
+	made.Header = append(made.Header, wire.Header{Name: "Location", Value: s.accts + "/" + t.segment(a)})
+	return made
 }
 
 // saved are every account as a snapshot keeps it, and the id the next create takes.

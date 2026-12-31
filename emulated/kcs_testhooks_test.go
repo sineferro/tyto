@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/testing/await"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
@@ -227,7 +228,7 @@ func answerTo(req []byte) []byte {
 	return []byte{(req[0]>>2 + 1) << 2, req[1], 0xc1}
 }
 
-var getDeviceID = Request{NetFn: 6, Cmd: 1}
+var getDeviceID = ipmi.Request{NetFn: 6, Command: 1}
 
 // drive advances the controller's clock for what waits on it until done has a value: a poll by the step of a poll, and, once a
 // dead firmware has stalled, by the whole of the wait for a step, so that the wait is the one that ends.
@@ -306,16 +307,22 @@ func (r *rig) armedPast(d time.Duration, done <-chan struct{}, n int) {
 }
 
 type asked struct {
-	reply Reply
+	reply ipmi.Answer
 	err   error
 }
 
 // ask sends the request in the background, and drives the clock until it has an answer.
-func (r *rig) ask(c *Controller, rq Request, bmc *kcsBMC) asked {
+func (r *rig) ask(c *Controller, rq ipmi.Request, bmc *kcsBMC) asked {
+	r.t.Helper()
+	return r.overKCS(bmc, func() (ipmi.Answer, error) { return c.Ask(context.Background(), rq, false) })
+}
+
+// overKCS runs ask in the background and drives the clock as ask does.
+func (r *rig) overKCS(bmc *kcsBMC, ask func() (ipmi.Answer, error)) asked {
 	r.t.Helper()
 	done, out := make(chan struct{}), make(chan asked, 1)
 	go func() {
-		reply, err := c.Ask(context.Background(), rq)
+		reply, err := ask()
 		out <- asked{reply, err}
 		close(done)
 	}()
@@ -338,12 +345,12 @@ func TestKCS(t *testing.T) {
 		r.playKCS(f, answerTo)
 		for i := range 3 {
 			got := r.ask(c, getDeviceID, nil)
-			if got.err != nil || got.reply.Code != 0 || !bytes.Equal(got.reply.Data, deviceID) {
+			if got.err != nil || got.reply.Completion != 0 || !bytes.Equal(got.reply.Data, deviceID) {
 				t.Fatalf("request %d: %+v", i, got)
 			}
 		}
-		got := r.ask(c, Request{NetFn: 6, Cmd: 0x7f, Data: []byte{1, 2, 3}}, nil)
-		if got.err != nil || got.reply.Code != 0xc1 || len(got.reply.Data) != 0 {
+		got := r.ask(c, ipmi.Request{NetFn: 6, Command: 0x7f, Data: []byte{1, 2, 3}}, nil)
+		if got.err != nil || got.reply.Completion != 0xc1 || len(got.reply.Data) != 0 {
 			t.Errorf("a command the firmware does not know: %+v", got)
 		}
 	})
@@ -356,7 +363,7 @@ func TestKCS(t *testing.T) {
 			bmc.stallsAt(3)
 			bmc.set(func() { bmc.dead = true })
 			got := r.ask(c, getDeviceID, bmc)
-			if !errors.Is(got.err, ErrStalled) || errors.Is(got.err, ErrUntaken) || got.reply.Code != CodeTimeout {
+			if !errors.Is(got.err, ErrStalled) || errors.Is(got.err, ErrUntaken) || got.reply.Completion != CodeTimeout {
 				t.Fatalf("the stalled request: %+v", got)
 			}
 			bmc.set(func() { bmc.dead = false })
@@ -372,9 +379,7 @@ func TestKCS(t *testing.T) {
 				var took atomic.Int32
 				bmc := r.playKCS(r.running(c), func(req []byte) []byte { took.Add(1); return answerTo(req) })
 				bmc.set(func() { bmc.trips = true })
-				rq := getDeviceID
-				rq.Once = once
-				got := r.ask(c, rq, nil)
+				got := r.overKCS(nil, func() (ipmi.Answer, error) { return c.Ask(context.Background(), getDeviceID, once) })
 				if took.Load() != times || (got.err != nil) != once {
 					t.Errorf("once %t: the firmware took it %d times, want %d: %+v", once, took.Load(), times, got)
 				}
@@ -393,8 +398,8 @@ func TestKCS(t *testing.T) {
 				}
 				return answerTo(req)
 			})
-			got := r.ask(c, Request{NetFn: 6, Cmd: 0x7e}, nil)
-			if !errors.Is(got.err, ErrBadAnswer) || got.reply.Code != CodeFailed || asked.Load() != 1 {
+			got := r.ask(c, ipmi.Request{NetFn: 6, Command: 0x7e}, nil)
+			if !errors.Is(got.err, ErrBadAnswer) || got.reply.Completion != CodeFailed || asked.Load() != 1 {
 				t.Fatalf("the long answer, asked %d times: %+v", asked.Load(), got)
 			}
 			// the host read the answer to its end, which leaves the channel idle for the next request, with no abort
@@ -413,7 +418,7 @@ func TestKCS(t *testing.T) {
 			bmc.stallsAt(3)
 			done, out := make(chan struct{}), make(chan asked, 1)
 			go func() {
-				reply, err := c.Ask(context.Background(), getDeviceID)
+				reply, err := c.Ask(context.Background(), getDeviceID, false)
 				out <- asked{reply, err}
 				close(done)
 			}()
@@ -424,7 +429,7 @@ func TestKCS(t *testing.T) {
 			}()
 			r.drive(done, nil)
 			got := <-out
-			if !errors.Is(got.err, ErrRestarted) || got.reply.Code != CodeUnavailable {
+			if !errors.Is(got.err, ErrRestarted) || got.reply.Completion != CodeUnavailable {
 				t.Fatalf("the request the restart ended: %+v", got)
 			}
 			if got = r.ask(c, getDeviceID, nil); got.err != nil || !bytes.Equal(got.reply.Data, deviceID) {
@@ -441,7 +446,7 @@ func TestKCS(t *testing.T) {
 			bmc.stallsAt(1)
 			done, out := make(chan struct{}), make(chan asked, 1)
 			go func() {
-				reply, err := c.Ask(context.Background(), getDeviceID)
+				reply, err := c.Ask(context.Background(), getDeviceID, false)
 				out <- asked{reply, err}
 				close(done)
 			}()
@@ -451,7 +456,7 @@ func TestKCS(t *testing.T) {
 			bmc.catchUp()
 			r.drive(done, nil)
 			got := <-out
-			if !errors.Is(got.err, ErrStalled) || got.reply.Code != CodeTimeout {
+			if !errors.Is(got.err, ErrStalled) || got.reply.Completion != CodeTimeout {
 				t.Fatalf("the request past the message bound: %+v %v", got, got.err)
 			}
 			if codes := bmc.written(); !bytes.Equal(codes, []byte{kcsWriteStart}) {
@@ -462,16 +467,16 @@ func TestKCS(t *testing.T) {
 	t.Run("no firmware runs", func(t *testing.T) {
 		r := newRig(t)
 		c := r.open(withKCS())
-		got, err := c.Ask(context.Background(), getDeviceID)
-		if !errors.Is(err, ErrNotRunning) || got.Code != CodeUnavailable {
+		got, err := c.Ask(context.Background(), getDeviceID, false)
+		if !errors.Is(err, ErrNotRunning) || got.Completion != CodeUnavailable {
 			t.Errorf("a request before a start: %+v, %v", got, err)
 		}
 	})
 	t.Run("no interface", func(t *testing.T) {
 		r := newRig(t)
 		c := r.open(recipe(time.Hour))
-		got, err := c.Ask(context.Background(), getDeviceID)
-		if !errors.Is(err, ErrNoInband) || got.Code != CodeUnavailable {
+		got, err := c.Ask(context.Background(), getDeviceID, false)
+		if !errors.Is(err, ErrNoInband) || got.Completion != CodeUnavailable {
 			t.Errorf("a request of a recipe with none: %+v, %v", got, err)
 		}
 	})
@@ -499,7 +504,7 @@ func TestAsk(t *testing.T) {
 		got := make([]asked, 3)
 		ask := func(i int) {
 			wg.Go(func() {
-				reply, err := c.Ask(context.Background(), Request{NetFn: 6, Cmd: byte(0x40 + i)})
+				reply, err := c.Ask(context.Background(), ipmi.Request{NetFn: 6, Command: byte(0x40 + i)}, false)
 				got[i] = asked{reply, err}
 			})
 			await.Within(t, turned, fmt.Sprintf("the turn of request %d", i))
@@ -516,7 +521,7 @@ func TestAsk(t *testing.T) {
 		bmc.catchUp()
 		r.drive(done, nil)
 		for i, g := range got {
-			if g.err != nil || g.reply.Code != 0 || !bytes.Equal(g.reply.Data, []byte{byte(0x40 + i)}) {
+			if g.err != nil || g.reply.Completion != 0 || !bytes.Equal(g.reply.Data, []byte{byte(0x40 + i)}) {
 				t.Errorf("request %d: %+v", i, g)
 			}
 		}
@@ -541,14 +546,14 @@ func TestAsk(t *testing.T) {
 		cancel()
 		go func() {
 			defer close(done)
-			got, err := c.Ask(context.Background(), Request{NetFn: 6, Cmd: 1})
+			got, err := c.Ask(context.Background(), ipmi.Request{NetFn: 6, Command: 1}, false)
 			first <- asked{got, err}
 			// Requests go on, with nothing that the race detector sees ordering them before the monitor's bringing up.
 			for !stop.Load() {
-				_, _ = c.Ask(gone, Request{NetFn: 6, Cmd: 1})
+				_, _ = c.Ask(gone, ipmi.Request{NetFn: 6, Command: 1}, false)
 			}
 		}()
-		if got := <-first; !errors.Is(got.err, ErrNotRunning) || got.reply.Code != CodeUnavailable {
+		if got := <-first; !errors.Is(got.err, ErrNotRunning) || got.reply.Completion != CodeUnavailable {
 			t.Errorf("Ask: %+v", got)
 		}
 		f.Tell(map[string]any{"send": json.RawMessage(greets)})
@@ -565,12 +570,12 @@ func TestAsk(t *testing.T) {
 			took.Add(1)
 			return answerTo(req)
 		})
-		over := Request{NetFn: 6, Cmd: 0x7f, Data: make([]byte, maxMessage-1)}
-		if got := r.ask(c, over, nil); !errors.Is(got.err, ErrBadAnswer) || got.reply.Code != CodeFailed {
+		over := ipmi.Request{NetFn: 6, Command: 0x7f, Data: make([]byte, maxMessage-1)}
+		if got := r.ask(c, over, nil); !errors.Is(got.err, ErrBadAnswer) || got.reply.Completion != CodeFailed {
 			t.Errorf("a request of %d bytes: %+v", maxMessage+1, got)
 		}
-		fits := Request{NetFn: 6, Cmd: 0x7f, Data: make([]byte, maxMessage-2)}
-		if got := r.ask(c, fits, nil); got.err != nil || got.reply.Code != 0xc1 {
+		fits := ipmi.Request{NetFn: 6, Command: 0x7f, Data: make([]byte, maxMessage-2)}
+		if got := r.ask(c, fits, nil); got.err != nil || got.reply.Completion != 0xc1 {
 			t.Errorf("a request of %d bytes: %+v", maxMessage, got)
 		}
 		if n := took.Load(); n != 1 {

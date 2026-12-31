@@ -94,7 +94,9 @@ func TestFixed(t *testing.T) {
 // held at and which takes no offset, and any other a plain number or nothing.
 func FuzzSample(f *testing.F) {
 	for _, def := range []string{"1.5e-254", "-9.99E+400", " 2.50e+007\t", "24.50", "noise(40, 2)", "on(host.power, 1, -2.5)",
-		"counter(2)", "sum(a.k, 1)", "noise(sum(a.k, -0.5), 0.125)"} {
+		"counter(2)", "sum(a.k, 1)", "noise(sum(a.k, -0.5), 0.125)",
+		"table(max(a.k, noise(1, 3)), -1: 0.25, 30.5: 0.5)", "table(a.k, -999999999: -999999999, 999999999: 999999999)",
+		"hysteresis(sum(a.k, 0.5), 2)", "min(a.k, 0.5)"} {
 		f.Add(def)
 	}
 	f.Fuzz(func(t *testing.T, def string) {
@@ -136,6 +138,39 @@ func TestOn(t *testing.T) {
 			t.Errorf("Sample = %v; want both left out", got)
 		}
 	})
+}
+
+func TestPast(t *testing.T) {
+	g := compiled(t, map[string]string{"gpu1.temp": "40", "gpu1.power": "past(gpu1.temp.upper-critical, 400.5, noise(700, 0))"})
+	read := func(past func(string) bool) string {
+		return g.Sampler().Sample(signal.Sampling{Live: []bool{true, true}, Past: past})[slices.Index(g.Order(), "gpu1.power")]
+	}
+	hot := func(limit string) bool { return limit == "gpu1.temp.upper-critical" }
+	for want, past := range map[string]func(string) bool{"400.5": hot, "700.0": func(string) bool { return false }} {
+		if got := read(past); got != want {
+			t.Errorf("Sample = %q, want %q", got, want)
+		}
+	}
+	if got := read(nil); got != "700.0" {
+		t.Errorf("with nothing that says what is passed, Sample = %q, want 700.0", got)
+	}
+}
+
+// Wrote gives the value of the text and not the finer one that the text was rounded from, which a limit would judge otherwise.
+func TestWrote(t *testing.T) {
+	g := compiled(t, map[string]string{"a.x": "noise(1.0, 0.5)", "a.y": "sum(a.x, 1.25)", "a.z": "7"})
+	s, order := g.Sampler(), g.Order()
+	held := map[int]string{slices.Index(order, "a.x"): "89.96"}
+	for i, text := range s.Sample(signal.Sampling{Live: []bool{true, true, true}, Held: held}) {
+		want, _, _ := grammar.Number(text)
+		got, ok := s.Wrote(i, text)
+		if _, isHeld := held[i]; ok == isHeld || ok && got != want {
+			t.Errorf("Wrote(%s, %s) = %d, %v, want %d", order[i], text, got, ok, want)
+		}
+		if _, ok := s.Wrote(i, text+"0"); ok {
+			t.Errorf("Wrote knows a text of %s that it did not write", order[i])
+		}
+	}
 }
 
 func TestGated(t *testing.T) {

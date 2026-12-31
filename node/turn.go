@@ -14,6 +14,8 @@ type turn struct {
 	mu     sync.Mutex
 	stirs  *sync.Cond // signalled as the holder begins to wait for requests, and as the turn ends
 	drains bool       // the holder waits for the requests under way
+	hurry  func()     // ends those of them that wait for node time, while drains
+	hasty  int        // the acts under way that cannot wait for node time
 }
 
 func newTurn() *turn {
@@ -42,16 +44,46 @@ func (t *turn) takeUndrained() bool {
 // end lets go of the turn, and of a wait for requests that a panic cut short.
 func (t *turn) end() {
 	t.mu.Lock()
-	t.drains = false
+	t.drains, t.hurry = false, nil
 	t.held.Unlock()
 	t.stirs.Broadcast()
 	t.mu.Unlock()
 }
 
-// draining marks the holder's wait for the requests under way, from its beginning (on) to its end.
-func (t *turn) draining(on bool) {
+// draining marks the beginning of the holder's wait for the requests under way. hurry ends those of them that wait for node
+// time, and is called where an act is under way, or comes, that cannot wait for it.
+func (t *turn) draining(hurry func()) {
 	t.mu.Lock()
-	t.drains = on
+	t.drains, t.hurry = true, hurry
+	hasty := t.hasty > 0
 	t.stirs.Broadcast()
 	t.mu.Unlock()
+	if hasty {
+		hurry()
+	}
+}
+
+// drained marks its end.
+func (t *turn) drained() {
+	t.mu.Lock()
+	t.drains, t.hurry = false, nil
+	t.stirs.Broadcast()
+	t.mu.Unlock()
+}
+
+// hastes says that an act is under way that takes the turn and cannot wait for node time, until what it returns is called. Such
+// an act waits for the holder before it too, so that one is not to wait for node time either.
+func (t *turn) hastes() (done func()) {
+	t.mu.Lock()
+	t.hasty++
+	hurry := t.hurry
+	t.mu.Unlock()
+	if hurry != nil {
+		hurry()
+	}
+	return func() {
+		t.mu.Lock()
+		t.hasty--
+		t.mu.Unlock()
+	}
 }

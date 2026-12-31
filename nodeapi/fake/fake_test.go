@@ -7,13 +7,16 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/roost/platform/statekey"
 
 	"github.com/sineferro/tyto/nodeapi"
+	"github.com/sineferro/tyto/nodeapi/bodies"
 	"github.com/sineferro/tyto/nodeapi/fake"
 	"github.com/sineferro/tyto/nodeapi/nodetest"
 )
@@ -40,11 +43,11 @@ func TestBehaves(t *testing.T) {
 	})
 }
 
-func TestInput(t *testing.T) {
+func TestInputs(t *testing.T) {
 	cfg := tray()
-	cfg.Input = "shelf.load"
+	cfg.Inputs = []string{"shelf.load", "shelf.inlet"}
 	d := clock.NewDriven(epoch)
-	nodetest.TakesInput(t, nodetest.Rig{Node: fake.New(d, cfg), Pass: d.Advance, Feed: "feed-a"}, cfg.Input)
+	nodetest.TakesInputs(t, nodetest.Rig{Node: fake.New(d, cfg), Pass: d.Advance, Feed: "feed-a"}, "shelf.load", "shelf.inlet")
 }
 
 func TestAReaderIsToldLess(t *testing.T) {
@@ -57,6 +60,53 @@ func TestChoice(t *testing.T) {
 	cfg.Choice = "slot.perst"
 	d := clock.NewDriven(epoch)
 	nodetest.TakesChoice(t, nodetest.Rig{Node: fake.New(d, cfg), Pass: d.Advance, Feed: "feed-a"}, cfg.Choice)
+}
+
+// outAlarm waits for a supply that is out.
+func outAlarm() fake.Config {
+	cfg := tray()
+	cfg.Alarms = []bodies.SetAlarm{{Name: "out", AlarmRule: bodies.AlarmRule{When: bodies.AlarmCause{Key: "f:psu1.absent"},
+		Health: &bodies.AlarmHealth{Of: "host", Is: "critical"}}}}
+	cfg.Limits = map[string]bodies.AlarmLimit{"psu1.temp0.upper-critical": {Number: "90"}}
+	return cfg
+}
+
+func TestAlarms(t *testing.T) {
+	d := clock.NewDriven(epoch)
+	nodetest.TakesAlarms(t, nodetest.Rig{Node: fake.New(d, outAlarm()), Pass: d.Advance, Feed: "feed-a"}, "out")
+}
+
+// An alarm stands where a test says so, until it is turned off.
+func TestAnAlarmStandsBySet(t *testing.T) {
+	m := start(t, outAlarm())
+	const stands = "a:out:f:psu1.absent"
+	m.Set(stands, nodeapi.Value{Text: statekey.SinceText(epoch, "")})
+	if got := need(m, m.Alarms)[0].Parts; len(got) != 1 || got[0].Key != "f:psu1.absent" || !got[0].Stands ||
+		!got[0].Since.Equal(epoch) || got[0].Value != nil || got[0].Worsens != "host" {
+		t.Errorf("it stands by %+v", got)
+	}
+	m.Set("l:psu1.temp0.upper-critical", nodeapi.Value{Text: statekey.SinceText(epoch, "95")})
+	if a := need(m, m.Alarms)[1]; len(a.Parts) != 1 || !a.Parts[0].Stands || !a.Parts[0].Since.Equal(epoch) ||
+		*a.Parts[0].Value != "95" {
+		t.Errorf("past its limit the signal has %+v", a)
+	}
+	m.do(act(nodeapi.AlarmsEnable, map[string]any{"all": true, "enabled": false}))
+	if a := need(m, m.Alarms)[0]; len(a.Parts) != 0 || need(m, m.Machine).State[stands].Text != "" {
+		t.Errorf("turned off it is %+v", a)
+	}
+}
+
+// A tyto of before has no alarms, and neither has a node with no machine.
+func TestANodeWithoutAlarms(t *testing.T) {
+	for _, cfg := range []fake.Config{{Old: true}, {Bare: true}} {
+		n := start(t, cfg)
+		if _, err := n.Alarms(t.Context()); !reflect.DeepEqual(err, &nodeapi.Refusal{Status: 404}) {
+			t.Errorf("the read = %v", err)
+		}
+		if err := n.Do(t.Context(), act(nodeapi.AlarmsClear, map[string]any{"name": "out"})); !errors.Is(err, nodeapi.ErrNoAct) {
+			t.Errorf("an act = %v", err)
+		}
+	}
 }
 
 func TestReplacement(t *testing.T) {

@@ -117,10 +117,28 @@ See [layers](architecture.md#layers).
 readiness, sessions and the settings it accepted until the machine consumes them. A surface translates one protocol and
 holds only its own life and, while stale, the copy it answers from. A write goes from the surface to its controller
 only, and only a controller acts on the machine, so readiness,
-lockdown and session limits always apply.
+lockdown and session limits always apply. An update is judged twice for that: as it is asked for, and once its image has come,
+which may be much later.
 
 **A controller's power is the machine's.** When the machine loses AC, its controllers go dark with it, sessions
 included.
+
+**A limit is judged once, in the machine.** Whether a signal is past one, with its hysteresis, is a key of the machine, and logs,
+events, healths and the sensors of every surface go by that key. Were each to compare the reading with a number of its own, they
+would disagree at the edge. What the key does in turn, a throttled GPU or a computer that loses its power, is a rule of the
+hardware file.
+
+**The metal goes on by itself.** Where a platform has physics, the machine steps them once at each tick, before it samples its
+signals, and what the model says goes through the same sampler as any other reading, so holds, freezes, offsets, limits, logs and
+healths need to know nothing of it. The equations are updraft's and the numbers the platform's; the machine has the names and the
+time. A step goes by what the last second left, so nothing is solved in a circle. There is no coarser step for a clock that is moved
+far: it would come to other numbers than waiting does, and it is not needed ([bounds.md](bounds.md#the-operator-api)).
+
+**A capture stands until something changes.** A model at rest never reads quite what was captured. Were it to speak at once, a node
+would contradict its own capture before anyone had touched it; were it to be bent to the capture, its later answers would be wrong. So
+the machine keeps the captured readings while everything is as it was, and starts each part at the temperature captured. Fans that go
+by a temperature which no capture shows would be such a change by themselves, so the start looks for the rest that they and the parts
+come to together.
 
 **A physical act is not a request.** The operator's button, AC cycle and reseat apply with their physical effect,
 which may be none (a button with AC off does nothing); a controller's request goes through the machine's guards and
@@ -304,8 +322,8 @@ values that a client can have written as passwords.
 pin or a fault changed. Pins are never saved in a snapshot, so a restored state is the machine's, not the last test's
 overrides.
 
-**A question in GraphQL reads what the plain calls read.** The schema has the types of `machine`, `machine/structure` and
-`machine/presentation`, under their names, and a key of the state is asked for by its text: a field for each would be a
+**A question in GraphQL reads what the plain calls read.** The schema has the types of `machine`, `machine/structure`,
+`machine/presentation` and `alarms`, under their names, and a key of the state is asked for by its text: a field for each would be a
 second list of keys to keep. The schema has one type, `Machine`, at its root, so another server can have it below a machine
 of its own. The node makes the structure for each question, and the presentation for one that asks for it, and holds neither,
 as with the plain calls. A question is measured as it is walked and refused whole past a limit, since half an answer reads as

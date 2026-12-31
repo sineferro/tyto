@@ -135,6 +135,7 @@ func accepting() Backend {
 		Pin:            func(pins.Pin) error { return nil },
 		Unpin:          func(pins.Target) error { return nil },
 		Act:            func(machine.Act) machine.Result { return machine.Result{Outcome: machine.Applied} },
+		AlarmAct:       func(machine.Act) error { return nil },
 		Replace:        func(machine.Replace, map[string]map[string]string) error { return nil },
 		Renumber:       func(nodeapi.Numbers) (nodeapi.Numbers, error) { return nodeapi.Numbers{}, nil },
 		Console:        func(string) ([]byte, error) { return nil, nil },

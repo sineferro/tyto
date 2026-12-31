@@ -5,6 +5,7 @@ package graph
 import (
 	"context"
 	"slices"
+	"time"
 
 	"github.com/sineferro/libhootl/api/gqlguard"
 	"github.com/sineferro/roost/platform/statekey"
@@ -75,6 +76,24 @@ type (
 		of *number
 		is *operator.NumberPlace
 	}
+	alarm struct {
+		q  *question
+		at int // in the alarms of the question
+		is *bodies.Alarm
+	}
+	alarmPart struct {
+		q  *question
+		of int // the place of its alarm
+		is bodies.AlarmPart
+	}
+	alarmPlace struct {
+		of *alarmPart
+		is operator.AlarmPlace
+	}
+	alarmEntry struct {
+		of *alarmPart
+		is *operator.AlarmEntry
+	}
 )
 
 func (q *question) computer(i int) *computer {
@@ -90,6 +109,7 @@ func (q *question) source(i int) *source { return &source{q, &q.Structure.Power[
 func (q *question) signal(i int) *signal { return &signal{q, &q.Structure.Signals[i]} }
 func (q *question) value(i int) *value   { return &value{q, &q.State[i]} }
 func (q *question) number(i int) *number { return &number{q, &q.numbers().all[i]} }
+func (q *question) alarm(i int) *alarm   { return &alarm{q, i, &q.alarms().all[i]} }
 func (q *question) function(i int) *function {
 	f := q.shown().functions[i]
 	f.q = q
@@ -135,6 +155,7 @@ type (
 	named  struct{ Name string }
 	ofKind struct{ Kind *string }
 	ofKeys struct{ Keys *[]string }
+	stand  struct{ Standing *bool }
 )
 
 // held is the values of those keys that the machine holds and that are of owner, or of any for "".
@@ -216,6 +237,11 @@ func (m *whole) Numbers(a struct{ Changed *bool }) []*number {
 func (m *whole) Number(a struct{ Key string }) *number {
 	return one(m.q, m.q.numbers().byKey, a.Key, m.q.number)
 }
+func (m *whole) Alarms(a stand) []*alarm {
+	all := m.q.alarms().all
+	return some(m.q, len(all), func(i int) bool { return a.Standing == nil || m.q.alarm(i).Stands() == *a.Standing }, m.q.alarm)
+}
+func (m *whole) Alarm(a named) *alarm { return one(m.q, m.q.alarms().named, a.Name, m.q.alarm) }
 func (m *whole) State(a ofKeys) []*value {
 	if a.Keys != nil {
 		return m.q.held(*a.Keys, "")
@@ -244,6 +270,11 @@ func (o owning) State(a ofKeys) []*value {
 		return o.q.held(*a.Keys, o.name)
 	}
 	return list(o.q, o.q.owned()[o.name], o.q.value)
+}
+
+func (o owning) Alarms(a stand) []*alarmPart {
+	parts := o.q.alarms().ofKeys()
+	return o.q.standing(parts.all, parts.byOwner[o.name], a)
 }
 
 func (c *computer) Computer() string           { return c.q.Text(c.name) }
@@ -329,6 +360,11 @@ func (s *signal) Redfish() []*place {
 func (s *signal) Ipmi() []*sensor {
 	keys := keysOf(s.is.Signal)
 	return list(s.q, slices.Concat(s.q.shown().sensorBy[keys[0]], s.q.shown().sensorBy[keys[1]]), s.q.sensor)
+}
+
+func (s *signal) Alarms(a stand) []*alarmPart {
+	parts := s.q.alarms().ofKeys()
+	return s.q.standing(parts.all, parts.bySignal[s.is.Signal], a)
 }
 
 func (f *function) Address() string     { return f.q.Text(f.is.Address) }
@@ -426,4 +462,136 @@ func (p *numberPlace) Name() *string   { return p.of.q.maybe(p.is.Name) }
 func (p *numberPlace) Number() *number {
 	p.of.q.Visit(1)
 	return p.of
+}
+
+// standing are those of all at the places in, or those alone that stand, or do not. All of them were looked at, and count.
+func (q *question) standing(all []alarmPart, in []int, a stand) []*alarmPart {
+	return some(q, len(in), func(i int) bool { return a.Standing == nil || all[in[i]].is.Stands == *a.Standing },
+		func(i int) *alarmPart { return &all[in[i]] })
+}
+
+func (a *alarm) Name() string    { return a.q.Text(a.is.Name) }
+func (a *alarm) Enabled() bool   { return a.is.Enabled == nil || *a.is.Enabled }
+func (a *alarm) Of() string      { return a.is.Of }
+func (a *alarm) Changed() bool   { return a.is.Changed }
+func (a *alarm) Past() *string   { return a.q.maybe(a.is.When.Past) }
+func (a *alarm) Key() *string    { return a.q.maybe(a.is.When.Key) }
+func (a *alarm) Is() *string     { return a.q.maybe(a.is.When.Is) }
+func (a *alarm) For() *string    { return a.q.maybe(a.is.For) }
+func (a *alarm) Logs() []string  { return a.q.texts(a.logs()) }
+func (a *alarm) Health() *string { return a.q.maybe(a.health().Is) }
+func (a *alarm) Worsens() *string {
+	return a.q.maybe(a.health().Of)
+}
+func (a *alarm) Number() *string     { return a.q.maybe(a.limit().Number) }
+func (a *alarm) Metal() *string      { return a.q.maybe(a.limit().Metal) }
+func (a *alarm) Hysteresis() *string { return a.q.maybe(a.limit().Hysteresis) }
+func (a *alarm) limit() bodies.AlarmLimit {
+	if a.is.Limit == nil {
+		return bodies.AlarmLimit{}
+	}
+	return *a.is.Limit
+}
+func (a *alarm) health() bodies.AlarmHealth {
+	if a.is.Health == nil {
+		return bodies.AlarmHealth{}
+	}
+	return *a.is.Health
+}
+func (a *alarm) logs() []string {
+	in := make([]string, len(a.is.Log))
+	for i, l := range a.is.Log {
+		in[i] = l.In
+	}
+	return in
+}
+func (a *alarm) Stands() bool {
+	return slices.ContainsFunc(a.looked(), func(p alarmPart) bool { return p.is.Stands })
+}
+func (a *alarm) Parts(s stand) []*alarmPart {
+	parts := a.q.alarms().parts(a.at)
+	return some(a.q, len(parts), func(i int) bool { return s.Standing == nil || parts[i].is.Stands == *s.Standing },
+		func(i int) *alarmPart { return &parts[i] })
+}
+
+// looked are the parts of a, looked through for one that stands.
+func (a *alarm) looked() []alarmPart {
+	parts := a.q.alarms().parts(a.at)
+	if !a.q.Visit(len(parts)) {
+		return nil
+	}
+	return parts
+}
+
+func (p *alarmPart) Alarm() *alarm {
+	p.q.Visit(1)
+	return p.q.alarm(p.of)
+}
+func (p *alarmPart) Key() string     { return p.q.Text(p.is.Key) }
+func (p *alarmPart) Stands() bool    { return p.is.Stands }
+func (p *alarmPart) Since() *string  { return p.q.instant(p.is.Since) }
+func (p *alarmPart) Due() *string    { return p.q.instant(p.is.Due) }
+func (p *alarmPart) Owner() *owner   { return p.q.owner(p.is.Owner) }
+func (p *alarmPart) Worsens() *owner { return p.q.owner(p.worsens()) }
+func (p *alarmPart) Signal() *signal { return one(p.q, p.q.signals(), p.signal(), p.q.signal) }
+func (p *alarmPart) Value() *string {
+	if p.is.Value == nil {
+		return nil
+	}
+	return new(p.q.Text(*p.is.Value))
+}
+func (p *alarmPart) Redfish() []*alarmPlace {
+	sets := p.q.AlarmSets(p.of, p.is.Key)
+	return some(p.q, len(sets), nil, func(i int) *alarmPlace { return &alarmPlace{p, sets[i]} })
+}
+func (p *alarmPart) Log() []*alarmEntry {
+	l := p.q.logged()
+	return list(p.q, l.byPart[[2]string{p.q.alarms().all[p.of].Name, p.is.Key}],
+		func(i int) *alarmEntry { return &alarmEntry{p, &l.all[i]} })
+}
+
+// worsens is what has a worse health while the alarm stands by the key, "" for nothing.
+func (p *alarmPart) worsens() string {
+	if p.q.alarms().all[p.of].Health == nil {
+		return ""
+	}
+	return p.q.AlarmWorsens(p.of, p.is.Key)
+}
+
+// signal is the name of the signal whose limit the key is, "" for any other key.
+func (p *alarmPart) signal() string {
+	if k := statekey.Key(p.is.Key); k.Class() == statekey.LimitKey {
+		return k.Owner()
+	}
+	return ""
+}
+
+func (q *question) instant(at *time.Time) *string {
+	if at == nil {
+		return nil
+	}
+	return new(q.Text(at.Format(time.RFC3339Nano)))
+}
+
+func (p *alarmPlace) Path() string    { return p.of.q.Text(p.is.Path) }
+func (p *alarmPlace) Pointer() string { return p.of.q.Text(p.is.Pointer) }
+func (p *alarmPlace) Value() string   { return p.of.q.Text(p.is.To) }
+func (p *alarmPlace) Part() *alarmPart {
+	p.of.q.Visit(1)
+	return p.of
+}
+
+func (e *alarmEntry) Controller() string { return e.of.q.Text(e.is.Controller) }
+func (e *alarmEntry) Path() string       { return e.of.q.Text(e.is.Path) }
+func (e *alarmEntry) At() string         { return *e.of.q.instant(&e.is.At) }
+func (e *alarmEntry) Severity() string   { return e.of.q.Text(e.is.Severity) }
+func (e *alarmEntry) Message() *string {
+	if e.is.Message == nil {
+		return nil
+	}
+	return new(e.of.q.Text(*e.is.Message))
+}
+func (e *alarmEntry) Part() *alarmPart {
+	e.of.q.Visit(1)
+	return e.of
 }

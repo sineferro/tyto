@@ -40,6 +40,7 @@ type snap struct {
 	LostFeeds []string                   `json:"lostFeeds,omitempty"`
 	Setup     bool                       `json:"setup,omitempty"`
 	Baseline  map[statekey.Key]string    `json:"baseline,omitempty"`
+	Physics   *snapMetal                 `json:"physics,omitempty"`
 }
 
 type snapValue struct {
@@ -56,7 +57,7 @@ type snapDue struct {
 
 func (m *Core) encode(now time.Time) ([]byte, error) {
 	s := snap{Format: snapshotFormat, SKU: m.id, Seed: m.seed, Now: now.UTC(), State: map[statekey.Key]snapValue{},
-		Scheduled: []snapDue{}, LostFeeds: m.lostFeeds, Setup: !m.first.frozen, Baseline: m.first.set}
+		Scheduled: []snapDue{}, LostFeeds: m.lostFeeds, Setup: !m.first.frozen, Baseline: m.first.set, Physics: m.snapMetal()}
 	for k, v := range m.head.all() {
 		s.State[k] = snapValue(v)
 	}
@@ -68,12 +69,15 @@ func (m *Core) encode(now time.Time) ([]byte, error) {
 
 // Image is a snapshot read and checked, with each signal's validity taken again as install leaves it. Install it once.
 type Image struct {
-	seed  uint64
-	now   time.Time
-	vals  map[statekey.Key]Value
-	sched []pending
-	lost  []string // the external feeds
-	first *baseline
+	seed    uint64
+	now     time.Time
+	vals    map[statekey.Key]Value
+	sched   []pending
+	lost    []string // the external feeds
+	first   *baseline
+	metal   *warmth // nil for a snapshot that has none
+	alarms  *alarmTable
+	crosses map[statekey.Key]string
 }
 
 // Saved is the instant the snapshot was taken at, on the clock of its instants.
@@ -112,17 +116,26 @@ func (img *Image) Value(k statekey.Key) (Value, bool) {
 }
 
 // Prepare reads and checks a snapshot, changing nothing and publishing nothing. A snapshot may hold a signal's
-// validity its part's state does not allow, so the image holds each taken again.
+// validity its part's state does not allow, or be of a level with other numbers of limits or another capture, so the image holds
+// each validity, what is past a limit and every health of a rule, taken again.
 func (m *Core) Prepare(r io.Reader) (*Image, error) {
 	img, err := m.read(r)
 	if err != nil {
 		return nil, err
 	}
-	tx := &txn{base: m.sig.lay.view(0, img.vals), lostFeeds: img.lost}
+	m.renumberLimits(img.vals)
+	tx := &txn{at: img.now, base: m.sig.lay.view(0, img.vals), lostFeeds: img.lost, alarms: img.alarms, sched: img.sched}
+	m.rate(tx)
 	m.revalidate(tx)
-	for _, k := range tx.order {
-		img.vals[k], _ = tx.get(k)
+	if img.metal != nil {
+		m.tellEdge(tx, img.metal.told)
 	}
+	m.judge(tx, true)
+	m.judgeAll(tx, false, false)
+	m.updateHealth(tx)
+	m.judgeAll(tx, true, false)
+	tx.writeTo(img.vals)
+	img.sched, img.crosses = tx.sched, tx.crosses
 	return img, nil
 }
 
@@ -168,7 +181,7 @@ func (m *Core) install(img *Image, rest bool) {
 	for _, k := range keys {
 		was, had := old.Value(k)
 		v, has := img.vals[k]
-		if had == has && was == v && (k != settledKey || img.first.same(m.first)) {
+		if had == has && was == v && old.crosses[k] == img.crosses[k] && (k != settledKey || img.first.same(m.first)) {
 			continue
 		}
 		seq++
@@ -176,8 +189,8 @@ func (m *Core) install(img *Image, rest bool) {
 	}
 	if events != nil {
 		restored := m.sig.lay.view(seq, img.vals)
-		restored.cuts = old.cuts
-		m.publish(Batch{Cause: Command{From: Source{Kind: Operator}}, At: now, Events: events}, restored)
+		restored.cuts, restored.alarms, restored.crosses = old.cuts, img.alarms, img.crosses
+		m.publish(Batch{Cause: Command{From: Source{Kind: Operator}}, At: now, Events: events, Crosses: img.crosses}, restored)
 	}
 	sched := make([]pending, len(img.sched))
 	for i, p := range img.sched {
@@ -196,6 +209,7 @@ func (m *Core) install(img *Image, rest bool) {
 			a.asked = 0
 		}
 	}
+	m.restoreMetal(img.metal)
 	m.reschedule(sched)
 	m.reask()
 	m.align()
@@ -213,8 +227,14 @@ func (m *Core) read(r io.Reader) (*Image, error) {
 	case !utf8.Valid(data):
 		return nil, ErrSnapshot
 	}
-	of := 3 + 2*maxSettings + maxMedia + maxCables + maxLinksDown // each computer
-	limit := min(maxEntries, len(m.pl.known)+of*len(m.hw.Computers)+2*maxQuantities)
+	computers := len(m.hw.Computers)
+	open := computers * (2*maxSettings + maxMedia + maxCables + maxLinksDown) // what no hardware file lists
+	stand := maxAlarmFits + platform.MaxAlarms*open
+	for _, waiting := range m.unarmed.by {
+		stand += len(waiting)
+	}
+	// Each computer has three transitions at most, and each alarm that stands may have waited.
+	limit := min(maxEntries, len(m.pl.known)+open+3*computers+2*maxQuantities+platform.MaxAlarms+2*stand)
 	w := walker{w: jsonwalk.New(data), limit: limit}
 	err = w.top()
 	if err == nil {
@@ -246,6 +266,7 @@ func (m *Core) read(r io.Reader) (*Image, error) {
 		switch {
 		case rem <= 0 || rem == math.MaxInt64:
 			return nil, ErrSnapshot
+		case d.Event == evAlarm && d.As == "":
 		case d.As != "" && (d.As != string(HostReset) || d.Event != "power-on"):
 			return nil, ErrSnapshot
 		case d.Event == evApplyDone:
@@ -277,14 +298,31 @@ func (m *Core) read(r io.Reader) (*Image, error) {
 	if !m.begins(w.set) || !settles(w.vals, w.setup) {
 		return nil, ErrSnapshot
 	}
+	var metal *warmth
+	if w.metal != nil {
+		var ok bool
+		if metal, ok = m.warmthOf(w.metal); !ok {
+			return nil, ErrSnapshot
+		}
+	}
 	first := m.baselineOf(!w.setup, w.set, *w.seed)
 	first.parts.identify(w.vals, *w.seed)
 	m.retakeLinks(w.vals)
+	m.dropMetals(w.vals)
+	alarms, ok := m.alarmsIn(w.vals)
+	if !ok || !alarms.due(w.sched, *w.now) {
+		return nil, ErrSnapshot
+	}
+	w.sched = slices.DeleteFunc(w.sched, func(p pending) bool {
+		a, _ := alarms.named(statekey.Key(p.Target).Owner())
+		return p.Event == evAlarm && !a.On()
+	})
 	if !m.check(w.vals, ends, installs) || !m.steady(w.vals, ends, host) || !m.flashing(w.vals, flashes, ends, installs) ||
 		w.lost != nil && !m.loses(w.vals, w.lost) {
 		return nil, ErrSnapshot
 	}
-	return &Image{seed: *w.seed, now: *w.now, vals: w.vals, sched: w.sched, lost: w.lost, first: first}, nil
+	return &Image{seed: *w.seed, now: *w.now, vals: w.vals, sched: w.sched, lost: w.lost, first: first, metal: metal,
+		alarms: alarms}, nil
 }
 
 // begins says whether the baseline of a machine can have set, which are numbers and the marks of parts that came in place.
@@ -337,9 +375,10 @@ type walker struct {
 	lost  []string
 	setup bool
 	set   map[statekey.Key]string
+	metal *snapMetal
 }
 
-var tops = []string{"format", "sku", "seed", "now", "state", "scheduled", "lostFeeds", "setup", "baseline"}
+var tops = []string{"format", "sku", "seed", "now", "state", "scheduled", "lostFeeds", "setup", "baseline", "physics"}
 
 func (w *walker) text() (string, error) {
 	s, err := w.w.Text(6*maxText + 2)
@@ -457,6 +496,9 @@ func (w *walker) top() error {
 		case k == "baseline" && kind == '{':
 			w.set = map[statekey.Key]string{}
 			return w.members(w.first)
+		case k == "physics" && kind == '{':
+			w.metal = &snapMetal{}
+			return w.members(w.physics)
 		}
 		return w.misplaced(2)
 	})
@@ -522,6 +564,73 @@ func (w *walker) first(k string) error {
 	}
 	w.set[statekey.Key(k)] = s
 	return err
+}
+
+// physics walks a member of the physics. Its names count as entries, and each is there once.
+func (w *walker) physics(k string) error {
+	kind := w.w.Kind()
+	numbers := map[string]*map[string]float64{"parts": &w.metal.Parts, "supplies": &w.metal.Supplies}
+	switch {
+	case numbers[k] != nil && *numbers[k] == nil && kind == '{':
+		*numbers[k] = map[string]float64{}
+		return w.each(func(name string) (dup bool, err error) {
+			text, err := w.numeral()
+			if err != nil {
+				return false, err
+			}
+			_, dup = (*numbers[k])[name]
+			(*numbers[k])[name] = w.float(text)
+			return dup, nil
+		})
+	case k == "told" && w.metal.Told == nil && kind == '{':
+		w.metal.Told = map[string]string{}
+		return w.each(func(name string) (dup bool, err error) {
+			if w.w.Kind() != '"' {
+				return false, w.misplaced(4)
+			}
+			_, dup = w.metal.Told[name]
+			w.metal.Told[name], err = w.text()
+			return dup, err
+		})
+	case k == "stands" && (kind == 't' || kind == 'f'):
+		w.metal.Stands = kind == 't'
+		_, err := w.w.Raw(maxText)
+		return err
+	case k == "outOfRange" && kind == '0':
+		text, err := w.number()
+		n, bad := strconv.ParseUint(text, 10, 64)
+		w.metal.OutOfRange, w.bad = n, w.bad || bad != nil
+		return err
+	}
+	return w.misplaced(3)
+}
+
+// each walks an object whose members are entries, by what take does with one.
+func (w *walker) each(take func(name string) (dup bool, err error)) error {
+	return w.members(func(name string) error {
+		if w.entries++; w.entries > w.limit {
+			return jsonwalk.ErrBound
+		}
+		dup, err := take(name)
+		if err == nil && dup {
+			err = jsonwalk.ErrShape
+		}
+		return err
+	})
+}
+
+// numeral is the text of the number next, "" for something else, which marks the snapshot bad.
+func (w *walker) numeral() (string, error) {
+	if w.w.Kind() != '0' {
+		return "", w.misplaced(4)
+	}
+	return w.number()
+}
+
+func (w *walker) float(text string) float64 {
+	n, err := strconv.ParseFloat(text, 64)
+	w.bad = w.bad || err != nil
+	return n
 }
 
 func (w *walker) feed() error {

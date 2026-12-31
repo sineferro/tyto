@@ -19,7 +19,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/sineferro/libhootl/api/endpoint"
@@ -99,20 +98,21 @@ func (s *stopped) Error() string {
 // exit code (exit.Code); one that carries none is the roost's refusal, as roost check's is.
 func Run(ctx context.Context, dir string, names []string, out io.Writer, clk clock.Clock) error {
 	// A signal ends the capture under way, so that its directory is removed on the way out.
-	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(ctx, exit.Signals()...)
 	defer stop()
-	if _, err := roostcheck.CheckRoost(ctx, dir); err != nil {
-		if ctx.Err() != nil {
-			return errInterrupted
-		}
-		return err
-	}
 	r, err := roostdir.Open(dir)
 	if err != nil {
 		return err
 	}
 	defer r.Close()
-	all, err := setsOf(r)
+	ch, _, err := roostcheck.Check(ctx, r)
+	if err != nil {
+		if ctx.Err() != nil {
+			return errInterrupted
+		}
+		return err
+	}
+	all, err := setsOf(r, ch)
 	switch {
 	case err != nil:
 		return err
@@ -196,13 +196,9 @@ func endOf(diffs []Difference) exit.Kind {
 	return exit.OK
 }
 
-// setsOf are the sets of r whose files list captures, by tree and then by set, each with the first start that serves its
-// primary, in the order roost check takes them.
-func setsOf(r *roostdir.Roost) ([]set, error) {
-	ch, err := r.Checked()
-	if err != nil {
-		return nil, err
-	}
+// setsOf are the sets of r, which ch is the check of, whose files list captures, by tree and then by set, each with the
+// first start that serves its primary, in the order roost check takes them.
+func setsOf(r *roostdir.Roost, ch *roostdir.Checked) ([]set, error) {
 	names, err := r.CaptureSets()
 	if err != nil {
 		return nil, err

@@ -18,8 +18,11 @@ const maxNumbersBytes = 1 << 20
 // NumberAt is where a number is: of a part or in a resource, and its name there.
 type NumberAt struct{ Part, Resource, Name string }
 
+// place is where a refusal is, as the members of its body.
+type place interface{ members() string }
+
 type locatedError struct {
-	at  NumberAt
+	at  place
 	err error
 }
 
@@ -60,10 +63,10 @@ func (bl *builder) numbers() {
 	}
 }
 
-// located is where err says that its number is.
-func located(err error) NumberAt {
+// located is where err says that it is, nil for nowhere.
+func located(err error) place {
 	if e, ok := errors.AsType[locatedError](err); ok {
 		return e.at
 	}
-	return NumberAt{}
+	return nil
 }

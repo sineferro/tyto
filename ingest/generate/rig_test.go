@@ -15,6 +15,7 @@ import (
 
 	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/libhootl/net/wire"
+	_ "github.com/sineferro/libhootl/redact/credential/credentialtest" // makes the keys of captures cheap
 	"github.com/sineferro/libhootl/redfish"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
@@ -416,20 +417,6 @@ func literal(t *testing.T, body []byte, pointer string) string {
 		t.Fatalf("an unreadable body: %.200s", body)
 	}
 	return strings.TrimPrefix(sc[pointer], sc[pointer][:min(1, len(sc[pointer]))])
-}
-
-// entryAt is the index of the report entry whose MetricId is id.
-func entryAt(t *testing.T, body []byte, id string) int {
-	t.Helper()
-	for i := 0; ; i++ {
-		got := literal(t, body, fmt.Sprintf("/MetricValues/%d/MetricId", i))
-		if got == "" {
-			t.Fatalf("no entry %s", id)
-		}
-		if got == `"`+id+`"` {
-			return i
-		}
-	}
 }
 
 // lengthMoved is how much longer the literals at ps are in is than in was.
