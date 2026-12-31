@@ -4,10 +4,12 @@ package machine_test
 
 import (
 	"bytes"
+	"fmt"
 	"maps"
 	"math/rand/v2"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -39,6 +41,22 @@ func variedHardware() *platform.Hardware {
 	hw.Counters = map[string]platform.CounterRow{
 		"gpu": {Signals: []string{"gpu1.rate", "gpu1.idle"}, Lives: platform.InMachine, ResetOn: []string{"power-off"}}}
 	return hw
+}
+
+// limit gives variedHardware limits that its draws, its counts and its sums pass at times, and a health and a draw that go by
+// them.
+func limit(hw *platform.Hardware) {
+	hw.Limits = map[string]platform.LimitRule{
+		"hot":   {Of: "gpu1.temp", From: platform.Invented, UpperCaution: limitOf("41"), UpperCritical: limitOf("42")},
+		"count": {Of: "gpu1.rate", From: platform.Invented, UpperFatal: limitOf("20"), LowerCaution: limitOf("3")},
+		"given": {Of: "gpu1.sum", From: platform.Invented, LowerFatal: limitOf("0.5"), UpperCaution: limitOf("20"),
+			Hysteresis: limitOf("1.5"), TurnsOff: map[string]string{statekey.LowerFatal: "host"}},
+	}
+	hw.Alarms = map[string]platform.Alarm{
+		"hot-part": {When: platform.AlarmCause{Key: "l:gpu1.temp.upper-critical"}, Health: &platform.AlarmHealth{Of: "gpu1",
+			Is: statekey.HealthCritical}}}
+	hw.Signals["fan1.step"] = platform.Signal{From: "past(gpu1.temp.upper-caution, noise(80, 5), sum(gpu1.given, 40))"}
+	hw.Signals["fan1.far"] = platform.Signal{From: "past(gpu1.rate.upper-fatal, 1, 0)"}
 }
 
 // TestSamplingAgain pins what a tick straight after another leaves out: the signals nothing can have changed, and no longer
@@ -73,6 +91,9 @@ func TestSamplingAnew(t *testing.T) {
 	for seed := range uint64(12) {
 		r := rand.New(rand.NewPCG(seed, 1))
 		hw := variedHardware()
+		if seed%2 == 1 {
+			limit(hw)
+		}
 		ids := slices.Sorted(maps.Keys(hw.Signals))
 		delays := map[string]machine.Delays{"host": {On: 2 * time.Second, Off: 1500 * time.Millisecond}}
 		kept, clk := driven(t, rigOpts{hw: hw, state: sigOn(), seed: seed, delays: delays})
@@ -129,6 +150,9 @@ func TestSamplingAnew(t *testing.T) {
 		}
 		if applied < 50 {
 			t.Errorf("seed %d: only %d acts were taken", seed, applied)
+		}
+		if passed := strings.Count(fmt.Sprint(allBatches(t, kept)), "{l:"); seed%2 == 1 && passed < 50 {
+			t.Errorf("seed %d: limits were passed and over %d times", seed, passed)
 		}
 		wantBatches(t, allBatches(t, kept), allBatches(t, anew)...)
 		for step, s := range instants {

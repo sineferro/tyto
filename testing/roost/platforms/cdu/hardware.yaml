@@ -1,0 +1,15 @@
+apiVersion: roost/v1
+kind: Hardware
+sku: synth
+computers:
+  host: {}
+components:
+  pump1: {kind: pump}
+  pump2: {kind: pump}
+  exchanger: {kind: exchanger}
+power:
+  sources: {feed-a: {external: true}}
+wiring:
+  bmc: {power: host}
+statechart:
+  host: {regions: [power, boot-progress], parentEvents: {ac-loss: propagate, ac-restore: propagate}}

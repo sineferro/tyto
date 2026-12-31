@@ -51,6 +51,8 @@ type Context struct {
 	Steps   *platform.Steps
 	Bundles map[string]platform.Bundle
 	Bundle  string
+	// Thresholds are where the controller shows the numbers of limits, which its clients may change there.
+	Thresholds []ThresholdPlace
 	// Attesting is what the attestation capability measures and signs with; nil where the node attests nothing.
 	Attesting *Attesting
 }
@@ -187,6 +189,7 @@ func New(ctx Context, caps platform.Capabilities) (*Set, error) {
 			return nil, err
 		}
 	}
+	buildThresholds(s, b)
 	if overlapping(s.parts) {
 		return nil, ErrConfig
 	}
@@ -197,6 +200,9 @@ func New(ctx Context, caps platform.Capabilities) (*Set, error) {
 		for pl, r := range rules {
 			if judges && r.Class == controller.WriteBound {
 				s.owners[pl] = j
+			}
+			if t, is := p.(*thresholds); is {
+				s.owners[pl] = thresholdsAt{t, pl.Path}
 			}
 		}
 	}

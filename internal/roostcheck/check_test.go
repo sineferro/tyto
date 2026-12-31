@@ -427,6 +427,9 @@ func TestCheckRoostRemarks(t *testing.T) {
 		listed  = "[None, Pxe, Hdd, BiosSetup, UefiBootNext]"
 		lacking = "[Pxe, Hdd, BiosSetup, UefiBootNext]"
 		tree    = "platforms/kept-target/"
+		watts   = "machines/gpu-node.yaml"
+		hotSet  = "platforms/limits/controllers/bmc/L1.yaml"
+		hotFrom = ", from machines/limits.yaml"
 		remark  = " states targetAfterOnce none, which its capture's allowable targets lack, so the target stays"
 	)
 	stated := machines.Replace(set, "targetAfterOnce: keep", "targetAfterOnce: none")
@@ -455,10 +458,52 @@ func TestCheckRoostRemarks(t *testing.T) {
 			[]string{"platforms/update/controllers/bmc/L1.yaml names the task message ImageVerificationFailed, and neither it " +
 				"nor a registry of its capture gives a text for that with each of its places filled, so that a task shows it " +
 				"with no Message: give its text in the set's task.messages"}},
+		{"a part at work whose load says that it is idle", []machines.Change{machines.Replace(watts, "Reading: 70.0",
+			"Reading: 385")},
+			[]string{"platforms/gpu-node/hardware.yaml has parts that draw other watts in the capture than their loads give, " +
+				"so they leave those once anything changes: have the loads start from what gives them, gpu5.load 0.50"}},
+		{"a part that draws more than all", []machines.Change{machines.Replace(watts, "Reading: 70.0", "Reading: 900")},
+			[]string{"platforms/gpu-node/hardware.yaml has parts that draw watts in the capture that no load gives them: gpu5"}},
+		{"a part that draws a little more than its load gives", []machines.Change{machines.Replace(watts, "Reading: 70.0",
+			"Reading: 130")}, nil},
+		{"a hot part whose leakage gives the rest", []machines.Change{machines.Replace(watts, "Reading: 70.0", "Reading: 190"),
+			machines.Replace("platforms/gpu-node/hardware.yaml", `"gpu{1..8}": {idle: 70,`,
+				`"gpu{1..8}": {leaks: 6, leaksFrom: 20, idle: 70,`)}, nil},
+		{"a part with no power, which draws nothing", []machines.Change{machines.Replace(watts, "Reading: 70.0", "Reading: 0"),
+			machines.Replace(watts, "      PowerState: \"On\"", "      PowerState: \"Off\"")}, nil},
+		{"healths that the alarms do not give, by the capture that shows them", []machines.Change{
+			machines.Replace("machines/limits.yaml", "Name: GPU 1\n      ProcessorType: GPU\n      Status: {State: Enabled, "+
+				"Health: OK}",
+				"Name: GPU 1\n      ProcessorType: GPU\n      Status: {State: Enabled, Health: Critical}"),
+			machines.Replace("machines/limits.yaml", "Reading: 61.0\n", "Reading: 95.0\n")},
+			[]string{hotSet + " row 2 shows OK of host, which is Critical at the start by the health of gpu1, gpu2: a node " +
+				"serves that" + hotFrom, hotSet + " row 3 shows Critical of gpu1, whose alarms give OK at the " +
+				"start: a node keeps what is shown as a cause of its own" +
+				hotFrom, hotSet + " row 4 shows OK of gpu2, which is Critical at the start by the alarm gpu-hot: a node " +
+				"serves that" + hotFrom, hotSet + " row 6 shows OK of gpu2.temp0, which is Critical at the start by the " +
+				"limits gpu-hot: a node serves that" + hotFrom}},
+		{"a health that an alarm which is off would give", []machines.Change{
+			machines.Replace("machines/limits.yaml", "Name: GPU 2\n      ProcessorType: GPU\n      Status: {State: Enabled, "+
+				"Health: OK}", "Name: GPU 2\n      ProcessorType: GPU\n      Status: {State: Enabled, Health: Critical}"),
+			machines.Replace("machines/limits.yaml", "Reading: 61.0\n", "Reading: 95.0\n"),
+			machines.Replace("platforms/limits/hardware.yaml", "standing: true}]}", "standing: true}], enabled: false}")},
+			[]string{hotSet + " row 4 shows Critical of gpu2, which is OK at the start by alarms that are off: a node serves " +
+				"that" + hotFrom, hotSet + " row 6 shows OK of gpu2.temp0, which is Critical at the start by the " +
+				"limits gpu-hot: a node serves that" + hotFrom}},
+		{"alarms of parts that no computer has", []machines.Change{machines.Replace("platforms/limits/hardware.yaml",
+			"  gpu2:\n    parent: host\n", "  gpu2:\n")},
+			[]string{"platforms/limits/hardware.yaml has alarms of parts that its statechart puts below no computer, " +
+				"so that the health-rollup of the computer never tells of them: gpu2"}},
+		{"sensors with a health and nothing for one that reads nothing", []machines.Change{machines.Replace(
+			"families/limited.yaml", `, state: UnavailableOffline}`, "}"), machines.Replace("platforms/gpu-node/topology.yaml",
+			"family: limited", "family: plain"), machines.Replace(watts, "family: limited", "family: plain")},
+			[]string{"platforms/gpu-node/controllers/bmc/L1.yaml shows the health that the limits of gpu1.temp0, gpu5.temp0 " +
+				"give, and its family no form for a sensor that reads nothing, which keeps its captured reading and is OK: " +
+				"state bodies.invalid in the family"}},
 		{"keep, where the capture lists no none", []machines.Change{machines.Replace(machine, listed, lacking)}, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			report, err := CheckRoost(t.Context(), machines.Crafted(t, c.changes...))
+			report, err := besides(CheckRoost(t.Context(), machines.Crafted(t, c.changes...)))
 			if err != nil || !slices.Equal(report, c.want) {
 				t.Errorf("CheckRoost = %q, %v; want %q and no error", report, err, c.want)
 			}

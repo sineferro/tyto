@@ -38,3 +38,6 @@ statechart:
     power-on: propagate, power-off: propagate, host-reset: perst, dc-cycle: propagate, ac-cycle: propagate}}
 hosts:
   host: {complete: OSRunning}
+alarms:
+  card-out: {when: {key: f:card1.absent}, log: [{in: events, entry: card-out, clear: card-in}]}
+  power-off: {when: {key: host.power, is: "off"}, log: [{in: events, entry: power-off}]}

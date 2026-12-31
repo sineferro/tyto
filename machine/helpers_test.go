@@ -167,6 +167,7 @@ type rigOpts struct {
 	pci     []*machine.PCITree
 
 	supplied []string
+	kept     func(path string) string
 }
 
 func build(t testing.TB, o rigOpts) *machine.Core {
@@ -184,7 +185,8 @@ func build(t testing.TB, o rigOpts) *machine.Core {
 		o.history = 1 << 16
 	}
 	m, err := machine.New(machine.Config{SKU: "rig", Hardware: o.hw, State: o.state, Clock: o.clk,
-		Seed: o.seed, Delays: o.delays, Hosts: o.hosts, History: o.history, Supplied: o.supplied, PCI: o.pci})
+		Seed: o.seed, Delays: o.delays, Hosts: o.hosts, History: o.history, Supplied: o.supplied, PCI: o.pci,
+		Kept: o.kept, ThresholdsOf: "bmc"})
 	if err != nil || m == nil {
 		t.Fatalf("New = %v, %v", m, err)
 	}
@@ -500,6 +502,16 @@ func refusedBy(t testing.TB, m machine.Machine, c machine.Command, constraint st
 	t.Helper()
 	if got := m.Do(c); got.Outcome != machine.Refused || got.Constraint != constraint {
 		t.Errorf("Do(%+v) = %+v, want refused by %q", c.Act, got, constraint)
+	}
+}
+
+// refusedAt is refusedBy for the number of the GPU's or the bay's limits that is at fault.
+func refusedAt(t testing.TB, m machine.Machine, c machine.Command, constraint, word string) {
+	t.Helper()
+	want := machine.Result{Outcome: machine.Refused, Constraint: constraint,
+		At: statekey.LimitNumber(c.Act.(machine.SetThresholds).Signal, word)}
+	if got := m.Do(c); got != want {
+		t.Errorf("Do(%+v) = %+v, want %+v", c.Act, got, want)
 	}
 }
 

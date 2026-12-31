@@ -5,21 +5,61 @@ package blueprint
 import (
 	"cmp"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/physics"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/operator"
 )
 
 // sourced are the values a modelled node runs on that no capture supplied: the host's and the BMC's timings as
 // the platform states them, or by default, and the regions nothing set.
 func (mo *Model) sourced() []profile.Sourced {
-	return slices.Concat(mo.derived.Rows, mo.unset, []profile.Sourced{mo.derived.Boot})
+	return slices.Concat(mo.derived.Rows, mo.pl.Hardware.InventedLimits(), inventedPhysics(mo.pl.Physics), mo.unset,
+		[]profile.Sourced{mo.derived.Boot})
+}
+
+// inventedPhysics are the numbers of the platform's physics that nobody published or measured, by what they are of. After a thing
+// that states some numbers and leaves out others, those it leaves out are named.
+func inventedPhysics(d *physics.Device) []profile.Sourced {
+	if d == nil {
+		return nil
+	}
+	var out []profile.Sourced
+	of := func(what string, count int, at func(i int) (name string, from physics.Source)) {
+		var says []string
+		for i := range count {
+			switch name, from := at(i); {
+			case from.From == platform.Invented:
+				says = append(says, name)
+			case len(from.Filled) > 0:
+				says = append(says, name+" ("+strings.Join(from.Filled, " ")+")")
+			}
+		}
+		if says != nil {
+			out = append(out, profile.Sourced{Name: "physics of the " + what, Value: strings.Join(says, ", "),
+				From: profile.Provisional})
+		}
+	}
+	of("air", 1+len(d.Air.Streams), func(i int) (string, physics.Source) {
+		if i == 0 {
+			return "the case", d.Air.Source
+		}
+		return d.Air.Streams[i-1].Name, d.Air.Streams[i-1].Source
+	})
+	of("coolant", len(d.Coolant), func(i int) (string, physics.Source) { return d.Coolant[i].Name, d.Coolant[i].Source })
+	of("parts", len(d.Parts), func(i int) (string, physics.Source) { return d.Parts[i].Name, d.Parts[i].Source })
+	of("fans and pumps", len(d.Movers), func(i int) (string, physics.Source) { return d.Movers[i].Name, d.Movers[i].Source })
+	of("supplies", len(d.Supplies), func(i int) (string, physics.Source) { return d.Supplies[i].Name, d.Supplies[i].Source })
+	return out
 }
 
 // Unstated is why a node is unvalidated whose combination of levels and versions no capture shows.
@@ -69,7 +109,19 @@ func (mo *Model) fixtures(now time.Time) []operator.Fixture {
 // divergences are the platform's register of stated differences.
 func (mo *Model) divergences() []operator.Divergence {
 	var out []operator.Divergence
+	if n := mo.Machine.OutOfRange(); n > 0 {
+		out = append(out, operator.Divergence{Kind: operator.OutOfRange, Count: int(min(n, math.MaxInt32)), Where: mo.Computer})
+	}
+	out = append(out, mo.contradictions()...)
 	view := mo.Machine.View()
+	if mo.alarmsOff {
+		out = append(out, operator.Divergence{Kind: operator.AlarmsOff})
+	}
+	for _, a := range view.Alarms() {
+		if a.Given {
+			out = append(out, operator.Divergence{Kind: operator.AlarmGiven, Where: a.Name, What: givenAs(a)})
+		}
+	}
 	for _, c := range slices.Sorted(maps.Keys(mo.pl.Hardware.Computers)) {
 		if part, ok := view.Value(statekey.Region(c, statekey.SettingsEmptied)); ok {
 			out = append(out, operator.Divergence{Kind: operator.SettingsEmptied, Where: c, What: part.Text})
@@ -80,6 +132,17 @@ func (mo *Model) divergences() []operator.Divergence {
 		out = append(out, operator.Divergence{Kind: id, Where: d.Path, What: d.What, From: d.From})
 	}
 	return out
+}
+
+// givenAs is what an operator made of a.
+func givenAs(a machine.Alarm) string {
+	switch {
+	case !a.On():
+		return "off"
+	case a.Own:
+		return "changed"
+	}
+	return "set"
 }
 
 // uncalibrated is the row naming the capacity values of p no capture calibrated, or nil when every one was.

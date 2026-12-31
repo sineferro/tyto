@@ -410,7 +410,7 @@ func TestModelRestore(t *testing.T) {
 	})
 	t.Run("restores at once each land whole", func(t *testing.T) {
 		machines.Each(t, []string{machines.Platform, "sensors"}, func(t *testing.T, m *machines.M) {
-			_, signal := m.Sensor(t, m.PlatformAt(t, m.Bundles(t)[0]))
+			_, signal := nodetest.SensorOf(t, m)
 			r := firstModelled(t, m)
 			var snaps [2]string
 			for i, v := range []string{"31", "45"} {

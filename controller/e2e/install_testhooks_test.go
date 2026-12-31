@@ -168,14 +168,106 @@ func TestUpdateRequires(t *testing.T) {
 				f.wantRefusal("while the link is off", send(f, srv, imgGood), linkOff)
 				set(f, holding(link, "true"))
 				taskOf(t, send(f, srv, imgGood))
-				set(f, holding(link, "false"))
 				srv.release()
 				for f.cfg.Ledger.Report().Runs[1].Phase != update.PhaseVerify {
 					<-f.moved
 				}
+				set(f, holding(link, "false"))
+				f.after(verifyFor)
+				if got := f.flashes(); len(got) != 1 {
+					t.Errorf("flashes %+v, want the image's", got)
+				}
 			})
 		}
 	})
+}
+
+// A lockdown, and what the service requires, are judged again once the image has come, by whatever way it did: one that began to
+// refuse meanwhile stops the update, whose answer or Task says why, and the controller is free again.
+func TestUpdateRefusedAsItsImageComes(t *testing.T) {
+	const link = statekey.Key("card.link.active")
+	linked := func(on string) func(*flashed) {
+		return func(f *flashed) {
+			f.m.Publish(machine.Command{From: machine.Source{Kind: machine.Operator}}, holding(link, on))
+		}
+	}
+	requiring := func(refusal update.Refusal) func(*update.Config) {
+		return func(u *update.Config) {
+			u.Requires = []update.Requirement{{That: platform.Guard{Key: link, Equal: true, Word: "true"}, Refusal: "link-off"}}
+			u.Refusals["link-off"] = refusal
+		}
+	}
+	atOnce := requiring(update.Refusal{Now: &linkOff.V})
+	locked := func(on bool) func(*flashed) { return func(f *flashed) { f.sim.Lockdown(on) } }
+	for _, c := range []struct {
+		name     string
+		cfg      func(*update.Config)
+		bar, let func(*flashed)
+		answer   *profile.Value[profile.Refusal] // nil for a Task
+		says     string
+	}{
+		{"a lockdown", atOnce, locked(true), locked(false), &families[0].forms.Lockdown,
+			direct.MessageID.V + "OperationNotAllowed"},
+		{"a requirement refused at once", atOnce, linked("false"), linked("true"), &linkOff,
+			direct.MessageID.V + "ResourceInUse"},
+		{"a requirement refused by a Task",
+			requiring(update.Refusal{Task: &update.TaskEnd{Phase: update.PhaseTransfer, Messages: []string{"M.1"}}}),
+			linked("false"), linked("true"), nil, "M.1"},
+	} {
+		stops := func(t *testing.T, f *flashed) {
+			t.Helper()
+			if r := f.run(t); r.State != update.RunRefused || r.Phase != update.PhaseTransfer || r.By != "" {
+				t.Errorf("the run is %+v, want it refused in its transfer", r)
+			}
+			f.after(verifyFor)
+			if got := f.flashes(); len(got) != 0 {
+				t.Errorf("flashes %+v, want none", got)
+			}
+			c.let(f)
+			taskOf(t, f.push(pushURI, imgGood))
+		}
+		answered := func(t *testing.T, f *flashed, a controller.Answer) {
+			t.Helper()
+			if c.answer != nil {
+				f.wantRefusal("the update", a, *c.answer)
+			} else if _, state, _, msgs := taskOf(t, a); state != "Exception" || !slices.Equal(msgs, []string{c.says}) {
+				t.Errorf("the Task is %s with %v, want an exception with %s", state, msgs, c.says)
+			}
+			stops(t, f)
+		}
+		t.Run(c.name+", as an image is pushed", func(t *testing.T) {
+			f := flashRigOf(t, afterwards(t, c.cfg))
+			linked("true")(f)
+			up := streaming(t, f.wrig, imgGood)
+			c.bar(f)
+			up.finish(t)
+			answered(t, f, wait(t, "the push", up.answer))
+		})
+		t.Run(c.name+", as one is fetched", func(t *testing.T) {
+			srv := serve(t, true, stalled(served(imgGood)))
+			f := flashRigOf(t, afterwards(t, c.cfg, func(u *update.Config) { u.Fetch.Background = false }))
+			linked("true")(f)
+			done := later(t, func() controller.Answer { return f.simple(simpleBody(srv.uri("fw.bin"), "HTTPS")) })
+			arrived(t, srv.entered)
+			c.bar(f)
+			srv.release()
+			answered(t, f, wait(t, "the update", done))
+		})
+		t.Run(c.name+", as one is fetched after the answer", func(t *testing.T) {
+			srv := serve(t, true, stalled(served(imgGood)))
+			f := flashRigOf(t, afterwards(t, c.cfg))
+			linked("true")(f)
+			loc, _, _, _ := taskOf(t, f.simple(simpleBody(srv.uri("fw.bin"), "HTTPS")))
+			arrived(t, srv.entered)
+			c.bar(f)
+			srv.release()
+			f.settles(t, update.RunRefused, update.PhaseTransfer)
+			if st, _, msgs := f.task(t, loc); st != `"Exception"` || !slices.Equal(msgs, []string{"T.1", c.says}) {
+				t.Errorf("the Task is %s with %v, want an exception that ends with %s", st, msgs, c.says)
+			}
+			stops(t, f)
+		})
+	}
 }
 
 var linkOff = refusalOf(424, profile.Redfish, "ResourceInUse")

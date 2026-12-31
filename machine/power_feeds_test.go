@@ -556,3 +556,21 @@ func TestFeedSnapshot(t *testing.T) {
 		}
 	})
 }
+
+// The AC takes the power of a computer whose chart does not name its loss too, which counts as any other loss of power.
+func TestFeedCountsEveryComputer(t *testing.T) {
+	hw := twinHardware()
+	hw.Statechart["arm"] = chart("", []string{statekey.PowerRegion}, map[string]string{}, nil)
+	state := twinOff()
+	state[nodePower], state[hostPower], state[armPower] = valid(statekey.Main), valid(statekey.PowerOn), valid(statekey.PowerOn)
+	m := build(t, rigOpts{hw: hw, state: state})
+	mustDo(t, m, lose("feed-a"), machine.Applied)
+	for _, c := range []string{"host", "arm"} {
+		power, resets := statekey.Region(c, statekey.PowerRegion), statekey.Region(c, statekey.Resets)
+		v := read(m.View(), power, resets)
+		if v[power] != valid(statekey.PowerOff) || v[resets].Text != "1" || machine.PowerCuts(m.View(), c) != 1 {
+			t.Errorf("after the loss of AC %s has power %q, resets %q and %d power cuts, want off, 1 and 1", c, v[power].Text,
+				v[resets].Text, machine.PowerCuts(m.View(), c))
+		}
+	}
+}

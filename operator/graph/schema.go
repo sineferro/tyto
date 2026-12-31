@@ -11,8 +11,9 @@ import (
 
 // Schema is what can be asked, in the language of GraphQL. The types of this package are held to it.
 func Schema() string {
-	return strings.NewReplacer("{validity}", "`"+strings.Join([]string{string(machine.Unpowered), string(machine.Absent),
-		string(machine.Failed), string(machine.NotSampled), operator.Withheld}, "`, `")+"`").Replace(schema)
+	return strings.NewReplacer("{withheld}", "`"+operator.Withheld+"`", "{validity}", "`"+strings.Join([]string{
+		string(machine.Unpowered), string(machine.Absent), string(machine.Failed), string(machine.NotSampled),
+		operator.Withheld}, "`, `")+"`").Replace(schema)
 }
 
 const schema = `schema {
@@ -67,6 +68,9 @@ type Machine {
   number(key: String!): HardwareNumber
   "Whether the baseline is settled, by the first boot or by 'machine-baseline'. Before that a number that is given is part of it."
   baselineFrozen: Boolean!
+  "Every alarm, and every limit of a signal, by name, or those alone that stand, or that do not."
+  alarms(standing: Boolean): [Alarm!]!
+  alarm(name: String!): Alarm
   "Every key, or those asked for that the machine holds, in the order asked."
   state(keys: [String!]): [StateValue!]!
 }
@@ -95,6 +99,8 @@ type Computer {
   redfish: [RedfishPlace!]!
   "The sensors of IPMI that read its keys."
   ipmi: [IPMISensor!]!
+  "The alarms that wait for its keys or worsen its health, once for each key, or those alone that stand, or that do not."
+  alarms(standing: Boolean): [AlarmPart!]!
   "Its keys, or those of them that are asked for."
   state(keys: [String!]): [StateValue!]!
 }
@@ -154,6 +160,8 @@ type Component {
   redfish: [RedfishPlace!]!
   "The sensors of IPMI that read its keys."
   ipmi: [IPMISensor!]!
+  "The alarms that wait for its keys or worsen its health, once for each key, or those alone that stand, or that do not."
+  alarms(standing: Boolean): [AlarmPart!]!
   "Its keys, or those of them that are asked for."
   state(keys: [String!]): [StateValue!]!
 }
@@ -199,6 +207,8 @@ type Signal {
   redfish: [RedfishPlace!]!
   "The sensors of IPMI that read it."
   ipmi: [IPMISensor!]!
+  "Its limits, and the alarms that wait for them, once for each limit, or those alone that stand, or that do not."
+  alarms(standing: Boolean): [AlarmPart!]!
 }
 
 "A PCI function, as an operating system finds it with every part in and working."
@@ -303,5 +313,92 @@ type NumberPlace {
   "The name that 'machine-identity' has for the number at this resource, null for none."
   name: String
   number: HardwareNumber!
+}
+
+"""
+What the machine tells of itself while something of it is so. The words are those of the call 'alarms', and its parts are the
+keys that it waits for.
+"""
+type Alarm {
+  name: String!
+  "Whether it is on. One that is off tells nothing."
+  enabled: Boolean!
+  "Whose it is: 'platform' for one of the hardware file, 'operator' for one that was set, 'sensor' for a limit of a signal."
+  of: String!
+  "The number by which the controller tells of a limit. Null for any other alarm, and while it is taken out."
+  number: String
+  "The number of a limit in the hardware file or the capture, by which the machine itself acts, where 'number' is another now."
+  metal: String
+  "By more than how much the reading has to be back from the number of a limit. Null for any."
+  hysteresis: String
+  "Whether it is one of the platform's that an operator changed, or turned on or off, or a limit whose number was changed."
+  changed: Boolean!
+  "The limit that it waits for, with its holes, such as 'gpu{i}.temp0.upper-critical'. Null for one that waits for a key."
+  past: String
+  "The key that it waits for, with its holes, such as 'f:psu{n}.absent'. Null for one that waits for a limit."
+  key: String
+  "The value that the key has to have, null for any. It is {withheld} where it may be a secret and the token may only read."
+  is: String
+  "How long that has to last before the alarm stands, such as '30s'. Null for at once."
+  for: String
+  "The health that it gives while it stands, 'warning' or 'critical', null for none."
+  health: String
+  "What it gives the health to, with the holes of what it waits for."
+  worsens: String
+  "The names of the logs that tell of it."
+  logs: [String!]!
+  "Whether it stands by one of its parts at least."
+  stands: Boolean!
+  "The keys that it waits for, or those alone by which it stands, or does not."
+  parts(standing: Boolean): [AlarmPart!]!
+}
+
+"One key of the machine that an alarm waits for. The alarm stands by each of them by itself."
+type AlarmPart {
+  alarm: Alarm!
+  key: String!
+  "Whether the alarm stands by the key."
+  stands: Boolean!
+  "When it came to stand, by the node's clock."
+  since: String
+  "The value of the key as it came to stand, such as a reading. Null for none, and for a reader's token if it may be secret."
+  value: String
+  "When it will stand, where its cause is there and has not lasted long enough yet."
+  due: String
+  "The part or the computer that the key is of."
+  owner: Owner
+  "The part or the computer whose health the alarm worsens as it stands by the key."
+  worsens: Owner
+  "The signal whose limit the key is."
+  signal: Signal
+  "The properties of Redfish that the alarm sets while it stands by the key."
+  redfish: [AlarmPlace!]!
+  "The entries of the controllers' logs that tell that it stands by the key, or no longer does, oldest first in each log."
+  log: [AlarmEntry!]!
+}
+
+"A property of Redfish that an alarm sets while it stands. Of two that set one, that which has stood for the shorter time shows."
+type AlarmPlace {
+  "The path of the resource."
+  path: String!
+  "The place in it, as a JSON pointer."
+  pointer: String!
+  "The value that it sets, in JSON."
+  value: String!
+  part: AlarmPart!
+}
+
+"An entry of a controller's log that tells of an alarm."
+type AlarmEntry {
+  "The name of the controller."
+  controller: String!
+  "The path of the entry."
+  path: String!
+  "When it was made, by the controller's clock."
+  at: String!
+  severity: String!
+  "What it says. Null where that may have a secret and the token may only read."
+  message: String
+  part: AlarmPart!
 }
 `

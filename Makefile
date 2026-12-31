@@ -23,15 +23,19 @@ SHARD        = $(GO) run ./internal/dev/shard -go '$(GO)' $(SHARDS) -times $(TIM
 # RACEALSO, or race does not start. ingest/recorded and ingest/generate start none of their own, and
 # their tests run one at a time (generate's one goroutine only stands in for a failing test). scenario starts none either;
 # testing/roostrun races whole scenarios run at once. internal/command/e2e and nodeapi/e2e: their nodes only answer a test
-# beside them, and node, node/e2e, serve and compare race them.
-RACESKIP     = ./ingest/recorded ./ingest/generate ./scenario ./internal/command/e2e ./nodeapi/e2e
-# The packages race runs though it would not choose them. First those whose test binaries hold no go statement of the
-# module's: their tests exist for the detector, and start goroutines themselves or through AfterFunc. internal/fetch: a
-# stall seen by the clock while a body is read. view/life: every method of a surface is safe from any goroutine. view/ipmi:
-# sessions ended and counted while datagrams come. Then the e2e packages whose tests exercise concurrency themselves.
+# beside them, and node, node/e2e, serve and compare race them. The root package: what it waits for is go build and the
+# program built, which are not built for the detector. internal/roostcheck, internal/command, node/blueprint, ingest/replica,
+# operator/graph, internal/dev/gatecheck and internal/dev/gaterun: they build packages that start goroutines, and run at most a
+# machine's own loop, or a node or a scenario that answers them alone, which machine, node, node/e2e and testing/roostrun race.
+RACESKIP     = ./ingest/recorded ./ingest/generate ./scenario ./internal/command/e2e ./nodeapi/e2e . ./internal/roostcheck \
+	./internal/command ./node/blueprint ./ingest/replica ./operator/graph ./internal/dev/gatecheck ./internal/dev/gaterun
+# The packages race runs with -short. testing/clients: the tests that build the pinned bmclib or install redfishtool, which run
+# programs of their own.
+RACESHORT    = ./testing/clients
+# The packages race runs though it would not choose them: the e2e packages whose tests exercise concurrency themselves.
 # node/e2e: clients and operators at once on a node whose machine moves, resets and changes level under them.
 # controller/e2e: many clients beside log reads and clock steps, and writes queued behind one held.
-RACEALSO     = ./internal/fetch ./view/life ./view/ipmi ./node/e2e ./controller/e2e
+RACEALSO     = ./node/e2e ./controller/e2e
 # test's untagged pass: the tests the tag leaves out of the build, which -untagged-only finds. A file that only the release
 # build compiles (built !testhooks) is exercised by them alone, as scripts/release-mutants.sh proves.
 RELEASEPASS  = $(SHARD) $(PARTARG) -untagged-only testhooks $(call JSONOUT,test-plain) \
@@ -207,6 +211,7 @@ reaper:
 race:
 	$(if $(JSONDIR),mkdir -p $(JSONDIR))
 	$(SHARD) $(PARTARG) -race-needs-go $(addprefix -skip ,$(RACESKIP)) $(addprefix -also ,$(RACEALSO)) \
+		$(addprefix -short ,$(RACESHORT)) \
 		$(call JSONOUT,race) -- -tags testhooks -race -timeout 40m $(TESTFLAGS)
 
 ## fuzz: run each fuzz target, with the testhooks build tag, for FUZZTIME (default 30s); CI runs only their seed
@@ -312,16 +317,17 @@ scenarios:
 		$(if $(EMULATE),-emulate "$$TYTO_TEST_QEMU_ARM" -image "$$TYTO_TEST_BMC_IMAGE" -emulation testing/emulation \
 		-timeout $(EMUTIMEOUT) $(EMULATED))
 
-## journeys: the host journeys, which boot a guest in the virtual machine of the program TYTO_TEST_QEMU names (exit 2 where
-## it is not an executable), judged against testing/gates/host-vm.txt, then the journey scenarios on that host. The guest
-## is built from the kernel that scripts/guest-kernel.sh unpacks into KERNELDIR, and a failed fetch ends the run unjudged;
-## TYTO_TEST_RECORD=<dir> writes each run's recordings there
+## journeys: the host journeys and the guest's own boot test, which boot a guest in the virtual machine of the program
+## TYTO_TEST_QEMU names (exit 2 where it is not an executable), judged against testing/gates/host-vm.txt, where a skip fails,
+## then the journey scenarios on that host. The guest is built from the kernel that scripts/guest-kernel.sh unpacks into
+## KERNELDIR, and a failed fetch ends the run unjudged; TYTO_TEST_RECORD=<dir> writes each run's recordings there
 journeys:
 	@test -f "$$TYTO_TEST_QEMU" -a -x "$$TYTO_TEST_QEMU" || \
 		{ echo 'journeys: TYTO_TEST_QEMU must name the QEMU program'; exit 2; }
 	@scripts/quiet-host.sh journeys
 	@tmp=$$(mktemp -d '$(or $(TMPDIR),/tmp)/journeys.XXXXXX') || exit 1; trap 'rm -rf -- "$$tmp"' EXIT; rc=0; \
-	$(GUESTKERNEL) { $(GO) test -tags testhooks -count=1 -timeout 30m -json -run '^TestHost' ./node/e2e > "$$tmp/run.json" || \
+	$(GUESTKERNEL) { $(GO) test -tags testhooks -count=1 -p 1 -timeout 30m -json \
+		-run '^(TestHost.*|TestBoot)$$' ./node/e2e ./testing/guest > "$$tmp/run.json" || \
 		{ rc=1; $(GATECHECK) -failed < "$$tmp/run.json" || :; }; } || exit 2; \
 	$(GATECHECK) testing/gates/host-vm.txt < "$$tmp/run.json" || rc=1; \
 	test $$rc -eq 0 || exit $$rc; \

@@ -57,7 +57,8 @@ const (
 	whyHeld        = whyRun + " (start: power line held)"
 )
 
-// unofferedEmulated are the acts an emulated node refuses that the runner cannot stand in for.
+// unofferedEmulated are the acts that leave a scenario not applicable to an emulated node. The node refuses more by name, such
+// as a level or a pin, and a scenario with one of those fails: a list of what to run leaves it out.
 var unofferedEmulated = []string{"clock-scale"}
 
 // holdsPower is how a node's firmware is seen to hold its power line, which a test stands in for.

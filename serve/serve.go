@@ -15,9 +15,9 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 
 	"github.com/sineferro/libhootl/cli/exitcode"
+	process "github.com/sineferro/libhootl/cli/program"
 	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/libhootl/files/secret"
 	"github.com/sineferro/roost/format/roostdir"
@@ -83,6 +83,8 @@ var Flags = []config.Flag{
 		"from --deployment-id: the certificates and signed measurements of the parts a platform measures are re-signed " +
 		"under it; the operator API gives its root"},
 	{Name: "inventory", Help: "the file to write each node's record to"},
+	{Name: "alarms", Default: "on", Help: "on, or off to start every alarm of a modelled node's machine turned off, which " +
+		"tells nothing until the operator API turns it on"},
 	{Name: "graphql", Default: "true", Type: "bool", Bare: "true", Help: "have the operator API of a modelled node answer " +
 		"questions in GraphQL, each of which takes some memory while it is answered"},
 	{Name: "replay-writes", Default: "refuse", Help: "what a write does: refuse, as the family refuses it, or pin, " +
@@ -173,6 +175,7 @@ func Main(ctx context.Context, env Env, set map[string]string) error {
 	if env.Clock == nil {
 		env.Clock = clock.Real()
 	}
+	process.OutliveReaders() // a node ends when it is told to, not when the program that its log is piped to ends
 	return serve(ctx, env, set)
 }
 
@@ -217,7 +220,7 @@ func serve(ctx context.Context, env Env, set map[string]string) error {
 	cfg.Level = admission.LevelOf(r, req)
 	// Before a node runs a host, whose process a signal that ended this one would leave running where the system does not
 	// end a child with its parent.
-	ctx, stop := signal.NotifyContext(ctx, ending()...)
+	ctx, stop := signal.NotifyContext(ctx, exit.Signals()...)
 	defer stop()
 	if many.endWithStdin {
 		var end context.CancelFunc
@@ -271,16 +274,6 @@ func serve(ctx context.Context, env Env, set map[string]string) error {
 		return err
 	}
 	return node.ServeAll(ctx, nodes)
-}
-
-// ending are the signals that end a run in order. A hangup is none where the run was started to outlast its terminal, as
-// nohup starts it: asking for the signal would undo that. SIGQUIT is left to Go, which dumps the goroutines.
-func ending() []os.Signal {
-	sigs := []os.Signal{os.Interrupt, syscall.SIGTERM}
-	if !signal.Ignored(syscall.SIGHUP) {
-		sigs = append(sigs, syscall.SIGHUP)
-	}
-	return sigs
 }
 
 // announce tells each node's addresses and then the drawn token, if there is one: on standard output alone, so that no
@@ -497,6 +490,11 @@ func nodeSettings(env Env, eff config.Effective) (cfg node.Config, many replicaS
 	if cfg.GraphQL, err = strconv.ParseBool(eff["graphql"].Val); err != nil {
 		return bad("--graphql is true or false")
 	}
+	alarms := eff["alarms"].Val
+	if alarms != "on" && alarms != "off" {
+		return bad("--alarms is on or off")
+	}
+	cfg.AlarmsOff = alarms == "off"
 	if writes := eff["replay-writes"].Val; writes != "refuse" && writes != "pin" {
 		return bad("--replay-writes is refuse or pin")
 	}

@@ -155,8 +155,11 @@ func TestEventLog(t *testing.T) {
 		})
 		t.Run("a reading that the machine starts at appends none, and one it comes to later does", func(t *testing.T) {
 			r := logged(t, machines.Replace("platforms/uplevels/hardware.yaml", "wiring:\n",
-				"signals:\n  board.temp0: {from: \"95\", input: true}\nwiring:\n"),
-				stated("          note: {", "          hot: {on: [{key: \"q:board.temp0\", to: \"95\"}], "+
+				"signals:\n  board.temp0: {from: \"95\", input: true}\n"+
+					"limits:\n  hot: {of: board.temp0, from: invented, upper-critical: 95}\nwiring:\n"),
+				machines.Replace("platforms/uplevels/hardware.yaml", "alarms:\n", "alarms:\n"+
+					"  hot: {when: {past: board.temp0.upper-critical}, log: [{in: sel, entry: hot}]}\n"),
+				stated("          note: {", "          hot: {"+
 					"entryType: Event, severity: Critical, message: Board hot}\n          note: {"))
 			reads := func(value string) {
 				t.Helper()

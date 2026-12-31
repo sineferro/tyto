@@ -136,12 +136,13 @@ func (a Baseline) do(m *Core, tx *txn, _ Source) Result {
 	return Result{}
 }
 
-// Compared is the machine at one instant, as View is, beside the baseline that it had then.
+// Compared is the machine at one instant, as View is, beside the baseline that it had then and what was scheduled.
 type Compared struct {
 	Instant
 	m     *Core
 	view  *view
 	first *baseline
+	due   []pending
 }
 
 // Compared is the machine now.
@@ -150,8 +151,11 @@ func (m *Core) Compared() Compared {
 	m.pub.mu.Lock() // so that no baseline is beside the state before it, or after it
 	defer m.pub.mu.Unlock()
 	v := m.pub.cur.Load()
-	return Compared{stamped{v, now}, m, v, m.pub.first.Load()}
+	return Compared{stamped{v, now}, m, v, m.pub.first.Load(), m.pub.due}
 }
+
+// Crosses is what the signal of k would tell of what crosses the edge of the machine, "" where it has power or tells none.
+func (c Compared) Crosses(k statekey.Key) string { return c.view.crosses[k] }
 
 // State is every key that the machine held, in order.
 func (c Compared) State() []Change { return c.view.state() }

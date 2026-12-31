@@ -1,0 +1,50 @@
+apiVersion: roost/v1
+kind: ControllerSet
+captures: [{machine: limits}]
+capabilities:
+  reset: {acts: {"On": on, ForceOff: off, ForceRestart: restart, PowerCycle: dc-cycle}}
+  event-log:
+    logs:
+      # DMTF's messages stand in for the words of a firmware, and the sensors' events are the SEL's.
+      events: {service: /redfish/v1/Systems/1/LogServices/Events, capacity: 32, full: wrap}
+      # A log in the words of an invented firmware, with no message ids.
+      own:
+        service: /redfish/v1/Managers/1/LogServices/Own
+        capacity: 32
+        full: wrap
+        entries:
+          hot:
+            entryType: Event
+            severity: Critical
+            message: "GPU{i} is too hot. Reading={value:6} Threshold={limit:6}."
+            origin: /redfish/v1/Systems/1/Processors/GPU{i}
+          cool:
+            entryType: Event
+            severity: OK
+            message: "GPU{i} is cool again. Reading={value:6} Threshold={limit:6}."
+  event-service: {subscriptions: 2, streams: 1, timeout: 5s}
+ipmi:
+  sel: {log: events}
+  # The thresholds and the hysteresis are those of the hardware's limits, and a client may set the first sensor's.
+  sdr:
+    - id: 1
+      full: {owner: 0x20, number: 0x30, entity: {id: 11, instance: 1}, type: 1, eventType: 1, units: {base: 1}, m: 5,
+        resultExponent: -1, assertionMask: 0x0a00, deassertionMask: 0x6a00, readingMask: 0x3030, maximum: 255,
+        capabilities: {thresholdAccess: 2, hysteresisSupport: 2}, idString: GPU1 Temp}
+      reading: {source: "q:gpu1.temp0"}
+    - id: 2
+      full: {owner: 0x20, number: 0x31, entity: {id: 11, instance: 2}, type: 1, eventType: 1, units: {base: 1}, m: 5,
+        resultExponent: -1, assertionMask: 0x0a00, deassertionMask: 0x6a00, readingMask: 0x30, maximum: 255,
+        capabilities: {thresholdAccess: 1, hysteresisSupport: 1}, idString: GPU2 Temp}
+      reading: {source: "q:gpu2.temp0"}
+stated:
+  - {at: "/redfish/v1/Systems/1#/PowerState", source: host.power}
+  - {at: "/redfish/v1/Systems/1#/Status/Health", source: host.health}
+  - {at: "/redfish/v1/Systems/1#/Status/HealthRollup", source: host.health-rollup}
+  - {at: "/redfish/v1/Systems/1/Processors/GPU1#/Status/Health", source: gpu1.health}
+  - {at: "/redfish/v1/Systems/1/Processors/GPU2#/Status/Health", source: gpu2.health}
+  - {at: "/redfish/v1/Chassis/1/Sensors/GPU{i}_Temp#/Reading", source: "q:gpu{i}.temp0"}
+  - {at: "/redfish/v1/Chassis/1/Sensors/GPU{i}_Temp#/Status/Health", source: "l:gpu{i}.temp0"}
+  - {at: "/redfish/v1/Chassis/1/Sensors/GPU{i}_Temp#/Thresholds/UpperCritical/Reading", source: "q:gpu{i}.temp0.upper-critical"}
+  - {at: "/redfish/v1/Chassis/1/Sensors/GPU{i}_Temp#/Thresholds/UpperFatal/Reading", source: "q:gpu{i}.temp0.upper-fatal"}
+  - {at: "/redfish/v1/Chassis/1/Sensors/GPU{i}_Power#/Reading", source: "q:gpu{i}.power"}

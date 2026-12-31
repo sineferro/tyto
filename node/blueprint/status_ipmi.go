@@ -4,6 +4,7 @@ package blueprint
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/operator"
 )
@@ -136,6 +138,7 @@ func (mo *Model) selRows(ctl *controller.Sim) []operator.Sourced {
 	}
 	out := []operator.Sourced{row("event log", set.SEL.Log, profile.Manual)}
 	names, captured := ctl.Unrecorded()
+	names = append(names, mo.unrecordedAlarms(set.SEL.Log)...)
 	if len(names) > 0 {
 		out = append(out, row("event log entries without a record", strings.Join(names, ", "), profile.Manual))
 	}
@@ -226,6 +229,37 @@ func deviceRows(devices []platform.Device, set *platform.IPMI) []profile.Sourced
 		if l.ids != nil {
 			out = append(out, profile.Sourced{Name: "IPMI " + l.name, Value: "of " + l.of + " " + strings.Join(l.ids, ", "),
 				From: profile.Manual})
+		}
+	}
+	return out
+}
+
+// unrecordedAlarms are the alarms that a message of DMTF tells of in the log of a name and that no record of IPMI holds, as the
+// platform gives no sensor that they are of. One that has a record for some of its keys says for how many it has none.
+func (mo *Model) unrecordedAlarms(log string) []string {
+	var out []string
+	hw := &mo.pl.Hardware
+	logs := hw.Teller(&mo.pl.Sets[string(answerer.BMC)].ControllerSet)
+	for _, name := range slices.Sorted(maps.Keys(hw.Alarms)) {
+		a := hw.Alarms[name]
+		if !slices.ContainsFunc(a.Log, func(l platform.AlarmLog) bool { return l.In == log && l.StandsIn() }) {
+			continue
+		}
+		causes := hw.Causes(a)
+		without := len(slices.DeleteFunc(slices.Clone(causes), func(k statekey.Key) bool {
+			c := platform.LogChange{Key: k}
+			if a.OfLimit() {
+				v, _ := mo.Machine.View().Value(statekey.LimitNumber(k.Owner(), k.Name()))
+				c.Text, c.Limit = v.Text, v.Text
+			}
+			e, told := logs.Told(a, platform.AlarmLog{In: log}, c)
+			return !told || e.Event != nil
+		}))
+		switch {
+		case without == len(causes) && without > 0:
+			out = append(out, "alarm "+name)
+		case without > 0:
+			out = append(out, fmt.Sprintf("alarm %s for %d of its %d keys", name, without, len(causes)))
 		}
 	}
 	return out

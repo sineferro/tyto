@@ -396,7 +396,7 @@ func TestModelPins(t *testing.T) {
 	bmc := string(answerer.BMC)
 	t.Run("T-MODEL-290", func(t *testing.T) {
 		machines.Each(t, []string{machines.Platform, "sensors"}, func(t *testing.T, m *machines.M) {
-			sensor, signal := m.Sensor(t, m.PlatformAt(t, m.Bundles(t)[0]))
+			sensor, signal := nodetest.SensorOf(t, m)
 			r := firstModelled(t, m)
 			operated(t, r.n, "hold", holding(signal, heldReading))
 			if code := pinAt(t, r.n, "set", pinJSON(bmc, sensor, "/Reading", "", "", pinnedReading)); code != 204 {

@@ -99,7 +99,7 @@ func TestGuardWords(t *testing.T) {
 	t.Run("a guard names a word of the mirrored key's vocabulary", func(t *testing.T) {
 		for _, text := range []string{"mirror(psu1.power) == on", "mirror(psu1.power) != powering-off",
 			"mirror(node.power) == main", "mirror(host.boot-enabled) == continuous",
-			"mirror(host.boot-progress) == AnyWordAtAll", "mirror(q:psu1.out) == 12"} {
+			"mirror(host.boot-progress) == AnyWordAtAll", "mirror(q:psu1.serial) == 12"} {
 			tryNew(t, text, cfg(text), true)
 		}
 	})

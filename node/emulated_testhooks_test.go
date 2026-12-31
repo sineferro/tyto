@@ -5,6 +5,9 @@
 package node
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -12,7 +15,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -143,6 +148,39 @@ func TestEmulatedStart(t *testing.T) {
 				if got := strings.Contains(cfg.Log.String(), "not listed"); got != warns {
 					t.Errorf("an image listed = %t: the log %q warns = %t, want %t", listed, cfg.Log.String(), got, warns)
 				}
+			}
+		})
+		t.Run("the status tells what the controller runs, and nothing of a simulated one", func(t *testing.T) {
+			told := func(e *emuNode) map[string]any {
+				_, body := nodetest.AdminSend(t, e.n, "GET", "/admin/v1/status", "")
+				var status map[string]any
+				testkit.Must(t, json.Unmarshal([]byte(body), &status))
+				return status
+			}
+			cfg, p := emuRig(t, true)
+			sum := sha256.Sum256(emutest.Image())
+			want := []any{map[string]any{"controller": "bmc", "image": hex.EncodeToString(sum[:]), "level": "L1",
+				"emulator": "11.2.0"}}
+			if got := told(emuServed(t, cfg, p))["emulated"]; !reflect.DeepEqual(got, want) {
+				t.Errorf("a node with an emulated BMC tells %v, want %v", got, want)
+			}
+			cfg, p = hmcRig(t, true)
+			p.Configure(p.Path, qemutest.Conf{Package: "mine-7"})
+			e, _ := hmcUp(t, cfg, p, 2)
+			got, _ := told(e)["emulated"].([]any)
+			var of []string
+			for _, x := range got {
+				of = append(of, fmt.Sprint(x.(map[string]any)["controller"], " ", x.(map[string]any)["emulator"]))
+			}
+			if !slices.Equal(of, []string{"bmc 11.2.0 (mine-7)", "hmc 11.2.0 (mine-7)"}) {
+				t.Errorf("a node with both emulated tells of %q", of)
+			}
+			simulated := levelRig(t, "levels")
+			n, err := simulated.New(t, clock.NewDriven(epoch))
+			testkit.Must(t, err)
+			nodetest.Serving(t, n)
+			if got, there := told(&emuNode{n: n})["emulated"]; there {
+				t.Errorf("a node with none tells %v", got)
 			}
 		})
 		t.Run("a bind that fails closes the controller, whose directory is then free", func(t *testing.T) {

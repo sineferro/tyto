@@ -1311,3 +1311,66 @@ func forAccounts(t *testing.T, check func(f family, w *wrig, p policy)) {
 		check(f, acctRig(t, f, acctTree(acctMap, acctRoles, policies[i])), policies[i])
 	}
 }
+
+// An account is tagged by what it reads as where the captured accounts are, and where none is captured. Its tag is never the
+// captured one, which is of another body, and the body repeats it where the captured body or the family does.
+func TestAccountTag(t *testing.T) {
+	const kept = `"c1"`
+	for _, c := range []struct {
+		name      string
+		tag, body string // of the account captured
+		none      bool   // no account is captured
+		rule      profile.ETag
+		want      string // of the tag, "" for none
+		inBody    bool
+	}{
+		{name: "none captured", none: true, want: `^"[0-9a-f]{32}"$`},
+		{name: "captured with no tag"},
+		{name: "captured with one", tag: kept, want: `^"[0-9a-f]{32}"$`},
+		{name: "captured with one in its body too", tag: kept, body: `,"@odata.etag":"\"c1\""`, want: `^"[0-9a-f]{32}"$`,
+			inBody: true},
+		{name: "by the family's rule", tag: kept, rule: profile.ETag{Digits: 10, Upper: true, InBody: profile.AsHeader},
+			want: `^"[0-9A-F]{10}"$`, inBody: true},
+		{name: "of a family that keeps its tags", tag: kept, rule: profile.ETag{Kept: true}, want: `^"[0-9a-f]{32}"$`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			tree := acctTree(acctMap, acctRoles, policyA)
+			if !c.none {
+				tree = withAccount(tree, c.tag, c.body)
+			}
+			ss := sessionsFrom([]byte("seed-tag"), configured, families[0].rules)
+			w := writeRigOn(t, families[0], tree, controller.WithSessions(ss),
+				controller.WithBinding(controller.Binding{ETag: func(string) profile.ETag { return c.rule }}))
+			got := w.read(acctsPath + "/2")
+			tag := valueOf(got, "ETag")
+			if c.want == "" && tag != "" || c.want != "" && !regexp.MustCompile(c.want).MatchString(tag) {
+				t.Errorf("the account is tagged %q, want %q", tag, c.want)
+			}
+			if body, ok := valueAt(t, got, "/@odata.etag"); ok != c.inBody || ok && body != strconv.Quote(tag) {
+				t.Errorf("the body holds the tag %s (%v), want that of the head: %v", body, ok, c.inBody)
+			}
+		})
+	}
+	t.Run("a create answers with the tag that a read gives", func(t *testing.T) {
+		w := acctRig(t, families[0], acctTree(acctMap, acctRoles, policyA))
+		made := w.enrol(admin, "maker-h", "pw-h-02468", "Operator")
+		if tag := valueOf(made, "ETag"); tag == "" || tag != valueOf(w.read(valueOf(made, "Location")), "ETag") {
+			t.Errorf("the create is tagged %q, want the tag of the account", tag)
+		}
+	})
+}
+
+// A PATCH of an account under a tag that it had is refused, as one of any resource is, where the family has a form for it.
+func TestAccountPrecondition(t *testing.T) {
+	for _, f := range families {
+		w := writeRigOn(t, f, acctTree(acctMap, acctRoles, policyA), controller.WithSessions(
+			sessionsFrom([]byte("seed-accounts-"+f.name), configured, f.rules)), preconditioned(t, stale))
+		at := w.enrolled("maker-h", "pw-h-02468", "Operator")
+		under := func(tag string) controller.Answer {
+			return w.write("PATCH", at, `{"Password":"pw-h-13579"}`, basicFor(admin), wire.Header{Name: "If-Match", Value: tag})
+		}
+		w.wantRefusal("a password under another tag", under(`"t0"`), stale)
+		w.wantLogsIn("after the refusal", "maker-h", "pw-h-02468")
+		w.wantDone("a password under the account's tag", under(valueOf(w.read(at), "ETag")))
+	}
+}

@@ -42,20 +42,14 @@ func (a Feed) do(m *Core, tx *txn, _ Source) Result {
 	case !a.On:
 		tx.lostFeeds = nil
 		tx.put(statekey.UnitPower, statekey.ACOff)
+		m.forgetVolatile(tx)
 		m.undergo(tx, "", lost...)
 		m.interrupt(tx, m.pl.parts)
-		tx.sched = nil
+		tx.sched = slices.DeleteFunc(tx.sched, func(p pending) bool { return p.Event != evAlarm })
 		tx.unread = slices.Collect(maps.Keys(m.hw.Computers))
 		m.fanOut(tx, "", "ac-loss")
-		for _, k := range m.pl.regions[:len(m.pl.regions)-1] {
-			if _, ok := m.pl.boots[k]; ok {
-				m.progress(tx, k.Owner(), statekey.BootNone, tx.at)
-			} else {
-				tx.put(k, statekey.PowerOff)
-				tx.clear(statekey.Region(k.Owner(), statekey.Halted))
-			}
-		}
-		// The loop above takes the power of a computer whose chart does not take the loss too.
+		m.dead(tx, m.pl.regions[:len(m.pl.regions)-1])
+		// That takes the power of a computer whose chart does not take the loss too.
 		for id := range m.hw.Computers {
 			m.told(tx, id, backend.Kill)
 		}
@@ -71,6 +65,56 @@ func (a Feed) do(m *Core, tx *txn, _ Source) Result {
 		m.supply(tx, m.pl.parts)
 	}
 	return Result{}
+}
+
+// dead takes the power of regions, whatever the charts of their parts take, as the machine has no AC.
+func (m *Core) dead(tx *txn, regions []statekey.Key) {
+	for _, k := range regions {
+		if _, ok := m.pl.boots[k]; ok {
+			m.progress(tx, k.Owner(), statekey.BootNone, tx.at)
+			continue
+		}
+		if _, computer := m.hw.Computers[k.Owner()]; computer && tx.text(k) != statekey.PowerOff {
+			m.cut(tx, k.Owner())
+			m.countReset(tx, k.Owner())
+		}
+		tx.put(k, statekey.PowerOff)
+		tx.clear(statekey.Region(k.Owner(), statekey.Halted))
+	}
+}
+
+// others are the computers but one, sorted.
+func (m *Core) others(computer string) []string {
+	return slices.DeleteFunc(slices.Sorted(maps.Keys(m.hw.Computers)), func(id string) bool { return id == computer })
+}
+
+// takeDown takes the AC from the computers but one, which cycles it, and from what is charted below them, as the loss of the last
+// feed does.
+func (m *Core) takeDown(tx *txn, computer string) {
+	for _, id := range m.others(computer) {
+		tx.quiet(id)
+		tx.unread = append(tx.unread, id)
+		m.deliver(tx, id, "ac-loss")
+		parts := append(m.below(nil, id), id)
+		m.dead(tx, slices.DeleteFunc(slices.Clone(m.pl.regions), func(k statekey.Key) bool {
+			return !slices.Contains(parts, k.Owner())
+		}))
+		m.told(tx, id, backend.Kill)
+	}
+}
+
+// bringBack has the AC that computer's cycle took be back for the others: each stays off unless its chart starts it then.
+func (m *Core) bringBack(tx *txn, computer string) {
+	for _, id := range m.others(computer) {
+		m.deliver(tx, id, "ac-restore")
+	}
+}
+
+// noAC says whether computer has no AC: the machine has lost it, or another computer's cycle has it away for now.
+func (m *Core) noAC(tx *txn, computer string) bool {
+	return tx.text(statekey.UnitPower) == statekey.ACOff || slices.ContainsFunc(tx.sched, func(p pending) bool {
+		return p.Event == string(ACCycle) && p.Target != computer
+	})
 }
 
 // feeds are the external feeds of the hardware, sorted.
@@ -105,6 +149,10 @@ func (m *Core) unfed(lost []string, part string) bool {
 	fed = func(part string) bool {
 		if part == "" || seen[part] {
 			return part == ""
+		}
+		if slices.Contains(lost, part) { // it sits in one that gives nothing
+			cut = true
+			return false
 		}
 		seen[part] = true
 		sourced := false
@@ -225,6 +273,10 @@ const (
 )
 
 // Reset is a reset of one class to a computer, or to a controller for its own reset.
+//
+// An AC cycle takes the AC of the whole machine and returns it, at once or after the time that the class has for the computer.
+// That one is on again if it was on. Every other computer goes down as at the loss of the last [Feed], and each that was on
+// counts it; it is refused what needs AC meanwhile, and stays off as AC returns unless its chart starts it then.
 type Reset struct {
 	Target string
 	Class  ResetClass
@@ -336,10 +388,12 @@ func (m *Core) power(tx *txn, now time.Time, a Power, physical bool) Result {
 	case op == Off && is == statekey.PowerOff:
 		if under != "" { // a cycle, which has it off for now
 			tx.quiet(a.Computer)
-			m.follow(tx)
 			if under == string(ACCycle) { // AC is back, and the computer stays off
+				m.mains(tx, backend.Lit)
 				m.realiseChoices(tx, m.pl.parts, under)
+				m.bringBack(tx, a.Computer)
 			}
+			m.follow(tx)
 		}
 		return Result{}
 	}
@@ -353,7 +407,7 @@ func (m *Core) power(tx *txn, now time.Time, a Power, physical bool) Result {
 	if !tx.forced && !m.allows(tx, a.Computer, ev) {
 		return refuse(physical, a.Computer+"."+ev)
 	}
-	if op == On && tx.text(statekey.UnitPower) == statekey.ACOff {
+	if op == On && m.noAC(tx, a.Computer) {
 		return refuse(physical, "ac-off")
 	}
 	if c := m.constrained(tx, ev); c != "" {
@@ -389,7 +443,9 @@ func (m *Core) turn(tx *txn, now time.Time, computer, ev string) {
 // cycle leaves a computer that is off so, or turns it on where the hardware says that it does, which a second one then asks for
 // again. One that is forced passes the guard of that power-on as it does its own; one that can be skipped is for its own alone.
 // An AC cycle takes and returns the feeds that the machine has: one that is lost stays so, and what has no power without it goes
-// through nothing.
+// through nothing. The computers of a machine have one AC, so it takes the others down too, as the loss of the last feed does:
+// each that was on counts the loss, none has AC until the cycle ends, and then each stays off unless its chart starts it as AC
+// comes back.
 func (m *Core) reset(tx *txn, now time.Time, a Reset, physical bool) Result {
 	key, ev := statekey.Region(a.Target, statekey.PowerRegion), string(a.Class)
 	on := tx.text(key) == statekey.PowerOn
@@ -413,7 +469,7 @@ func (m *Core) reset(tx *txn, now time.Time, a Reset, physical bool) Result {
 	switch {
 	case !on && !wakes && a.Class != ACCycle:
 		return Result{Constraint: statekey.PowerOff}
-	case tx.text(statekey.UnitPower) == statekey.ACOff:
+	case m.noAC(tx, a.Target):
 		return refuse(physical, "ac-off")
 	case kept && !a.Skips:
 		return refused(a.Target + "." + ev)
@@ -428,14 +484,13 @@ func (m *Core) reset(tx *txn, now time.Time, a Reset, physical bool) Result {
 	if kept { // nothing else does: an answer with an outcome has the machine keep nothing of tx
 		return Result{Outcome: Applied, Constraint: Skipped}
 	}
-	m.resetting(tx, a)
+	m.resetting(tx, a, on)
 	switch d := m.delays[a.Target].Resets[a.Class]; {
 	case !on:
-		if a.Class == ACCycle {
-			m.mains(tx, backend.Lit)
-		}
-		m.follow(tx)
+		m.mains(tx, backend.Lit) // no other class goes on for a computer that is off
 		m.realiseChoices(tx, m.pl.parts, ev)
+		m.bringBack(tx, a.Target)
+		m.follow(tx)
 	case d > 0:
 		// No BIOS waits through a reset that takes time: the POST after it waits anew.
 		tx.cancel(a.Target, evAsk)
@@ -447,8 +502,8 @@ func (m *Core) reset(tx *txn, now time.Time, a Reset, physical bool) Result {
 }
 
 // resetting is what a reset does to a computer and its parts as it begins, whoever began it. The choices of the parts go through
-// it as it ends.
-func (m *Core) resetting(tx *txn, a Reset) {
+// it as it ends. It is no reset of a computer that stays off, on being false: an AC cycle is one of its parts alone.
+func (m *Core) resetting(tx *txn, a Reset, on bool) {
 	ev := string(a.Class)
 	if a.Class == ACCycle {
 		m.undergo(tx, "", append(slices.Clone(lost), "ac-restore", string(ACCycle))...)
@@ -459,9 +514,13 @@ func (m *Core) resetting(tx *txn, a Reset) {
 		m.fanOut(tx, a.Target, "power-off")
 	}
 	m.effect(tx, a.Target, ev)
+	if on {
+		m.countReset(tx, a.Target)
+	}
 	m.fanOut(tx, a.Target, ev)
 	reached := m.reach(a.Target, ev)
 	if a.Class == ACCycle {
+		m.takeDown(tx, a.Target)
 		m.mains(tx, backend.Dark)
 		m.interrupt(tx, reached)
 	}
@@ -514,6 +573,9 @@ func (m *Core) end(tx *txn, at time.Time, computer, ev string) {
 		m.realiseChoices(tx, m.reach(computer, ev), as)
 		m.fanOut(tx, computer, "power-on")
 		m.starts(tx, at, computer, backend.Start)
+		if ev == string(ACCycle) {
+			m.bringBack(tx, computer)
+		}
 	}
 	m.follow(tx)
 }

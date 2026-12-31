@@ -1,0 +1,202 @@
+# Two GPUs with a sensor of temperature each and limits to them, whose passing the logs tell. Every value is synthetic.
+apiVersion: roost/v1
+kind: Machine
+family: limited
+platformId: limits
+platform: limits
+styles:
+  bmc:
+    etag: {digits: 16, quoted: true}
+    contentType: application/json
+    headers:
+      - [Content-Type, "${type}"]
+      - [Content-Length, "${length}"]
+      - [ETag, "${etag}"]
+      - [Allow, "${allow}"]
+      - [OData-Version, "4.0"]
+      - [Date, "${date}"]
+errors:
+  empty: {headers: [[Content-Length, "${length}"], [Date, "${date}"]]}
+answers:
+  missing: [{under: "", form: empty}]
+resources:
+  - path: /redfish/v1
+    style: bmc
+    allow: GET
+    build: ServiceRoot
+    version: v1_22_0
+    body:
+      Id: RootService
+      Name: Root Service
+      Systems: {"@odata.id": /redfish/v1/Systems}
+      Chassis: {"@odata.id": /redfish/v1/Chassis}
+      Managers: {"@odata.id": /redfish/v1/Managers}
+      EventService: {"@odata.id": /redfish/v1/EventService}
+      Links: {Sessions: {"@odata.id": /redfish/v1/SessionService/Sessions}}
+  - path: /redfish/v1/SessionService/Sessions
+    style: bmc
+    allow: GET, POST
+    collection: {type: SessionCollection, name: Sessions}
+  - path: /redfish/v1/EventService
+    style: bmc
+    allow: GET
+    build: EventService
+    version: v1_12_0
+    body:
+      Name: Event Service
+      ServiceEnabled: true
+      DeliveryRetryAttempts: 3
+      DeliveryRetryIntervalSeconds: 60
+      ServerSentEventUri: /redfish/v1/EventService/SSE
+      Subscriptions: {"@odata.id": /redfish/v1/EventService/Subscriptions}
+  - path: /redfish/v1/EventService/Subscriptions
+    style: bmc
+    allow: GET, POST
+    collection: {type: EventDestinationCollection, name: Subscriptions, members: []}
+  - path: /redfish/v1/Systems
+    style: bmc
+    allow: GET
+    collection: {type: ComputerSystemCollection, name: Systems, members: [/redfish/v1/Systems/1]}
+  - path: /redfish/v1/Systems/1
+    style: bmc
+    allow: GET
+    build: ComputerSystem
+    version: v1_29_0
+    body:
+      Name: System
+      PowerState: "On"
+      Status: {State: Enabled, Health: OK, HealthRollup: OK}
+      Processors: {"@odata.id": /redfish/v1/Systems/1/Processors}
+      LogServices: {"@odata.id": /redfish/v1/Systems/1/LogServices}
+      Actions: {"#ComputerSystem.Reset": {target: /redfish/v1/Systems/1/Actions/ComputerSystem.Reset,
+        "ResetType@Redfish.AllowableValues": ["On", ForceOff, ForceRestart, PowerCycle]}}
+  - path: /redfish/v1/Systems/1/Processors
+    style: bmc
+    allow: GET
+    collection: {type: ProcessorCollection, name: Processors, members: [/redfish/v1/Systems/1/Processors/GPU1, /redfish/v1/Systems/1/Processors/GPU2]}
+  - path: /redfish/v1/Systems/1/Processors/GPU1
+    style: bmc
+    allow: GET
+    build: Processor
+    version: v1_20_0
+    body:
+      Name: GPU 1
+      ProcessorType: GPU
+      Status: {State: Enabled, Health: OK}
+  - path: /redfish/v1/Systems/1/Processors/GPU2
+    style: bmc
+    allow: GET
+    build: Processor
+    version: v1_20_0
+    body:
+      Name: GPU 2
+      ProcessorType: GPU
+      Status: {State: Enabled, Health: OK}
+  - path: /redfish/v1/Systems/1/LogServices
+    style: bmc
+    allow: GET
+    collection: {type: LogServiceCollection, name: Logs, members: [/redfish/v1/Systems/1/LogServices/Events]}
+  - path: /redfish/v1/Systems/1/LogServices/Events
+    style: bmc
+    allow: GET
+    build: LogService
+    version: v1_9_0
+    body:
+      Name: Events
+      Entries: {"@odata.id": /redfish/v1/Systems/1/LogServices/Events/Entries}
+  - path: /redfish/v1/Systems/1/LogServices/Events/Entries
+    style: bmc
+    allow: GET
+    collection: {type: LogEntryCollection, name: Entries, members: []}
+  - path: /redfish/v1/Managers
+    style: bmc
+    allow: GET
+    collection: {type: ManagerCollection, name: Managers, members: [/redfish/v1/Managers/1]}
+  - path: /redfish/v1/Managers/1
+    style: bmc
+    allow: GET
+    build: Manager
+    version: v1_25_0
+    body:
+      Name: Manager
+      LogServices: {"@odata.id": /redfish/v1/Managers/1/LogServices}
+  - path: /redfish/v1/Managers/1/LogServices
+    style: bmc
+    allow: GET
+    collection: {type: LogServiceCollection, name: Logs, members: [/redfish/v1/Managers/1/LogServices/Own]}
+  - path: /redfish/v1/Managers/1/LogServices/Own
+    style: bmc
+    allow: GET
+    build: LogService
+    version: v1_9_0
+    body:
+      Name: Own
+      Entries: {"@odata.id": /redfish/v1/Managers/1/LogServices/Own/Entries}
+  - path: /redfish/v1/Managers/1/LogServices/Own/Entries
+    style: bmc
+    allow: GET
+    collection: {type: LogEntryCollection, name: Entries, members: []}
+  - path: /redfish/v1/Chassis
+    style: bmc
+    allow: GET
+    collection: {type: ChassisCollection, name: Chassis, members: [/redfish/v1/Chassis/1]}
+  - path: /redfish/v1/Chassis/1
+    style: bmc
+    allow: GET
+    build: Chassis
+    version: v1_29_0
+    body:
+      Name: Chassis
+      ChassisType: RackMount
+      Sensors: {"@odata.id": /redfish/v1/Chassis/1/Sensors}
+  - path: /redfish/v1/Chassis/1/Sensors
+    style: bmc
+    allow: GET
+    collection: {type: SensorCollection, name: Sensors, members: [/redfish/v1/Chassis/1/Sensors/GPU1_Temp, /redfish/v1/Chassis/1/Sensors/GPU1_Power, /redfish/v1/Chassis/1/Sensors/GPU2_Temp, /redfish/v1/Chassis/1/Sensors/GPU2_Power]}
+  - path: /redfish/v1/Chassis/1/Sensors/GPU1_Temp
+    style: bmc
+    allow: GET, PATCH
+    build: Sensor
+    version: v1_12_0
+    body:
+      Name: GPU1 Temp
+      ReadingType: Temperature
+      ReadingUnits: Cel
+      Reading: 60.5
+      Thresholds: {UpperCritical: {Reading: 90, HysteresisReading: -3}, UpperFatal: {Reading: 105}}
+      Status: {State: Enabled, Health: OK}
+      Actions: {"#Sensor.ResetThresholdsToDefaults": {target: /redfish/v1/Chassis/1/Sensors/GPU1_Temp/Actions/Sensor.ResetThresholdsToDefaults}}
+  - path: /redfish/v1/Chassis/1/Sensors/GPU1_Power
+    style: bmc
+    allow: GET
+    build: Sensor
+    version: v1_12_0
+    body:
+      Name: GPU1 Power
+      ReadingType: Power
+      ReadingUnits: W
+      Reading: 700
+      Status: {State: Enabled, Health: OK}
+  - path: /redfish/v1/Chassis/1/Sensors/GPU2_Temp
+    style: bmc
+    allow: GET
+    build: Sensor
+    version: v1_12_0
+    body:
+      Name: GPU2 Temp
+      ReadingType: Temperature
+      ReadingUnits: Cel
+      Reading: 61.0
+      Thresholds: {UpperCritical: {Reading: 90}, UpperFatal: {Reading: 105}}
+      Status: {State: Enabled, Health: OK}
+  - path: /redfish/v1/Chassis/1/Sensors/GPU2_Power
+    style: bmc
+    allow: GET
+    build: Sensor
+    version: v1_12_0
+    body:
+      Name: GPU2 Power
+      ReadingType: Power
+      ReadingUnits: W
+      Reading: 700
+      Status: {State: Enabled, Health: OK}

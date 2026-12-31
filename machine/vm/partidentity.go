@@ -48,9 +48,9 @@ const (
 	maxSaidHead  = 8 << 10
 )
 
-// answering is the time that the programs of slots have to take an identity, which also ends with the VM and with p, if any.
-func (v *VM) answering(p *proc) (context.Context, func()) {
-	ctx, cancel := clock.WithTimeout(v.base, v.cfg.Clock, v.lim.control)
+// answering is the time that the programs of slots have to take an identity, which also ends with under and with p, if any.
+func (v *VM) answering(under context.Context, p *proc) (context.Context, func()) {
+	ctx, cancel := clock.WithTimeout(under, v.cfg.Clock, v.lim.control)
 	if p != nil {
 		v.goroutine(func() {
 			select {
@@ -66,8 +66,8 @@ func (v *VM) answering(p *proc) (context.Context, func()) {
 // introduceAll has the program of each slot of fits that has a control socket told which part its device is, before a process
 // that connects to them starts. The slots of a part whose program does not take that, or of which one has none to connect to, are
 // taken out of with and keep the word for it: the host starts without the devices, which come as those of a part that is back do.
-func (v *VM) introduceAll(fits []*fitting, with Slots) {
-	ctx, done := v.answering(nil)
+func (v *VM) introduceAll(under context.Context, fits []*fitting, with Slots) {
+	ctx, done := v.answering(under, nil)
 	defer done()
 	v.naming.Lock()
 	defer v.naming.Unlock()
@@ -132,7 +132,7 @@ func (v *VM) introduceSoon(ctx context.Context, k *fitting) {
 
 // introduceTo is introduce for a device that p is about to be given.
 func (v *VM) introduceTo(p *proc, k *fitting) (word string, busy bool) {
-	ctx, done := v.answering(p)
+	ctx, done := v.answering(v.base, p)
 	defer done()
 	v.naming.Lock()
 	defer v.naming.Unlock()

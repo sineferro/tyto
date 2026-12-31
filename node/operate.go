@@ -352,7 +352,7 @@ func (d desyncs) Report() []belief.Report {
 func (n *Node) backend() operator.Backend {
 	b := operator.Backend{Validity: n.Validity, Seed: hex.EncodeToString(n.cfg.Seed), Requests: readable(n.requests),
 		RedfishLog:  readable(n.redfishLog),
-		RoostDigest: n.cfg.RoostDigest, RoostRevision: n.cfg.RoostRevision, Captures: n.Served,
+		RoostDigest: n.cfg.RoostDigest, RoostRevision: n.cfg.RoostRevision, Captures: n.Served, Emulated: n.emulates,
 		Clock: acted{n.clk, n}, SessionTimeout: n.setTimeout,
 		Faults: faultTable{n.faults, n.ipmi != nil}, Pin: n.pin, Unpin: n.unpin, Schedule: n.sched,
 		ReadGuard: readGuard}
@@ -368,6 +368,7 @@ func (n *Node) backend() operator.Backend {
 			b.Ask = n.ask
 		}
 		b.Replace = n.replace
+		b.Alarms, b.AlarmAct = n.alarms, n.actOnAlarms
 		b.Act, b.Controller, b.Snapshot, b.Restore, b.Log = n.act, n.call, n.snapshot, n.restore, n.appendLog
 		b.RestoreCheck = n.restoreCheck
 		b.ApplyFails = n.applyFails
@@ -391,6 +392,9 @@ func (n *Node) backend() operator.Backend {
 // with one. An act that panics is the node's crash, which its API has noted, and an entry that failed.
 func (n *Node) make(act string, body []byte) (status int, reason string) {
 	defer caught(func() { status, reason = http.StatusInternalServerError, "" })
+	if act == "level" {
+		defer n.turn.hastes()() // the advance that made it due answers only after it, and nobody else may move the clock
+	}
 	status, reason, err := operator.Do(n.handler(), act, body)
 	n.followUpdates() // a reset that the act lets a controller make comes before the entry after it
 	if err != nil {

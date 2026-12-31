@@ -3,6 +3,7 @@ github.com/danielgtaylor/huma/v2
 github.com/graph-gophers/graphql-go
 github.com/sineferro/libhootl
 github.com/sineferro/roost
+github.com/sineferro/updraft
 github.com/spf13/cobra
 github.com/spf13/pflag
 go.yaml.in/yaml/v3

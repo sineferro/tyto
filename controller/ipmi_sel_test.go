@@ -453,15 +453,15 @@ func FuzzRecordOf(f *testing.F) {
 
 // beforeTheLog is a controller whose machine did something at at that its log, which is the system event log, has yet to take.
 func beforeTheLog(at time.Time) *Sim {
-	g := &grown{EventLog: EventLog{Service: "/log", Model: platform.LogModel{Capacity: 8, Full: "wrap",
-		Entries: map[string]platform.LogEntry{"out": {On: []platform.LogTrigger{{Key: "f:p.absent"}}}}}},
-		next: 1, sel: &recorded{}}
+	model := platform.LogModel{Capacity: 8, Full: "wrap", Entries: map[string]platform.LogEntry{
+		"out": {Event: &platform.LogEvent{Generator: "0x0020", SensorType: "Temperature", Direction: "assert"}}}}
+	g := &grown{EventLog: EventLog{Name: "log", Service: "/log", Model: model}, next: 1, sel: &recorded{}}
 	clk := clock.NewDriven(at.Add(time.Minute))
-	out := machine.Batch{At: at, Events: []machine.Event{{Seq: 1, Change: machine.Change{Key: "f:p.absent"}}}}
+	out := machine.Batch{At: at, Events: []machine.Event{{Seq: 1, Change: stood("out", "f:p.absent", "")}}}
 	m := &history{batches: []machine.Batch{out}, whole: true}
 	own := &wallClock{}
 	return &Sim{writeRules: &Writes{}, m: m, clk: clk, clock: own, shows: shownClock{at: Place{"/m", "/DateTime"}},
-		book: &logbook{m: m, clk: clk, clock: own, logs: []*grown{g}}}
+		book: &logbook{m: m, clk: clk, clock: own, logs: []*grown{g}, seen: seenIn("log", model)}}
 }
 
 // A command finds what the machine did before it in the log, whether or not the log has followed it there, and what it

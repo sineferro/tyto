@@ -83,11 +83,11 @@ func TestMemoryKeepsItsTags(t *testing.T) {
 // What the machine did before a memory is taken is in it, though the logs have yet to take it.
 func TestMemoryTakesTheEventsBefore(t *testing.T) {
 	model := platform.LogModel{Capacity: 8, Full: "wrap", Entries: map[string]platform.LogEntry{
-		"out": {On: []platform.LogTrigger{{Key: "f:p.absent"}}}}}
+		"out": {}}}
 	clk := clock.NewDriven(time.Unix(0, 0))
 	h := &history{whole: true, batches: []machine.Batch{{At: clk.Now(), Events: []machine.Event{
-		{Seq: 1, Change: machine.Change{Key: "f:p.absent"}}}}}}
-	s := &Sim{clk: clk, book: &logbook{m: h, clk: clk,
+		{Seq: 1, Change: stood("out", "f:p.absent", "")}}}}}
+	s := &Sim{clk: clk, book: &logbook{m: h, clk: clk, seen: seenIn("sel", model),
 		logs: []*grown{{EventLog: EventLog{Name: "sel", Entries: "/e", Model: model}, next: 1}}}}
 	if _, held, _ := resourceOf(s.Memory().logs, "/e/1"); !held {
 		t.Error("the memory lacks the entry of an event before it")

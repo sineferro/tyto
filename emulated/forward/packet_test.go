@@ -3,8 +3,10 @@
 package forward
 
 import (
+	"maps"
 	"net"
 	"net/netip"
+	"slices"
 	"testing"
 	"time"
 
@@ -237,12 +239,10 @@ func TestFlows(t *testing.T) {
 		clk.Advance(time.Second)
 		f.Forward(netip.MustParseAddrPort("192.0.2.3:1"), []byte("c"), reply)
 		recv(t, got)
-		if f.Len() != 2 {
-			t.Fatalf("%d flows in a table of two", f.Len())
-		}
-		f.Forward(two, []byte("d"), reply) // two stayed: had one stayed, it would be a new flow and this would evict
-		if string(recv(t, got)) != "re:d" || f.Len() != 2 {
-			t.Error("the flow that was not the quietest was lost")
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if f.flows[one] != nil || f.flows[two] == nil || len(f.flows) != 2 {
+			t.Errorf("the table of two holds %v", slices.Collect(maps.Keys(f.flows)))
 		}
 	})
 	t.Run("a drop ends every flow, and Close carries no more and leaves no goroutine", func(t *testing.T) {

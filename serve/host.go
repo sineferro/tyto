@@ -8,6 +8,7 @@ import (
 	"net"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -448,9 +449,10 @@ const portNames = "a name is of 1 to 64 letters, digits and ._:+=@-, begins with
 var portRules = fmt.Sprintf("virtio-ports is a list of at most %d ports of the guest, each a mapping with name and socket, the "+
 	"path, no longer than a unix socket's may be, at which another program listens: %s", vm.MaxPorts, portNames)
 
-// socketFits says whether path is one that a unix socket may have for a node whose number has two digits.
+// socketFits says whether path is one that a unix socket may have for a node whose number has two digits, as many characters as
+// what stands for it.
 func socketFits(path string) bool {
-	return utf8.ValidString(path) && len(strings.ReplaceAll(path, "%n", "64")) <= unixsocket.MaxPath
+	return utf8.ValidString(path) && len(path) <= unixsocket.MaxPath
 }
 
 const networkRules = "a tap excludes the rest and exists, a boot file needs a directory, a directory is there, and an address " +
@@ -458,28 +460,8 @@ const networkRules = "a tap excludes the rest and exists, a boot file needs a di
 
 // shares says whether several nodes would have one tap or one socket, as a name of either lacks the node's number.
 func shares(h *node.HostVM) bool {
-	one := func(s string) bool { return s != "" && !strings.Contains(filepath.Clean(s), "%n") }
-	for _, n := range h.Cards {
-		if one(n.Tap) || one(n.Socket) {
-			return true
-		}
-	}
-	for _, c := range h.Unlisted {
-		if one(c.Network.Socket) {
-			return true
-		}
-	}
-	for _, slot := range h.Slots {
-		if one(slot.Socket) || one(slot.Functions.Socket) || one(slot.Control) {
-			return true
-		}
-	}
-	for _, p := range h.Ports {
-		if one(p.Socket) {
-			return true
-		}
-	}
-	return one(h.Console) || one(h.Orders) || h.Network != nil && one(h.Network.Tap)
+	taps, sockets := h.OwnNames()
+	return slices.ContainsFunc(append(taps, sockets...), func(s string) bool { return !strings.Contains(s, vm.NodeNumber) })
 }
 
 // meets says whether two of the count nodes from first on have one name for a socket: "%n%f" is 111 for function 11 of node 1 and
@@ -487,26 +469,8 @@ func shares(h *node.HostVM) bool {
 func meets(h *node.HostVM, first, count int) bool {
 	held := map[string]int{}
 	for number := first; number < first+count; number++ {
-		slots := h.Slots.For(number)
-		paths := append(slots.Sockets(), slots.Controls()...)
-		for _, n := range h.Cards {
-			if n.Socket != "" {
-				paths = append(paths, filepath.Clean(n.For(number).Socket))
-			}
-		}
-		for _, c := range h.Unlisted {
-			paths = append(paths, filepath.Clean(c.Network.For(number).Socket))
-		}
-		more := []string{h.Console, h.Orders}
-		for _, p := range h.Ports {
-			more = append(more, p.Socket)
-		}
-		for _, path := range more {
-			if path != "" {
-				paths = append(paths, filepath.Clean(strings.ReplaceAll(path, "%n", strconv.Itoa(number))))
-			}
-		}
-		for _, path := range paths {
+		_, sockets := h.For(number).OwnNames()
+		for _, path := range sockets {
 			if other := held[path]; other != 0 && other != number {
 				return true
 			}

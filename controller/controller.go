@@ -42,7 +42,8 @@ type Sim struct {
 	crashed   atomic.Bool    // a crash ended it, so that nothing it timed may act
 	priv      *privileges    // what the captured privilege map says writes need; nil where it holds none
 	accts     string         // the account collection the account service names; "" where it names none below itself
-	roles     string         // the role collection
+	acctTags  accountTags
+	roles     string // the role collection
 	pins      Pins
 	pinWrites bool // a PATCH is pinned, not refused
 	ipmi      IPMI // wmu guards what it says so of
@@ -55,12 +56,6 @@ type Sim struct {
 	writeRules *Writes
 	reports    *Reports
 	apart      *apart
-	wmu        sync.Mutex // guards the fields below
-	locked     bool
-	downUntil  time.Time // the end of the boot that follows a reset, until when the controller answers nothing
-	holding    bool      // down with no end, until Hold's release
-	cycling    bool      // down for an AC cycle it handed on, until the cycle is over
-	cycle      string    // the computer of the AC cycle a request hands on once it gives its turn
 	acCycle    func(computer string)
 	asOwn      func(do func())
 	boot       time.Duration
@@ -72,11 +67,18 @@ type Sim struct {
 	rebooted   func(by string) // is called as each reboot ends, whether or not the machine took a reset of it
 	guard      func(f func())  // runs each of its goroutines
 	clk        clock.Clock     // the node's clock, which all that it measures runs on, and its own clock refers to
-	store      []StoredValue
-	served     *ServiceCertificate // the certificate and key its service presents in place of the node's own; nil for none
-	unmod      []UnmodelledWrite
-	unlisted   int
-	book       *logbook // the logs it grows and the events it sends; nil for none
+	book       *logbook        // the logs it grows and the events it sends; nil for none
+
+	wmu       sync.Mutex // guards the fields below
+	locked    bool
+	downUntil time.Time // the end of the boot that follows a reset, until when the controller answers nothing
+	holding   bool      // down with no end, until Hold's release
+	cycling   bool      // down for an AC cycle it handed on, until the cycle is over
+	cycle     string    // the computer of the AC cycle a request hands on once it gives its turn
+	store     []StoredValue
+	served    *ServiceCertificate // the certificate and key its service presents in place of the node's own; nil for none
+	unmod     []UnmodelledWrite
+	unlisted  int
 	// presented is served as a handshake takes it, read with no lock held, so that a handshake waits on no write.
 	presented atomic.Pointer[tls.Certificate]
 
@@ -117,6 +119,7 @@ func New(src Recorded, errs profile.Errors, m machine.Machine, clk clock.Clock, 
 		s.apart = newApart(m, set.binding.Apart)
 	}
 	s.accts, s.roles = readLinks(src)
+	s.acctTags = accountTagsOf(src, s.accts)
 	s.sessions = SessionCollection(src)
 	s.uploads = uploadsOf(src)
 	if set.writes != nil && set.writes.Update != nil {
@@ -198,8 +201,9 @@ func (s *Sim) Do(ctx context.Context, r *Request) Answer {
 	}
 	c := presented(r.Header)
 	e := s.table.arrive(r, c.kind)
-	a := s.authorised(ctx, as, c, view)
-	s.table.finish(e, a.Status, a.Pinned)
+	var a Answer
+	defer func() { s.table.finish(e, a.Status, a.Pinned) }() // a request that panics is logged as one with no answer
+	a = s.authorised(ctx, as, c, view)
 	return a
 }
 
@@ -362,7 +366,8 @@ func (s *Sim) Answer(ctx context.Context, r *Request, view View) Answer {
 		a = answerOf(res)
 		a.Pinned = len(pinned) > 0
 	case r.Method == http.MethodPatch && s.pinWrites && s.pin(r):
-		a = Answer{Status: http.StatusNoContent, Header: typed(s.src.Head(), profile.Empty), Pinned: true}
+		a = Answer{Status: http.StatusNoContent, Pinned: true,
+			Header: borrowed(typed(s.src.Head(), profile.Empty), http.StatusNoContent)}
 	default:
 		a = s.notAllowed(r.Method, res)
 	}

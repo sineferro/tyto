@@ -678,14 +678,6 @@ func TestHostRefused(t *testing.T) {
 			t.Errorf("the refusal is %v", err)
 		}
 	})
-	t.Run("a virtual function's socket whose name lacks the node's number is shared", func(t *testing.T) {
-		for socket, want := range map[string]bool{"/r/f%f": true, "/r/%n%f": false} {
-			h := &node.HostVM{Slots: vm.Slots{1: {Socket: "/r/a%n", Functions: vm.Functions{Count: 11, Socket: socket}}}}
-			if got := shares(h); got != want {
-				t.Errorf("%s is shared = %v, want %v", socket, got, want)
-			}
-		}
-	})
 	t.Run("names that come to one socket are found among the numbers of the run's nodes alone", func(t *testing.T) {
 		card := map[string]vm.Network{"a": {Socket: "/r/%n", Peer: "/r/p%n"}}
 		for _, c := range []struct {
@@ -722,37 +714,10 @@ func TestHostRefused(t *testing.T) {
 			}
 		}
 	})
-	t.Run("a console's socket is found among those that come to one name", func(t *testing.T) {
-		h := &node.HostVM{Console: "/r/%n1", Cards: map[string]vm.Network{"a": {Socket: "/r/%n", Peer: "/r/p"}}}
-		if meets(h, 1, 10) || !meets(h, 1, 11) {
-			t.Errorf("meets = %v for 10 nodes, and %v for 11", meets(h, 1, 10), meets(h, 1, 11))
-		}
-	})
-	t.Run("an unlisted card's socket is found among them too", func(t *testing.T) {
-		h := &node.HostVM{Console: "/r/%n1", Unlisted: []vm.Card{{Network: &vm.Network{Socket: "/r/%n", Peer: "/r/p"}}}}
-		if meets(h, 1, 10) || !meets(h, 1, 11) {
-			t.Errorf("meets = %v for 10 nodes, and %v for 11", meets(h, 1, 10), meets(h, 1, 11))
-		}
-	})
-	t.Run("the socket of the orders is found among them too", func(t *testing.T) {
-		h := &node.HostVM{Console: "/r/%n1", Orders: "/r/%n"}
-		if meets(h, 1, 10) || !meets(h, 1, 11) {
-			t.Errorf("meets = %v for 10 nodes, and %v for 11", meets(h, 1, 10), meets(h, 1, 11))
-		}
-	})
-	t.Run("a port's socket is found among them too", func(t *testing.T) {
-		h := &node.HostVM{Console: "/r/%n1", Ports: []vm.Port{{Name: "a", Socket: "/r/%n"}}}
-		if meets(h, 1, 10) || !meets(h, 1, 11) {
-			t.Errorf("meets = %v for 10 nodes, and %v for 11", meets(h, 1, 10), meets(h, 1, 11))
-		}
-	})
-	t.Run("a control socket is found among those that come to one name, and is no function", func(t *testing.T) {
-		h := &node.HostVM{Slots: vm.Slots{1: {Socket: "/r/%n1", Part: "c", Control: "/r/%n"}}}
-		if meets(h, 1, 10) || !meets(h, 1, 11) { // the control socket of node 11
-			t.Errorf("meets = %v for 10 nodes, and %v for 11", meets(h, 1, 10), meets(h, 1, 11))
-		}
+	t.Run("a control socket is no function", func(t *testing.T) {
+		slots := vm.Slots{1: {Socket: "/r/%n1", Part: "c", Control: "/r/%n"}}
 		var log strings.Builder
-		if err := crowded(Env{Stderr: &log}, h.Slots, vm.MaxFunctions); err != nil || log.Len() != 0 {
+		if err := crowded(Env{Stderr: &log}, slots, vm.MaxFunctions); err != nil || log.Len() != 0 {
 			t.Errorf("as many plain slots as there may be: %v, %q", err, log.String())
 		}
 	})
@@ -787,18 +752,6 @@ func TestHostRefused(t *testing.T) {
 			got := hostRefused(errors.Join(node.ErrHost, err), true)
 			if exit.Code(got) != 2 || !strings.Contains(got.Error(), want) {
 				t.Errorf("the refusal is %v, want %s in it", got, want)
-			}
-		}
-	})
-	t.Run("several nodes do not share a socket", func(t *testing.T) {
-		for socket, want := range map[string]bool{"/r/a": true, "/r/a%n": false, "/r/%n/../a": true} {
-			for _, h := range []*node.HostVM{{Cards: map[string]vm.Network{"a": {Socket: socket, Peer: "/r/b"}}},
-				{Slots: vm.Slots{1: {Socket: socket}}}, {Slots: vm.Slots{1: {Socket: "/r/%n", Part: "c", Control: socket}}},
-				{Console: socket}, {Orders: socket}, {Ports: []vm.Port{{Name: "a", Socket: socket}}},
-				{Unlisted: []vm.Card{{Network: &vm.Network{Socket: socket, Peer: "/r/b"}}}}} {
-				if got := shares(h); got != want {
-					t.Errorf("%s of %+v is shared = %v, want %v", socket, h, got, want)
-				}
 			}
 		}
 	})

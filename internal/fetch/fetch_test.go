@@ -384,6 +384,21 @@ func stalling(t *testing.T, head string) (srv *httptest.Server, sent, release ch
 	return srv, sent, release
 }
 
+// toldClock is a driven clock that tells of each reading of its time.
+type toldClock struct {
+	*clock.Driven
+	read chan<- struct{}
+}
+
+func (c toldClock) Now() time.Time {
+	now := c.Driven.Now()
+	select {
+	case c.read <- struct{}{}:
+	default:
+	}
+	return now
+}
+
 func TestStalls(t *testing.T) {
 	driven := func() (*Fetch, *clock.Driven) {
 		clk := clock.NewDriven(epoch)
@@ -475,6 +490,42 @@ func TestStalls(t *testing.T) {
 		r.wait(t)
 		if !errors.Is(r.err, ErrStalled) || w.Len() != 3 {
 			t.Errorf("Get = %v after %d bytes, want ErrStalled after 3", r.err, w.Len())
+		}
+	})
+	t.Run("the head of an answer restarts the idle bound", func(t *testing.T) {
+		f, clk := driven()
+		read := make(chan struct{}, 8)
+		f.Clock = toldClock{clk, read}
+		asked, head, rest := make(chan struct{}, 1), make(chan struct{}), make(chan struct{})
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Length", "1")
+			asked <- struct{}{}
+			for _, step := range []chan struct{}{head, rest} {
+				select {
+				case <-step:
+				case <-r.Context().Done():
+					return
+				}
+				w.(http.Flusher).Flush()
+			}
+			io.WriteString(w, "x")
+		}))
+		t.Cleanup(srv.Close)
+		r := start(f, t.Context(), srv.URL, io.Discard, t)
+		<-asked
+		armed(t, clk)
+		<-read // the start's
+		clk.Advance(20 * time.Second)
+		close(head)
+		select {
+		case <-read:
+		case <-time.After(failsafe):
+			t.Fatal("the head was not timed")
+		}
+		clk.Advance(20 * time.Second)
+		close(rest)
+		if r.wait(t); r.err != nil {
+			t.Errorf("Get = %v, want the image, whose head came 20 s before", r.err)
 		}
 	})
 	t.Run("a server that sends on is cut off at the total", func(t *testing.T) {

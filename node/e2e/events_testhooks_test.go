@@ -156,12 +156,14 @@ func relayLogged(t *testing.T) *replay {
 				"Subscriptions: {\"@odata.id\": "+boardSubs+"}}")+
 			"  - when: [\"!early\"]\n    path: "+boardSubs+"\n    style: relay\n    allow: GET, POST\n"+
 			"    collection: {type: EventDestinationCollection, name: Subscriptions}\n"),
+		machines.Replace("platforms/relay/hardware.yaml", "statechart:\n", "alarms:\n"+
+			"  psu-out: {when: {key: \"f:psu2.absent\"}, log: [{in: sel, entry: psu-out, clear: psu-in}]}\nstatechart:\n"),
 		machines.Replace("platforms/relay/controllers/satellite/L1.yaml", "capabilities:\n", "capabilities:\n"+
 			"  event-log:\n    logs:\n      sel:\n        service: "+boardSEL+"\n        capacity: 8\n        full: wrap\n"+
 			"        entries:\n"+
-			"          psu-out: {on: [{key: \"f:psu2.absent\"}], entryType: Event, severity: Warning, "+
+			"          psu-out: {entryType: Event, severity: Warning, "+
 			"message: PSU out}\n"+
-			"          psu-in: {on: [{key: \"f:psu2.absent\", gone: true}], entryType: Event, severity: OK, "+
+			"          psu-in: {entryType: Event, severity: OK, "+
 			"message: PSU in}\n"+
 			"  event-service: {service: "+boardEvents+", subscriptions: 2, streams: 1, timeout: 5s}\n")))
 }

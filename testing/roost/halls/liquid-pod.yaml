@@ -1,0 +1,7 @@
+# Eight racks of trays and the cabinet that can feed them, in one row. Every value is invented.
+apiVersion: roost/v1
+kind: Hall
+from: invented
+size: [9000, 3500, 5000]
+rows:
+  row-1: {at: [1500, 1800], faces: south, racks: {"{1..8}": tray-rack, "9": cdu-rack}}

@@ -29,7 +29,9 @@ type writerLoop struct {
 type published struct {
 	cur      atomic.Pointer[view]     // the state as readers see it: as of the end of the writer's last step
 	first    atomic.Pointer[baseline] // and the baseline
+	beyond   atomic.Uint64            // physics.go
 	mu       sync.Mutex
+	due      []pending // the schedule that goes with cur, which nothing changes
 	hist     []Batch
 	events   int    // in hist
 	bytes    int    // of the keys and texts in hist
@@ -340,6 +342,9 @@ func (m *Core) drain(now time.Time) {
 		case evApplyDone:
 			m.flashed(tx, p.Target)
 			cause.Act = Flash{Images: []FlashImage{{Component: p.Target}}}
+		case evAlarm:
+			tx.raise(statekey.Key(p.Target))
+			cause.Act = AlarmDue{statekey.Key(p.Target).Owner()}
 		case evInstall:
 			m.installed(tx, p.Due, p.Target)
 			cause = Command{From: guest, Act: Reset{Target: p.Target, Class: HostReset}}
@@ -368,7 +373,8 @@ func (m *Core) commit(tx *txn, cause Command, at, now time.Time) {
 // finish publishes what each command that tx did changed as one batch, if it changed anything, and takes its schedule.
 func (m *Core) finish(tx *txn, at, now time.Time) {
 	for _, d := range tx.done {
-		_, m.samples.same = d.cause.Act.(Tick)
+		_, ticked := d.cause.Act.(Tick)
+		m.samples.same = ticked && !d.crossed // the next tick has readings that go by what is past a limit
 		if len(d.changes) == 0 {
 			continue
 		}
@@ -376,9 +382,15 @@ func (m *Core) finish(tx *txn, at, now time.Time) {
 		for i, c := range d.changes {
 			events[i] = Event{Seq: m.head.seq + uint64(i) + 1, Change: c}
 		}
-		m.publish(Batch{Cause: d.cause, At: at, Events: events}, d.left)
+		m.publish(Batch{Cause: d.cause, At: at, Events: events, Crosses: d.left.crosses}, d.left)
 	}
 	m.lostFeeds, m.first = tx.lostFeeds, tx.first
+	if tx.told != nil {
+		m.retold(tx.told)
+	}
+	if m.metal != nil && tx.renewed != nil {
+		m.renewMetal(tx.renewed)
+	}
 	m.reschedule(tx.sched)
 	m.console(tx)
 	m.number(tx)
@@ -459,8 +471,14 @@ func (m *Core) publish(b Batch, v *view) {
 // flush shows readers what the writer published and which hosts run, then the hooks what they hold of it, and then gives
 // the backends their orders, so that one which reads the machine sees what its order came of.
 func (m *Core) flush() {
+	if m.metal != nil {
+		m.pub.beyond.Store(m.metal.beyond)
+	}
 	if len(m.unshown) == 0 {
 		m.pub.first.Store(m.first) // which show does together with the state it goes with
+		m.pub.mu.Lock()
+		m.pub.due = m.sched.due
+		m.pub.mu.Unlock()
 	}
 	if len(m.unshown) > 0 {
 		m.show()
@@ -515,6 +533,7 @@ func (m *Core) show() {
 	m.unshown = m.unshown[:0]
 	m.pub.first.Store(m.first)
 	m.pub.cur.Store(m.head)
+	m.pub.due = m.sched.due
 	m.pub.rest = m.atRest()
 	close(m.pub.more)
 	close(m.pub.restMore)

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/sineferro/libhootl/net/rmcp"
@@ -17,6 +18,7 @@ import (
 	"github.com/sineferro/roost/program/exit"
 	"github.com/sineferro/roost/start/admission"
 	"github.com/sineferro/roost/start/importer"
+	"github.com/sineferro/roost/start/quantity"
 	"github.com/sineferro/tyto/node"
 	"github.com/sineferro/tyto/node/blueprint"
 	"github.com/sineferro/tyto/operator"
@@ -36,36 +38,54 @@ var checkCaptureBytes = 2 * importer.DefaultLimits().Bytes
 // rest of the check goes on. The report is the lines to print for what the check found that is no refusal.
 // Between two starts it ends with the error of ctx, where that has ended.
 func CheckRoost(ctx context.Context, dir string) (report []string, err error) {
-	var remarks []string
 	r, err := roostdir.Open(dir)
 	if err != nil {
 		return nil, err
 	}
 	defer r.Close()
+	_, report, err = Check(ctx, r)
+	return report, err
+}
+
+// Check is CheckRoost of a roost that is open, for a caller that goes on with what the check read, which it returns too.
+func Check(ctx context.Context, r *roostdir.Roost) (ch *roostdir.Checked, report []string, err error) {
+	var remarks []string
 	room := checkCaptureBytes
-	ch, err := r.Checked()
+	ch, err = r.Checked()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := able(ch); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	unshown := map[string][]string{} // by tree, the places that alarms set and that none of its captures so far has
 	for _, s := range append(ch.Starts(), ch.Entries()...) {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		req := admission.For(s)
 		req.Room = &room
 		res, err := admission.Resolve(r, req)
 		if err == nil {
+			lacks := quantity.Unshown(&res.Platform().Hardware, quantity.Of(res.Store().Lent()))
+			if all, seen := unshown[s.Tree]; seen {
+				lacks = slices.DeleteFunc(all, func(at string) bool { return !slices.Contains(lacks, at) })
+			}
+			unshown[s.Tree] = lacks
 			var got []blueprint.Remark
 			got, err = node.Remarks(res)
 			for _, g := range got {
 				file := "families/" + g.Family
-				if g.Family == "" {
+				switch {
+				case g.Controller != "":
 					file = "platforms/" + s.Tree + "/controllers/" + res.Platform().Sets[g.Controller].ID
+				case g.Family == "":
+					file = "platforms/" + s.Tree + "/hardware"
 				}
 				line := file + ".yaml " + g.Text
+				if g.Captured {
+					line += ", from " + placeOf(s)
+				}
 				if !slices.Contains(remarks, line) {
 					remarks = append(remarks, line)
 				}
@@ -73,10 +93,18 @@ func CheckRoost(ctx context.Context, dir string) (report []string, err error) {
 		}
 		var ref *admission.Refusal
 		if errors.As(err, &ref) && ref.Kind == admission.KindCapture && ref.Where != "" && errors.Is(err, importer.ErrAbsent) {
+			unshown[s.Tree] = nil
 			continue // roost's check tells of it
 		}
 		if err != nil {
-			return nil, refusedStartOf(s, err)
+			return nil, nil, refusedStartOf(s, err)
+		}
+	}
+	for _, tree := range slices.Sorted(maps.Keys(unshown)) {
+		for _, at := range unshown[tree] {
+			if line := "platforms/" + tree + "/hardware.yaml: " + at + quantity.Unseen; !slices.Contains(ch.Notices(), line) {
+				remarks = append(remarks, line)
+			}
 		}
 	}
 	acts := operator.Acts()
@@ -91,9 +119,9 @@ func CheckRoost(ctx context.Context, dir string) (report []string, err error) {
 		}
 		return nil
 	}); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return slices.Concat(ch.Notices(), remarks), nil
+	return ch, slices.Concat(ch.Notices(), remarks), nil
 }
 
 // able refuses the first recipe, whatever the level it is for, and the first command over IPMI of a scenario that asks what
@@ -177,12 +205,16 @@ func refusedStartOf(s roostdir.Launch, err error) error {
 	if !errors.As(err, &ref) {
 		return ErrInternal
 	}
-	where := ""
+	return &refusedStart{ref: ref, text: ref.Describe(placeOf(s), modelled)}
+}
+
+// placeOf is where the roost says that s starts, "" for neither a machine nor a sanitized capture.
+func placeOf(s roostdir.Launch) string {
 	switch {
 	case s.Machine != "":
-		where = "machines/" + s.Machine + ".yaml"
+		return "machines/" + s.Machine + ".yaml"
 	case s.Sanitized != "":
-		where = "platforms/" + s.Tree + "/bundles/" + s.Bundle + ".yaml with the capture " + s.Sanitized
+		return "platforms/" + s.Tree + "/bundles/" + s.Bundle + ".yaml with the capture " + s.Sanitized
 	}
-	return &refusedStart{ref: ref, text: ref.Describe(where, modelled)}
+	return ""
 }

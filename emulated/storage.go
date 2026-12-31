@@ -13,10 +13,10 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sineferro/libhootl/files/wholefile"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/emulated/ffs"
 	"github.com/sineferro/tyto/emulated/ubootenv"
-	"github.com/sineferro/tyto/internal/dirsync"
 )
 
 const partSuffix = ".part"
@@ -107,7 +107,7 @@ func buildWithin(dir, image string, r *platform.Recipe, version func(component, 
 			return fail(ErrDirectory)
 		}
 	}
-	_ = dirsync.Sync(dir) // the files stand whatever this says
+	_ = wholefile.SyncDir(dir) // the files stand whatever this says
 	return nil
 }
 
@@ -173,11 +173,11 @@ func write(path string, s platform.RecipeStorage, img *os.File, imageSize int64,
 		if err != nil {
 			break
 		}
-		var to io.WriterAt = f
 		if s.As == platform.StorageEMMC {
-			to = holes{f, left}
+			err = copyData(holes{f, left}, img, p, pieceLength(p, imageSize), buf)
+			continue
 		}
-		_, err = io.CopyBuffer(io.NewOffsetWriter(to, int64(p.At)),
+		_, err = io.CopyBuffer(io.NewOffsetWriter(f, int64(p.At)),
 			imageReader{io.NewSectionReader(img, int64(p.From), pieceLength(p, imageSize))}, buf)
 	}
 	if err == nil && s.Holds != nil {
@@ -187,6 +187,24 @@ func write(path string, s platform.RecipeStorage, img *os.File, imageSize int64,
 		err = syncFile(f)
 	}
 	return err
+}
+
+// copyData copies the piece p of img, of length bytes, to its place in to, and passes over the holes of img unread. It cuts
+// the piece into the blocks that a copy of the whole would, so that as many are written.
+func copyData(to holes, img *os.File, p platform.RecipePiece, length int64, buf []byte) error {
+	const block = int64(len(zeros))
+	from := int64(p.From)
+	for at := int64(0); at < length; {
+		start, end := extent(img, from+at, from+length)
+		start = (start - from) / block * block
+		end = min((end-from+block-1)/block*block, length)
+		if _, err := io.CopyBuffer(io.NewOffsetWriter(to, int64(p.At)+start),
+			imageReader{io.NewSectionReader(img, from+start, end-start)}, buf); err != nil {
+			return err
+		}
+		at = end
+	}
+	return nil
 }
 
 // imageReader tells the image's own read errors from the storage file's write errors.

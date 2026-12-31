@@ -6,8 +6,12 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/libhootl/net/wire"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/machine/machinetest"
 	"github.com/sineferro/tyto/machine/null"
 )
 
@@ -74,4 +78,36 @@ func TestHeadAnswersAsGet(t *testing.T) {
 			t.Errorf("log %+v, want one HEAD answered 200", got)
 		}
 	})
+}
+
+// lengthy is a capture whose head has the length of the resource it came with.
+type lengthy struct{ captured }
+
+func (lengthy) Head() []wire.Header { return hdr("Content-Length", "512", "X-Own", "1") }
+
+// The length of the answer that a head was captured with is none of a 204's that the controller makes on that head.
+func TestNoLengthWithoutBody(t *testing.T) {
+	f := families[1]
+	for what, opt := range map[string]controller.Option{
+		"a pinned write":   controller.WithPins(&pinDouble{}, true),
+		"a modelled write": controller.WithWrites(withReset(writesWith(f.forms, &recBinder{}))),
+	} {
+		clk := clock.NewDriven(epoch)
+		m := machinetest.New(clk, map[statekey.Key]machine.Value{"host.power": ok("On"), "host2.power": ok("On")})
+		s, err := controller.New(lengthy{familyTree()}, wrapped, m, clk, opt, controller.WithBootTime("bmc", bootPause),
+			controller.WithSessions(sessionsFrom([]byte("seed"), []controller.Account{admin}, f.rules)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := &wrig{rig: &rig{t: t, sim: s, clk: clk}}
+		if got := w.write("PATCH", syslog, `{"EnableSyslog":true}`); got.Status != 204 ||
+			valueOf(got, "X-Own") != "1" || valueOf(got, "Content-Length") != "" {
+			t.Errorf("%s = %d %v, want 204 on the captured head without its length", what, got.Status, got.Header)
+		}
+		for status, want := range map[int]string{204: "", 304: "", 205: "512", 503: "512"} {
+			if got := valueOf(s.Failure(syslog, status), "Content-Length"); got != want {
+				t.Errorf("a failure at %d states the length %q, want %q", status, got, want)
+			}
+		}
+	}
 }

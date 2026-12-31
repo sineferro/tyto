@@ -20,6 +20,18 @@ type ssifLink struct {
 	host *inband.SSIF
 }
 
+// ssifConn is a connection that the end of the run closes. The run lets go of it once it is closed: a host dials again after
+// each exchange that failed.
+type ssifConn struct {
+	net.Conn
+	release func() bool
+}
+
+func (c ssifConn) Close() error {
+	c.release()
+	return c.Conn.Close()
+}
+
 // newSSIFHost is a host whose connection to the bus ends with the run at the latest.
 func (c *Controller) newSSIFHost(r *run) *inband.SSIF {
 	return &inband.SSIF{
@@ -28,10 +40,10 @@ func (c *Controller) newSSIFHost(r *run) *inband.SSIF {
 		Monitor: r.client,
 		Dial: func(ctx context.Context) (net.Conn, error) {
 			conn, err := new(net.Dialer).DialContext(ctx, "unix", filepath.Join(c.cfg.Directory, ssifSocket))
-			if err == nil {
-				context.AfterFunc(r.ctx, func() { conn.Close() })
+			if err != nil {
+				return nil, err
 			}
-			return conn, err
+			return ssifConn{conn, context.AfterFunc(r.ctx, func() { conn.Close() })}, nil
 		},
 	}
 }

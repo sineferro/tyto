@@ -47,9 +47,9 @@ const (
 	documentPath = apiPrefix + "openapi.json"
 	maxActBytes  = 4 << 10
 	// maxEntryBytes is the most a schedule entry holds: the body of any act but of a change of more numbers than fit in
-	// nodeapi.MaxLinksBody, and what any act may take for the rest. The
+	// the longest list, of links or of inputs, and what any act may take for the rest. The
 	// entry's act still takes no more than the same act from outside does.
-	maxEntryBytes = nodeapi.MaxLinksBody + maxActBytes
+	maxEntryBytes = max(nodeapi.MaxLinksBody, nodeapi.MaxInputsBody) + maxActBytes
 )
 
 // refusal is an answer that is a status, and for one that gives a reason the one reason it gives, with the number that it
@@ -57,7 +57,7 @@ const (
 type refusal struct {
 	status int
 	word   string
-	at     NumberAt
+	at     place // nil for nowhere
 }
 
 var words = map[int]string{400: "bad-request", 401: "unauthorized", 404: "not-found", 405: "method-not-allowed",
@@ -87,7 +87,7 @@ func answer(err error) error {
 
 func reasoning(err error) refusal {
 	switch {
-	case errors.Is(err, errOff):
+	case errors.Is(err, errOff), errors.Is(err, errNoAlarm):
 		return refuse(http.StatusNotFound, "")
 	case errors.Is(err, ErrConflict):
 		return refuse(http.StatusConflict, reasonOf(err, "conflict"))
@@ -138,7 +138,11 @@ func marshal(w io.Writer, v any) error {
 		if v.word == "" {
 			return nil
 		}
-		_, err := io.WriteString(w, `{"reason":"`+v.word+`"`+v.at.members()+"}\n")
+		members := ""
+		if v.at != nil {
+			members = v.at.members()
+		}
+		_, err := io.WriteString(w, `{"reason":"`+v.word+`"`+members+"}\n")
 		return err
 	}
 	if err := jsonv2.MarshalWrite(w, v, json.DefaultOptionsV1()); err != nil {
@@ -184,6 +188,14 @@ func (rs routes) put(path string, r route) {
 		rs[path] = map[string]route{}
 	}
 	rs[path][r.method] = r
+}
+
+// at is the routes at path by method, or those of the pattern that it fits, which ends in a name.
+func (rs routes) at(path string) map[string]route {
+	if is, held := rs[path]; held {
+		return is
+	}
+	return rs[path[:strings.LastIndexByte(path, '/')+1]+"{name}"]
 }
 
 // route is one registered operation.
@@ -237,6 +249,7 @@ func newAPI(register []func(huma.API)) *api {
 	installErrors()
 	schemas := huma.NewMapRegistry("#/components/schemas/", namer)
 	schemas.RegisterTypeAlias(reflect.TypeFor[bodies.ScheduleEntry](), reflect.TypeFor[scheduleEntry]())
+	schemas.RegisterTypeAlias(reflect.TypeFor[bodies.AlarmSet](), reflect.TypeFor[alarmSet]())
 	cfg := huma.Config{
 		OpenAPI: &huma.OpenAPI{
 			OpenAPI: "3.1.0",

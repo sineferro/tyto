@@ -201,6 +201,7 @@ func (r *relay) revive(ctx context.Context, factory bool) error {
 		r.n.carry(h.unmodelled, h.unlisted, h.dropped) // its log goes with it
 	}
 	rc.Follow(ctx)
+	logHooks(r.n.modelNow().m, r.id, rc)
 	r.mu.Lock()
 	r.rc, r.down = rc, false
 	r.mu.Unlock()

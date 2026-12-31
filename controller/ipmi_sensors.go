@@ -24,9 +24,12 @@ type Sensor struct {
 	Full *records.Full
 	// Key is of the number or the word of the machine that is read, and Part the part whose presence is, as PartPresent or
 	// PartAbsent. Where both are empty the sensor always reads Raw and States.
-	Key    statekey.Key
-	Part   string
-	Words  map[string]uint16 // the states asserted by each word
+	Key   statekey.Key
+	Part  string
+	Words map[string]uint16 // the states asserted by each word
+	// Limits are the limits of the machine that the thresholds are, by their bits in the comparison status, "" for none. Where
+	// there are any, the status is of those that the machine is past, and nothing is compared here.
+	Limits [6]statekey.Key
 	Raw    uint8
 	States uint16
 }
@@ -44,6 +47,9 @@ const (
 type sensors struct {
 	m   machine.Machine
 	now atomic.Pointer[ipmitable.SensorReadings]
+	// limits are the sensors whose thresholds are limits of the machine, by each of their ids. Nothing changes them, so that a
+	// request reads them beside a step of the machine.
+	limits map[ipmi.SensorID]converted
 
 	mu    sync.Mutex
 	list  []sensor
@@ -51,10 +57,15 @@ type sensors struct {
 	until time.Time // the end of the boot under way, zero once a step has been judged that is past it
 }
 
-type sensor struct {
+// converted is a sensor with what turns a number at its Key into a raw value, nil where that holds none.
+type converted struct {
 	Sensor
-	raw    *records.Inverse // nil where Key holds no number
-	text   string           // the number that was last turned into a raw value, and that value
+	raw *records.Inverse
+}
+
+type sensor struct {
+	converted
+	text   string // the number that was last turned into a raw value, and that value
 	last   uint8
 	status uint8 // the comparison status, which the next one depends on
 	reads  ipmitable.SensorReading
@@ -64,7 +75,7 @@ func newSensors(m machine.Machine, stated []Sensor) (*sensors, error) {
 	if len(stated) == 0 {
 		return nil, nil
 	}
-	h := &sensors{m: m, list: make([]sensor, len(stated)), at: m.View().Now()}
+	h := &sensors{m: m, list: make([]sensor, len(stated)), at: m.View().Now(), limits: map[ipmi.SensorID]converted{}}
 	for i, s := range stated {
 		h.list[i].Sensor = s
 		if s.Key.Class() != statekey.QuantityKey {
@@ -75,6 +86,11 @@ func newSensors(m machine.Machine, stated []Sensor) (*sensors, error) {
 			return nil, err
 		}
 		h.list[i].raw = v
+		for _, id := range s.IDs {
+			if s.limited() {
+				h.limits[id] = h.list[i].converted
+			}
+		}
 	}
 	h.follow()
 	return h, nil
@@ -125,7 +141,15 @@ func (s *sensor) read(snap machine.Instant) ipmitable.SensorReading {
 		}
 		r.Raw, r.States = s.last, s.Words[v.Text]
 	}
-	if s.compares() {
+	switch {
+	case s.limited():
+		r.States = 0
+		for bit, k := range s.Limits {
+			if _, past := snap.Value(k); past && k != "" {
+				r.States |= 1 << bit
+			}
+		}
+	case s.compares():
 		s.status = s.Full.Compare(r.Raw, s.status)
 		r.States = uint16(s.status)
 	}
@@ -195,9 +219,11 @@ func (s *Sensor) like(o *Sensor) bool {
 		s.Full.Thresholds == o.Full.Thresholds
 }
 
-func (s *Sensor) compares() bool { return s.Full != nil && s.Full.HasThresholds() }
+func (s *Sensor) compares() bool { return s.Full != nil && s.Full.HasThresholds() && !s.limited() }
 
-// SensorStatus is the comparison status of a sensor with thresholds.
+func (s *Sensor) limited() bool { return s.Limits != [6]statekey.Key{} }
+
+// SensorStatus is the comparison status of a sensor that compares its reading with thresholds.
 type SensorStatus struct {
 	ID     ipmi.SensorID
 	Status uint8

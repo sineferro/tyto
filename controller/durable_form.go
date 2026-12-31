@@ -24,7 +24,7 @@ import (
 //
 //	{"store": [{"path", "pointer", "value"}], "reports": [{"id", "text", "validity", "at", "shown"}],
 //	 "lockdown": <bool>, "accounts": [<account>], "nextAccount": <int>, "moved": [<key>],
-//	 "logs": [{"name", "captured", "next", "entries": [{"id", "entry", "at", "record"}],
+//	 "logs": [{"name", "captured", "next", "entries": [{"id", "entry", "at", "record", "of"}],
 //	           "added", "erased", "overflow"}], "served": <PEM>,
 //	 "ipmiUsers": {"users": [<account>], "next": <int>}, "ipmiChannel": {"mode", "limit"},
 //	 "ipmiSOL": {"enabled", "level", "accumulate", "threshold", "retries", "retryInterval"},
@@ -46,7 +46,8 @@ import (
 // written only where the controller's clock was set or NTP keeps it from an RTC that is off the node's, as is "dated", and
 // "shown" of a report's entry only where that clock had its date otherwise than the node's. Of a log "added", "erased" and
 // "overflow" are written only where it is the system event log of IPMI and they say something, and "record", in hex, only
-// for an entry that a client of IPMI gave. So the state of a controller that holds none of them reads as it always has.
+// for an entry that a client of IPMI gave, and "of", {"key", "text", "limit", "gone"}, only for one that is written from that
+// change of the machine. So the state of a controller that holds none of them reads as it always has.
 type durableForm struct {
 	Store       []keptForm     `json:"store"`
 	Reports     []heldForm     `json:"reports"`
@@ -140,6 +141,29 @@ type entryForm struct {
 	Entry  string    `json:"entry"`
 	At     time.Time `json:"at"`
 	Record string    `json:"record,omitempty"`
+	Of     *ofForm   `json:"of,omitempty"`
+}
+
+// ofForm is what an entry says of an alarm, in its own words: the alarm may be another by the time that it is restored.
+type ofForm struct {
+	Alarm       string          `json:"alarm"`
+	Key         statekey.Key    `json:"key"`
+	EntryType   string          `json:"entryType"`
+	Severity    string          `json:"severity"`
+	Message     string          `json:"message"`
+	MessageID   string          `json:"messageId,omitempty"`
+	MessageArgs []string        `json:"messageArgs,omitempty"`
+	Origin      string          `json:"origin,omitempty"`
+	Event       *alarmEventForm `json:"event,omitempty"`
+}
+
+type alarmEventForm struct {
+	Generator    string `json:"generator"`
+	SensorType   string `json:"sensorType"`
+	SensorNumber int    `json:"sensorNumber"`
+	EventType    int    `json:"eventType"`
+	Direction    string `json:"direction"`
+	Data         string `json:"data"`
 }
 
 type keptForm struct {
@@ -246,6 +270,13 @@ func (d Durable) Encode() ([]byte, error) {
 			ef := entryForm{ID: e.ID, Entry: e.Entry, At: e.At}
 			if e.Record != nil {
 				ef.Record = hex.EncodeToString(e.Record[:])
+			}
+			if c := e.Of; c != nil {
+				ef.Of = &ofForm{Alarm: c.Alarm, Key: c.Key, EntryType: c.EntryType, Severity: c.Severity, Message: c.Message,
+					MessageID: c.MessageID, MessageArgs: c.MessageArgs, Origin: c.Origin}
+				if v := c.Event; v != nil {
+					ef.Of.Event = &alarmEventForm{v.Generator, v.SensorType, v.SensorNumber, v.EventType, v.Direction, v.Data}
+				}
 			}
 			lf.Entries = append(lf.Entries, ef)
 		}
@@ -373,10 +404,13 @@ func ReadDurable(w *jsonwalk.Walk, store, reports, logs int) (Durable, error) {
 			octets := func(to *[]byte) func() error {
 				return func() error {
 					text, err := w.Text(2*rmcp.MostSuites + 2)
-					if err == nil {
-						*to, err = hex.DecodeString(text)
+					if err != nil {
+						return err
 					}
-					return err
+					if *to, err = hex.DecodeString(text); err != nil {
+						return jsonwalk.ErrShape
+					}
+					return nil
 				}
 			}
 			return w.Object(map[string]func() error{"ids": octets(&d.Suites.Suites), "levels": octets(&d.Suites.Levels)})
@@ -443,6 +477,7 @@ func readLog(w *jsonwalk.Walk, left *int) (SavedLog, error) {
 					"at":    instantTo(w, &e.At),
 				}, map[string]func() error{
 					"record": func() (err error) { e.Record, err = record(w); return err },
+					"of":     func() (err error) { e.Of, err = alarmEntry(w); return err },
 				})
 				l.Entries = append(l.Entries, e)
 				return err
@@ -459,6 +494,42 @@ func readLog(w *jsonwalk.Walk, left *int) (SavedLog, error) {
 		l.History = &h
 	}
 	return l, err
+}
+
+// alarmEntry reads what an entry says of an alarm.
+func alarmEntry(w *jsonwalk.Walk) (*AlarmEntry, error) {
+	const maxArgs = 8
+	var e AlarmEntry
+	return &e, w.ObjectWith(map[string]func() error{
+		"alarm":     textTo(w, maxField, &e.Alarm),
+		"key":       textTo(w, maxField, &e.Key),
+		"entryType": textTo(w, maxField, &e.EntryType),
+		"severity":  textTo(w, maxField, &e.Severity),
+		"message":   textTo(w, maxField, &e.Message),
+	}, map[string]func() error{
+		"messageId": textTo(w, maxField, &e.MessageID),
+		"messageArgs": func() error {
+			return w.Elements(maxArgs, func() error {
+				var arg string
+				err := textTo(w, maxField, &arg)()
+				e.MessageArgs = append(e.MessageArgs, arg)
+				return err
+			})
+		},
+		"origin": textTo(w, maxField, &e.Origin),
+		"event": func() error {
+			v := &platform.LogEvent{}
+			e.Event = v
+			return w.Object(map[string]func() error{
+				"generator":    textTo(w, maxField, &v.Generator),
+				"sensorType":   textTo(w, maxField, &v.SensorType),
+				"sensorNumber": intTo(w, &v.SensorNumber),
+				"eventType":    intTo(w, &v.EventType),
+				"direction":    textTo(w, maxField, &v.Direction),
+				"data":         textTo(w, maxField, &v.Data),
+			})
+		},
+	})
 }
 
 // record reads a record of the system event log.

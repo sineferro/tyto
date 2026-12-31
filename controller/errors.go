@@ -214,6 +214,21 @@ func typed(head []wire.Header, f profile.Form) []wire.Header {
 	return out
 }
 
+// EndsAtHead says whether a client reads an answer of status to its head's end, whatever length the head states. A 205 has
+// no body either, but only its length says so.
+func EndsAtHead(status int) bool {
+	return status/100 == 1 || status == http.StatusNoContent || status == http.StatusNotModified
+}
+
+// borrowed is head, captured with an answer of another status, as an answer of status has it: without that one's length
+// where the status itself ends the answer at its head.
+func borrowed(head []wire.Header, status int) []wire.Header {
+	if !EndsAtHead(status) {
+		return head
+	}
+	return slices.DeleteFunc(slices.Clone(head), func(h wire.Header) bool { return strings.EqualFold(h.Name, "Content-Length") })
+}
+
 // Failure is the error answer at status to path, in the error form of the controller that answers path: this one's,
 // or for a path a relay owns, that relayed controller's, which answers it only while the relay is open: else the
 // answer is the Standin a read gets.
@@ -233,5 +248,6 @@ func (s *Sim) Failure(path string, status int) Answer {
 func (s *Sim) Unavailable(status int) Answer { return s.unavailable(status, s.m.View().Now()) }
 
 func (s *Sim) unavailable(status int, now time.Time) Answer {
-	return Answer{Status: status, Header: s.dated(s.errorHead(), now), Body: errorBody(s.errs, "GeneralError")}
+	return Answer{Status: status, Header: s.dated(borrowed(s.errorHead(), status), now),
+		Body: errorBody(s.errs, "GeneralError")}
 }

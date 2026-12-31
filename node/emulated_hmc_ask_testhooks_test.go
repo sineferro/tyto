@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -462,40 +463,38 @@ func TestEmulatedLinkStall(t *testing.T) {
 
 func TestEmulatedHMCWriteFresh(t *testing.T) {
 	t.Parallel()
-	t.Run("a write goes out on a connection of its own, never on one the firmware may have dropped", func(t *testing.T) {
+	t.Run("a write that the firmware takes and breaks off is not sent again", func(t *testing.T) {
 		cfg, p := hmcRig(t, false)
 		e, _ := hmcUp(t, cfg, p, 1)
+		var writes atomic.Int32
 		root := hmcServing(t, e.n, func(w http.ResponseWriter, r *http.Request) {
 			if r.Method != http.MethodGet {
-				_, _ = io.WriteString(w, hmcSaid)
-				return
+				writes.Add(1)
+				panic(http.ErrAbortHandler) // it closes the connection with no answer
 			}
-			c, buf, err := http.NewResponseController(w).Hijack()
-			if err != nil {
-				return
-			}
-			_, _ = buf.WriteString("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
-			_ = buf.Flush()
-			c.Close() // an idle connection the firmware drops, as a server does at its own idle bound
+			_, _ = io.WriteString(w, hmcSaid)
 		})
 		hmcAnswers(t, e, root)
 		addr := e.n.RedfishAddr().String()
 		token := nodetest.LoginAt(t, addr, replayAccount)
-		if code, _ := relayedWith(t, addr, token, ""); code != 200 {
-			t.Fatalf("the read = %d", code)
-		}
-		c, err := tls.Dial("tcp", addr, &tls.Config{InsecureSkipVerify: true}) //nolint:gosec // the node's test certificate
-		testkit.Must(t, err)
-		defer c.Close()
-		testkit.Must(t, c.SetDeadline(time.Now().Add(failsafe)))
-		_, err = io.WriteString(c, "PATCH "+hmcPath+" HTTP/1.1\r\nHost: bmc\r\nX-Auth-Token: "+token+
-			"\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}")
-		testkit.Must(t, err)
-		resp, err := http.ReadResponse(bufio.NewReader(c), nil)
-		testkit.Must(t, err)
-		resp.Body.Close()
-		if resp.StatusCode != 200 {
-			t.Errorf("the write after a dropped connection = %d, want the firmware's 200", resp.StatusCode)
+		for _, method := range []string{http.MethodDelete, http.MethodPut} {
+			writes.Store(0)
+			if code, _ := relayedWith(t, addr, token, ""); code != 200 { // it leaves a connection to send the write on
+				t.Fatalf("the read = %d", code)
+			}
+			c, err := tls.Dial("tcp", addr, &tls.Config{InsecureSkipVerify: true}) //nolint:gosec // the node's test certificate
+			testkit.Must(t, err)
+			testkit.Must(t, c.SetDeadline(time.Now().Add(failsafe)))
+			_, err = io.WriteString(c, method+" "+hmcPath+" HTTP/1.1\r\nHost: bmc\r\nX-Auth-Token: "+token+
+				"\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}")
+			testkit.Must(t, err)
+			resp, err := http.ReadResponse(bufio.NewReader(c), nil)
+			testkit.Must(t, err)
+			resp.Body.Close()
+			c.Close()
+			if n := writes.Load(); n != 1 || resp.StatusCode != 503 {
+				t.Errorf("the firmware had the %s %d times, and the client was answered %d", method, n, resp.StatusCode)
+			}
 		}
 	})
 }

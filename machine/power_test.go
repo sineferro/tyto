@@ -4,6 +4,7 @@ package machine_test
 
 import (
 	"cmp"
+	"fmt"
 	"testing"
 	"time"
 
@@ -336,7 +337,7 @@ func TestGuards(t *testing.T) {
 		wantValue(t, m, bioActive, "2.0", "an unguarded reset of the same host applies")
 	})
 	t.Run("a guard reads a value only while it is valid", func(t *testing.T) {
-		const ok = "q:psu1.ok"
+		const ok = "q:fan1.serial"
 		for _, v := range []machine.Validity{machine.Valid, machine.Unpowered, machine.Absent} {
 			hw, state := guarded()
 			hw.Statechart["riser"] = chart("host", []string{statekey.PowerRegion}, map[string]string{"power-on": "propagate"},
@@ -492,5 +493,134 @@ func TestPowerRequests(t *testing.T) {
 		mustDo(t, m, armOn, machine.Applied)
 		mustDo(t, m, cmd(bmc, machine.Power{Computer: "arm", Op: machine.Off}), machine.Unreachable)
 		wantValue(t, m, armPower, statekey.PowerOn, "its own controller reaches it")
+	})
+}
+
+// twinCycle is an AC cycle of the host of twinHardware, which also has a computer named arm.
+var twinCycle = reset(operator, machine.ACCycle)
+
+func ofArm(from machine.Source, op machine.PowerOp) machine.Command {
+	return cmd(from, machine.Power{Computer: "arm", Op: op})
+}
+
+// The computers of a machine have one AC, so a cycle of it by one takes the others down as any loss does.
+func TestACCycleOfOneComputerOfTwo(t *testing.T) {
+	armResets, armBoot := statekey.Region("arm", statekey.Resets), statekey.Region("arm", statekey.BootProgress)
+	const lasts = 5 * time.Second
+	slow := map[string]machine.Delays{"host": {Resets: map[machine.ResetClass]time.Duration{machine.ACCycle: lasts}}}
+	is := func(host, arm string) map[statekey.Key]machine.Value {
+		return map[statekey.Key]machine.Value{nodePower: valid(statekey.Main), hostPower: valid(host), armPower: valid(arm),
+			hostResets: valid("5"), armResets: valid("7")}
+	}
+	const on, off = statekey.PowerOn, statekey.PowerOff
+	shows := func(t *testing.T, m *machine.Core, host, arm, hostCount, armCount string) {
+		t.Helper()
+		v := read(m.View(), hostPower, armPower, hostResets, armResets)
+		for k, want := range map[statekey.Key]string{hostPower: host, armPower: arm, hostResets: hostCount, armResets: armCount} {
+			if v[k].Text != want {
+				t.Errorf("%s is %q, want %q", k, v[k].Text, want)
+			}
+		}
+	}
+	started := func(hw *platform.Hardware) { // the other computer comes on with the AC
+		hw.Statechart["arm"] = chart("", []string{statekey.PowerRegion},
+			map[string]string{"ac-loss": "propagate", "ac-restore": "power-on"}, nil)
+	}
+	for name, c := range map[string]struct {
+		hw                  func(*platform.Hardware)
+		host, arm           string
+		hostThen, armThen   string // once the AC is back
+		hostCount, armCount string
+	}{
+		"both on: the one named starts again, and the other stays off": {nil, on, on, on, off, "7", "8"},
+		"the other off: it counts nothing":                             {nil, on, off, on, off, "7", "7"},
+		"the one named off: the other goes down all the same":          {nil, off, on, off, off, "5", "8"},
+		"a chart that starts the other with the AC":                    {started, on, on, on, on, "7", "8"},
+		"a chart that starts it, off before":                           {started, on, off, on, on, "7", "7"},
+		"a chart that starts it, the one named off":                    {started, off, on, off, on, "5", "8"},
+		"a chart that does not take the loss": {func(hw *platform.Hardware) {
+			hw.Statechart["arm"] = chart("", []string{statekey.PowerRegion}, nil, nil)
+		}, on, on, on, off, "7", "8"},
+	} {
+		for _, delays := range []map[string]machine.Delays{nil, slow} {
+			t.Run(fmt.Sprintf("%s, delayed %t", name, delays != nil), func(t *testing.T) {
+				hw := twinHardware()
+				if c.hw != nil {
+					c.hw(hw)
+				}
+				m, clk := driven(t, rigOpts{hw: hw, state: is(c.host, c.arm), delays: delays})
+				applied(t, m, twinCycle)
+				if delays != nil && c.host == on {
+					wantValue(t, m, armPower, off, "while the AC is away")
+					clk.Advance(lasts)
+				}
+				shows(t, m, c.hostThen, c.armThen, c.hostCount, c.armCount)
+			})
+		}
+	}
+	t.Run("the parts below the other lose their power whatever their charts take", func(t *testing.T) {
+		hw := twinHardware()
+		hw.Components = map[string]platform.Component{"card": {Kind: "gpu"}}
+		hw.Statechart["card"] = chart("arm", []string{statekey.PowerRegion}, nil, nil)
+		state := is(on, on)
+		state[pw("card")] = valid(on)
+		m := build(t, rigOpts{hw: hw, state: state})
+		applied(t, m, twinCycle)
+		wantValue(t, m, pw("card"), off, "after the cycle")
+	})
+	t.Run("the POST and the transitions of the other end", func(t *testing.T) {
+		hw := twinHardware()
+		hw.Statechart["arm"] = chart("", []string{statekey.PowerRegion, statekey.BootProgress},
+			map[string]string{"ac-loss": "propagate"}, nil)
+		state := is(on, off)
+		state[armBoot] = valid(statekey.BootNone)
+		m, clk := driven(t, rigOpts{hw: hw, state: state, hosts: map[string]machine.Host{"arm": none(machine.OSHonours)["host"]}})
+		applied(t, m, ofArm(armBMC, machine.On))
+		wantValue(t, m, armBoot, cpuInit, "as it starts")
+		applied(t, m, twinCycle)
+		wantValue(t, m, armBoot, statekey.BootNone, "after the cycle")
+		seq := m.View().Seq()
+		clk.Advance(time.Hour)
+		for _, b := range since(t, m, seq) {
+			for _, e := range b.Events {
+				if e.Key.Owner() == "arm" {
+					t.Errorf("%s changes after the loss", e.Key)
+				}
+			}
+		}
+	})
+	t.Run("a start of the other that is under way ends, whatever its chart takes", func(t *testing.T) {
+		hw := twinHardware()
+		hw.Statechart["arm"] = chart("", []string{statekey.PowerRegion}, nil, nil)
+		m, clk := driven(t, rigOpts{hw: hw, state: is(on, off), delays: map[string]machine.Delays{"arm": {On: lasts}}})
+		applied(t, m, ofArm(armBMC, machine.On), twinCycle)
+		clk.Advance(lasts)
+		wantValue(t, m, armPower, off, "after the time of the start")
+	})
+	t.Run("without AC the other takes no power-on, reset or cycle until it is back", func(t *testing.T) {
+		m, clk := driven(t, rigOpts{hw: twinHardware(), state: is(on, on), delays: slow})
+		applied(t, m, twinCycle)
+		mustDo(t, m, ofArm(armBMC, machine.On), machine.Refused)
+		mustDo(t, m, cmd(armBMC, machine.Reset{Target: "arm", Class: machine.ACCycle}), machine.Refused)
+		applied(t, m, ofArm(operator, machine.Button), cmd(operator, machine.Reset{Target: "arm", Class: machine.ACCycle}))
+		shows(t, m, off, off, "7", "8")
+		clk.Advance(lasts)
+		shows(t, m, on, off, "7", "8")
+		applied(t, m, ofArm(armBMC, machine.On))
+		wantValue(t, m, armPower, on, "once the AC is back")
+	})
+	t.Run("a power-off of the one named ends the cycle, and the AC is back", func(t *testing.T) {
+		hw := twinHardware()
+		started(hw)
+		m, clk := driven(t, rigOpts{hw: hw, state: is(on, on), delays: slow})
+		applied(t, m, twinCycle, hostOff)
+		shows(t, m, off, on, "7", "8")
+		clk.Advance(lasts)
+		shows(t, m, off, on, "7", "8")
+	})
+	t.Run("a DC cycle of one leaves the other alone", func(t *testing.T) {
+		m := build(t, rigOpts{hw: twinHardware(), state: is(on, on)})
+		applied(t, m, reset(bmc, machine.DCCycle))
+		shows(t, m, on, on, "7", "7")
 	})
 }

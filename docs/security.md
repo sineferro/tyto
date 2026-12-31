@@ -11,7 +11,7 @@ what, and where the lines are drawn. Taking that data is roost's work, `tyto cap
 | Credentials | A served account, the operator API's token. They grant control |
 | Identifiers | Serials, MAC and IP addresses, hostnames, UUIDs, certificates. They identify a real machine and site |
 | Raw captures and traces | Credentials and identifiers of a real unit, unsanitized |
-| Snapshots | Account password digests, BIOS settings with their passwords, and a replaced certificate's key in clear |
+| Snapshots | Account password digests, BIOS settings with their passwords, an attached image's address with any token in its query, and a replaced certificate's key in clear |
 
 ## Threat model
 

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/backend"
 	"github.com/sineferro/tyto/machine/machinetest"
@@ -69,6 +70,24 @@ func TestBackendFollowsAC(t *testing.T) {
 			t.Fatalf("the backend got %+v", got)
 		}
 		advance(10 * time.Second)
+		wantOrders(t, b, anOrder(start, 1), anOrder(kill, 1), anOrder(dark, 1), anOrder(lit, 1), anOrder(start, 2))
+	})
+	t.Run("a power-off in a cycle ends it, with the AC back", func(t *testing.T) {
+		m, b, _ := on(t, true, map[string]machine.Delays{"host": {
+			Resets: map[machine.ResetClass]time.Duration{machine.ACCycle: 10 * time.Second}}})
+		applied(t, m, hostOn, acCycle, hostOff, hostOn)
+		wantOrders(t, b, anOrder(start, 1), anOrder(kill, 1), anOrder(dark, 1), anOrder(lit, 1), anOrder(start, 2))
+	})
+	t.Run("the backend of another computer, whose chart takes no loss, is given a kill and both", func(t *testing.T) {
+		hw := twinHardware()
+		hw.Statechart["arm"] = chart("", []string{statekey.PowerRegion, statekey.BootProgress}, nil, nil)
+		state := twinOff()
+		state[nodePower], state[hostPower] = valid(statekey.Main), valid(statekey.PowerOn)
+		state[armPower], state[statekey.Region("arm", statekey.BootProgress)] = valid(statekey.PowerOn), valid(complete)
+		m := build(t, rigOpts{hw: hw, state: state, hosts: map[string]machine.Host{"arm": none(machine.OSHonours)["host"]}})
+		b := machinetest.NewBackend()
+		attachTo(t, m, "arm", mains{b, true})
+		applied(t, m, acCycle, ofArm(armBMC, machine.On))
 		wantOrders(t, b, anOrder(start, 1), anOrder(kill, 1), anOrder(dark, 1), anOrder(lit, 1), anOrder(start, 2))
 	})
 	t.Run("of the losses that wait the last stays, past the bound too", func(t *testing.T) {

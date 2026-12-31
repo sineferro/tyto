@@ -99,6 +99,9 @@ func Derive(in Inputs) (Derived, error) {
 	if err != nil {
 		return Derived{}, d.stated.Refused(err)
 	}
+	if err := b.limits(&pl.Hardware, in.Resources, d.stated.All); err != nil {
+		return Derived{}, d.stated.Refused(err)
+	}
 	b, initial, err := b.Initial(&pl.Hardware, pl.Bundle.Components)
 	if err != nil {
 		return Derived{}, err

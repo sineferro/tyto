@@ -99,7 +99,7 @@ func TestContract(t *testing.T) {
 	}
 	for id, op := range map[string]operation{
 		"status": getStatus, "clock": getClock, "machine": getMachine, "machine-changes": getMachineChanges,
-		"controller-clocks": getControllerClocks, "schedule": getSchedule, "schedule-add": addSchedule,
+		"alarms": getAlarms, "controller-clocks": getControllerClocks, "schedule": getSchedule, "schedule-add": addSchedule,
 		"schedule-clear": clearSchedule, "snapshot": getSnapshot, "snapshot-taken": getTaken, "restore": restoreSnapshot,
 		"restore-check": checkRestore,
 	} {
@@ -138,6 +138,8 @@ func TestBoundsArePublished(t *testing.T) {
 		fmt.Sprintf("%d s (`nodeapi.defaultLimit`)", defaultLimit/time.Second),
 		fmt.Sprintf("%d (`nodeapi.keptOpen`)", keptOpen),
 		fmt.Sprintf("%d (`nodeapi.MaxLinks`)", MaxLinks),
+		fmt.Sprintf("%d (`nodeapi.MaxInputs`)", MaxInputs),
+		fmt.Sprintf("%d KiB (`nodeapi.MaxInputsBody`", MaxInputsBody>>10),
 		fmt.Sprintf("%d KiB\n  (`nodeapi.MaxLinksBody`", MaxLinksBody>>10),
 	} {
 		if !strings.Contains(string(page), " "+bound) {

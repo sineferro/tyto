@@ -42,7 +42,7 @@ func changed(t *testing.T, changes []machines.Change, steps ...string) map[strin
 }
 
 // serving are the machines of the test roost that serve IPMI over LAN.
-var serving = []string{"counted", "desync", "host", "host-on", "stored", "surface"}
+var serving = []string{"counted", "desync", "gpu-node", "host", "host-on", "limits", "liquid-tray", "stored", "surface"}
 
 // asOperator are the members of a command in an operator's session, and info those of Get Session Info of that session.
 const (

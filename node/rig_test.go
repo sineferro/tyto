@@ -40,7 +40,8 @@ func (c rig) config() Config {
 		Admin: endpoint.Config{Address: c.AdminAddr, Token: c.AdminToken}, IPMIAddr: testkit.Loopback(),
 		Seed: c.Seed, Accounts: c.Accounts, Generated: c.Generated,
 		Index: c.Index, Level: c.Level, Host: c.Host, HostProgram: c.HostProgram, Emulate: c.Emulate,
-		EmulateHMC: c.EmulateHMC, Place: c.Place, PinWrites: c.PinWrites, GraphQL: c.GraphQL}
+		EmulateHMC: c.EmulateHMC, Place: c.Place, PinWrites: c.PinWrites, GraphQL: c.GraphQL,
+		AlarmsOff: c.AlarmsOff}
 	if len(c.Readers) > 0 {
 		cfg.Admin.ReadToken = c.Readers[0]
 	}

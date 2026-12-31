@@ -100,11 +100,15 @@ func TestBootCarriedToAGrownLog(t *testing.T) {
 	logs := []controller.EventLog{{Name: "sel", Service: svc, Entries: svc + "/Entries", Model: platform.LogModel{
 		Capacity: 8, Full: "wrap", Entries: map[string]platform.LogEntry{
 			"up":  entry("the reset", platform.LogTrigger{Event: "controller-reset"}),
-			"fan": entry("the fan", platform.LogTrigger{Key: "fan.power"})}}}}
+			"fan": {EntryType: "Event", Severity: "OK", Message: "the fan"}}}}}
+	told := controller.Alarms{Own: map[string]platform.Alarm{"fan": {Log: []platform.AlarmLog{{In: "sel", Entry: "fan"}}}},
+		Told: func(platform.Alarm, platform.AlarmLog, platform.LogChange) (platform.LogEntry, bool) {
+			return logs[0].Model.Entries["fan"], true
+		}}
 	level := func(logged bool) *wrig {
 		w := withReset(writesWith(f.forms, nil))
 		if logged {
-			w.Logs = logs
+			w.Logs, w.Alarms = logs, told
 		}
 		return writeRigOn(t, f, tree, controller.WithWrites(w))
 	}
@@ -113,7 +117,8 @@ func TestBootCarriedToAGrownLog(t *testing.T) {
 			from, to := level(logged), level(true)
 			from.sim.Reset()
 			to.sim.Continue(from.sim)
-			to.m.Publish(machine.Command{}, machine.Change{Key: "fan.power", Value: ok("On")})
+			to.m.Publish(machine.Command{}, machine.Change{Key: "a:fan:fan.power", Value: ok(statekey.SinceText(time.Unix(0, 0),
+				"On"))})
 			to.after(time.Hour)
 			list := string(to.do("GET", svc+"/Entries", "", basicFor(admin)).Body)
 			first := string(to.do("GET", svc+"/Entries/1", "", basicFor(admin)).Body)

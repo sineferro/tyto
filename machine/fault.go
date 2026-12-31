@@ -58,20 +58,26 @@ func (a Replace) form(m *Core, _ Source) (scope, bool) {
 }
 
 // do puts a new part in place of one: reseated, with its identity, and with no fault the old one had standing, on
-// its seating, its health or its signals.
+// its seating, its health or its signals. Nor has it the dirt of the old one.
 func (a Replace) do(m *Core, tx *txn, _ Source) Result {
 	m.discard(tx, a.Component)
 	m.reseat(tx, a.Component)
 	m.renew(tx, a)
+	tx.renewed = append(tx.renewed, a.Component)
+	if m.metal != nil {
+		tx.clear(m.metal.fouls[a.Component])
+	}
 	if len(m.bodied(a.Component)) > 0 {
 		m.swapped(tx, a)
 	}
 	tx.clear(statekey.Faulted(a.Component, statekey.FaultMisseat))
-	for _, k := range []statekey.Key{statekey.Region(a.Component, statekey.HealthRegion),
-		statekey.Region(a.Component, statekey.KeptHealth)} {
+	for _, k := range []statekey.Key{tx.alarms.given(a.Component), statekey.Region(a.Component, statekey.KeptHealth)} {
 		if _, ok := tx.get(k); ok {
 			tx.put(k, statekey.HealthOK)
 		}
+	}
+	if tx.alarms.isRated(a.Component) {
+		tx.unkept = append(tx.unkept, a.Component)
 	}
 	for _, id := range m.sig.order {
 		if strings.HasPrefix(id, a.Component+".") {
@@ -202,17 +208,22 @@ func (a Misseat) do(m *Core, tx *txn, _ Source) Result {
 	return Result{}
 }
 
-// Condition sets a condition on a component, with the health it gives the part, HealthWarning or HealthCritical, or
-// ends the part's condition with HealthOK. A part whose condition is critical is not healthy to a power constraint.
+// Condition sets a condition on a component, with the health it gives the part, HealthWarning or HealthCritical, or ends the
+// part's condition with HealthOK. A part whose health is critical is not healthy to a power constraint. A part whose
+// health alarms may worsen shows the worst of its condition and of what they give; a computer takes a condition only so.
 type Condition struct{ Component, Health string }
 
 func (a Condition) form(m *Core, _ Source) (scope, bool) {
-	return scope{}, m.isPart(a.Component) && slices.Contains(statekey.Healths, a.Health)
+	return scope{}, (m.isPart(a.Component) || m.head.alarms.isRated(a.Component)) && slices.Contains(statekey.Healths, a.Health)
 }
 
 // do gives a part the health a condition gives it, which the health kept takes where it is worse; one ended
 // leaves the health kept as it was.
 func (a Condition) do(m *Core, tx *txn, _ Source) Result {
+	if tx.alarms.isRated(a.Component) {
+		tx.put(tx.alarms.given(a.Component), a.Health)
+		return Result{}
+	}
 	tx.put(statekey.Region(a.Component, statekey.HealthRegion), a.Health)
 	kept := statekey.Region(a.Component, statekey.KeptHealth)
 	was := statekey.HealthOK
@@ -294,6 +305,9 @@ func (m *Core) putBack(tx *txn, part string) ([]string, bool) {
 	by := m.outAbove(tx, part)
 	mark := func(p string) {
 		if by == "" {
+			if _, out := tx.get(statekey.Faulted(p, statekey.FaultAbsent)); out {
+				tx.renewed = append(tx.renewed, p)
+			}
 			tx.clear(statekey.Faulted(p, statekey.FaultAbsent))
 		} else {
 			tx.put(statekey.Faulted(p, statekey.FaultAbsent), by)
@@ -464,13 +478,20 @@ func (m *Core) heal(tx *txn, part string, evs []string) {
 	if part != "" {
 		parts = []string{part}
 	}
+	rated := false
 	for _, p := range parts {
 		if part == "" && m.unfed(tx.lostFeeds, p) {
 			continue
 		}
-		h, k := statekey.Region(p, statekey.HealthRegion), statekey.Region(p, statekey.KeptHealth)
+		h, k := tx.alarms.given(p), statekey.Region(p, statekey.KeptHealth)
 		if v, ok := tx.get(h); ok && ends && v.Text != statekey.HealthOK {
 			tx.put(h, statekey.HealthOK)
+		}
+		if tx.alarms.isRated(p) {
+			if rated = true; keeps {
+				tx.unkept = append(tx.unkept, p)
+			}
+			continue
 		}
 		now := tx.text(h)
 		if now == "" {
@@ -479,5 +500,9 @@ func (m *Core) heal(tx *txn, part string, evs []string) {
 		if v, ok := tx.get(k); ok && keeps && v.Text != now {
 			tx.put(k, now)
 		}
+	}
+	if rated { // for a guard of the same act, before the readings are judged
+		m.judgeAlarms(tx, false)
+		m.updateHealth(tx)
 	}
 }

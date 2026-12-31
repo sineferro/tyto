@@ -32,8 +32,8 @@ Where that finds nothing, work from the help of each command, `docs/reference/ex
 - The user and password stay in the environment: never in a flag, a file or the chat.
 - Pin the certificate with `--tls-fingerprint`, once the user has confirmed it. Never pass `--insecure`, nor drop the pin to
   get past a mismatch, without the user's say.
-- Never read, list, copy, upload or commit a raw capture, a staged output, anything marked `UNSANITIZED`, an identity map or a
-  key. Describe a problem by file, JSON pointer, class and length, never by value.
+- Never read, list, copy, upload or commit a raw capture, a staged output, anything marked `UNSANITIZED`, or a key.
+  Describe a problem by file, JSON pointer, class and length, never by value.
 - Read the exit code itself, never through a pipe, and look it up before the next step. After a refused login (11), do not try
   again: tell the user.
 - An output may be shared only when `tyto capture verify` exits 0 and the user has read its report.

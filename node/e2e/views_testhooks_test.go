@@ -363,7 +363,8 @@ func (cv *crossView) walk(hw platform.Hardware) {
 		on, sig := []string{s}, `{"signal":"`+s+`"}`
 		cv.act(held, on, "hold", `{"signal":"`+s+`","value":"3000"}`)
 		cv.act(held, on, "release", sig)
-		if !strings.HasPrefix(hw.Signals[s].From, "counter(") { // a counter takes no offset
+		// What goes on from what it last read takes no offset.
+		if from := hw.Signals[s].From; !strings.HasPrefix(from, "counter(") && !strings.HasPrefix(from, "hysteresis(") {
 			cv.act(offset, on, "offset", `{"signal":"`+s+`","by":"-7"}`)
 			cv.act(offset, on, "release", sig)
 		}

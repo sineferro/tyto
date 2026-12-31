@@ -6,6 +6,8 @@ import (
 	"io"
 	"slices"
 	"strconv"
+
+	"github.com/sineferro/roost/platform/statekey"
 )
 
 // The closed words of the snapshot and of a key, for the golden.
@@ -126,3 +128,24 @@ func (m *Core) SampleAnew() {
 
 // Works says whether a part works, as a Parts backend of computer is told of its own, by what readers are shown now.
 func (m *Core) Works(computer, part string) bool { return m.works(m.View().Value, computer, part) }
+
+// SetAlarmFits sets how many keys the alarms of an operator may fit until the function it returns restores it.
+func SetAlarmFits(n int) func() {
+	f := maxAlarmFits
+	maxAlarmFits = n
+	return func() { maxAlarmFits = f }
+}
+
+// KeptAlarms is what the machine keeps of its alarms, and the same worked out from nothing.
+func (m *Core) KeptAlarms() (kept, anew any) {
+	m.submit(func() {
+		t := m.head.alarms
+		again, _ := m.table(t.set("", nil), &alarmTable{})
+		type all struct {
+			table *alarmTable
+			stand map[statekey.Key]struct{}
+		}
+		kept, anew = all{t, m.head.stand}, all{again, standingIn(m.head.vals)}
+	})
+	return kept, anew
+}

@@ -190,7 +190,7 @@ func ResourceAt(t *testing.T, s *importer.Store, p string) importer.Resource {
 }
 
 // WantExpanded is body as the expand e gives it from the capture s: each reference e selects is replaced by the captured
-// object it names, as rfbody.InlineAt splices them. A relayed resource is expanded no more than relayCap levels below.
+// object it names, as redfish.Inline splices them. A relayed resource is expanded no more than relayCap levels below.
 func WantExpanded(t testing.TB, s *importer.Store, body []byte, e redfish.Expand, relayCap int) []byte {
 	t.Helper()
 	parts, err := redfish.Inline(body, e, func(p string, _ int) ([]byte, int, bool) {

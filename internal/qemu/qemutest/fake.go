@@ -48,6 +48,8 @@ type Conf struct {
 	NoType     string // the device type that it has not, where it has every other that it is asked for
 	MuteType   string // the device type that it does not answer about, and does not end
 	Snoops     bool   // its LPC device has the snoop channels of the host's POST codes
+	NoADC      bool   // it refuses every property of the converter's engines, as an emulator without them does
+	Package    string // what it says after the number of its version, 11.2.0
 	Events     string // the trace events it lists when asked for them, in place of running, one to a line
 }
 
@@ -499,6 +501,11 @@ func (f *fakeProc) serve(conf Conf) {
 			f.gm.Lock()
 			status := f.status
 			f.gm.Unlock()
+			if c.Execute == "query-version" { // asked once, of the proof of a command line; no test waits for it
+				f.write(f.qmp, fmt.Sprintf(`{"return": {"qemu": {"micro": 0, "minor": 2, "major": 11}, "package": %q}, "id": %d}`+
+					"\r\n", conf.Package, c.ID))
+				continue
+			}
 			if c.Execute == "query-status" && status != "" {
 				f.say(map[string]any{"saw": c.Execute, "args": c.Arguments})
 				f.write(f.qmp, fmt.Sprintf(`{"return": {"running": %t, "status": %q}, "id": %d}`+"\r\n",
@@ -522,6 +529,10 @@ func (f *fakeProc) serve(conf Conf) {
 			}
 			if c.Execute == conf.Refuse {
 				f.refuseAs(cmp.Or(conf.Class, "GenericError"), c.ID)
+				continue
+			}
+			if conf.NoADC && strings.Contains(string(c.Arguments), `"/machine/soc/adc/`) {
+				f.refuse(c.ID)
 				continue
 			}
 			if onPin {

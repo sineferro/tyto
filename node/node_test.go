@@ -24,7 +24,6 @@ import (
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node/nodetest"
 	"github.com/sineferro/tyto/view/https"
 	"github.com/sineferro/tyto/view/ipmi"
@@ -501,11 +500,6 @@ func TestSynthesis(t *testing.T) {
 		}
 	})
 }
-
-// actless carries no write to the machine.
-type actless struct{}
-
-func (actless) Act(string, []controller.Property, machine.Instant) machine.Act { return nil }
 
 // TestRequestsDroppedAcrossLives pins that a restart counts the log it empties as dropped.
 func TestRequestsDroppedAcrossLives(t *testing.T) {

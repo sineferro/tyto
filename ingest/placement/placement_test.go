@@ -112,6 +112,19 @@ func TestUnder(t *testing.T) {
 	}
 }
 
+// A link that ends in a slash is of the resource too, in a body that has the path in no other form.
+func TestUnderSlashedLink(t *testing.T) {
+	const slashed = `{"Members":[{"@odata.id":"` + trayPath + `/","Oem":{"Slot":8}}]}`
+	p, err := New(declared(trayPath+"#/Oem/Slot"), map[string]string{"slot": "12"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	query, _ := p.Under(recorded.New(held{trayBody, slashed})).Store().Query(listPath, listQuery)
+	if want := strings.Replace(slashed, "8", "12", 1); string(query.Body) != want {
+		t.Errorf("Query gives %s, want %s", query.Body, want)
+	}
+}
+
 func TestNew(t *testing.T) {
 	for _, c := range []struct{ name, value, want string }{
 		{"row", "1", "the node's platform declares no such place"},

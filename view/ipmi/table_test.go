@@ -45,6 +45,7 @@ type desk struct {
 	boot     ipmitable.BootOptions
 	booted   *ipmitable.BootChange // the last that it was asked for
 	readings ipmitable.SensorReadings
+	held     map[ipmi.SensorID]ipmitable.SensorThresholds // of the sensors of which one was changed
 	devices  map[uint8][]byte
 	lan      ipmitable.LANParameters
 	log      logDesk

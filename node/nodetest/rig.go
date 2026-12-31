@@ -38,6 +38,7 @@ type Rig struct {
 	Platform  string // the platform tree to model the capture on; none replays
 	Bundle    string
 	PinWrites bool
+	AlarmsOff bool
 	Level     func(bundle string) (*admission.Resolved, error)
 	Roost     string // the roost the families and the platform tree come from; tyto's test roost for a replay where empty
 }

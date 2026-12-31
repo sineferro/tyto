@@ -138,7 +138,7 @@ func TestStateRows(t *testing.T) {
 // the state is read from the place the row binds, and a presence holds none.
 func TestStatedKeys(t *testing.T) {
 	rows := []platform.StatedRow{stated(sys+"#/PowerState", "host.power"),
-		stated(bios+"#/Attributes/{name}", "host.setting.{name}"), stated(procs+"/ACC_{n}#/Status/State", "c:gpu{n}")}
+		stated(bios+"#/Attributes/{name*}", "host.setting.{name}"), stated(procs+"/ACC_{n}#/Status/State", "c:gpu{n}")}
 	b, err := generate.Generate(resources(stateCapture, nil), rows, nums)
 	if err != nil {
 		t.Fatal(err)
@@ -382,7 +382,7 @@ func TestSharedKey(t *testing.T) {
 	t.Run("stated text that names one key twice with two values is refused", func(t *testing.T) {
 		bodies := maps.Clone(stateCapture)
 		bodies[bios] = `{"Attributes":{"A":"x"},"Pending":{"A":"y"}}`
-		_, err := generate.Generate(resources(bodies, nil), []platform.StatedRow{stated(bios+"#/{k}/A", "host.setting.A")}, nums)
+		_, err := generate.Generate(resources(bodies, nil), []platform.StatedRow{stated(bios+"#/{k*}/A", "host.setting.A")}, nums)
 		if !errors.Is(err, quantity.ErrQuantity) {
 			t.Errorf("%v, want %v", err, quantity.ErrQuantity)
 		}

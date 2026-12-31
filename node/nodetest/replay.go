@@ -15,9 +15,12 @@ import (
 
 	"github.com/sineferro/libhootl/encoding/jsondoc"
 	"github.com/sineferro/libhootl/net/wire"
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/start/importer"
+	"github.com/sineferro/roost/start/quantity"
 	"github.com/sineferro/roost/testing/admitted"
 	"github.com/sineferro/roost/testing/fixtures"
 	"github.com/sineferro/roost/testing/machines"
@@ -200,6 +203,23 @@ func CapturedDefects(n Validated) (rows []string) {
 func BootOf(t *testing.T, m *machines.M, c answerer.ID) time.Duration {
 	t.Helper()
 	return generate.BootTime(&m.PlatformAt(t, m.Bundles(t)[0]).Hardware, string(c))
+}
+
+// SensorOf is the path of the first sensor of m's BMC, and the signal that its platform has drive its reading.
+func SensorOf(t *testing.T, m *machines.M) (path, signal string) {
+	t.Helper()
+	path = m.Path("Sensor", 0)
+	bodies := []quantity.Resource{{Path: path, Body: []byte(`{"Reading":1}`), Controller: string(answerer.BMC)}}
+	for _, set := range m.PlatformAt(t, m.Bundles(t)[0]).Sets {
+		for _, row := range set.Stated {
+			bound, _ := quantity.Expand(bodies, []platform.StatedRow{row}) // refused for a row of any other place
+			if k, ok := bound[path+"#/Reading"].Source.Key(); ok && k.Class() == statekey.QuantityKey {
+				return path, k.Name()
+			}
+		}
+	}
+	t.Fatalf("the platform states no signal for the reading of %s", path)
+	return "", ""
 }
 
 // FeedBody is the operator's body naming m's one external feed.

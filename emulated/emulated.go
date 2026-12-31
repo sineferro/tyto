@@ -149,6 +149,9 @@ type Controller struct {
 	shown  map[string]*press // the presses on the buttons' lines
 	nudge  chan struct{}     // the lines have something to apply
 
+	volts      map[string]float64 // what each signal on an analog input holds; lm's
+	nudgeVolts chan struct{}      // they changed
+
 	mu      sync.Mutex         // everything below
 	macs    map[string][6]byte // what the start made last had, which nothing changes; before any, those at Open
 	cur     *run               // the process that runs or is being launched
@@ -169,6 +172,7 @@ type Controller struct {
 	overWiped  bool   // because its environment had lost the file's variables
 	defaultsAt int64  // where the boot flash holds its boot loader's built-in variables, where the recipe names them
 	sum        string // the image's hash at Open, which a reset to factory builds from only if it is still
+	version    string // the emulator's, asked at Open
 
 	read map[int][sha256.Size]byte // the digest of each held flash, by its place in the storage, as last read; ReadHeld's
 
@@ -252,7 +256,8 @@ func Open(cfg Config) (*Controller, error) {
 	c = &Controller{cfg: cfg, parts: parts, reconfigured: reconfigured, lock: lock, macs: macs,
 		addr: addr, forwards: forwards, packets: packets, repick: port == "0",
 		wake: make(chan struct{}, 1), inputs: map[string]bool{}, shown: map[string]*press{}, nudge: make(chan struct{}, 1),
-		tellers: make(chan struct{}, 1), quit: make(chan struct{}), tellerDone: make(chan struct{}),
+		nudgeVolts: make(chan struct{}, 1),
+		tellers:    make(chan struct{}, 1), quit: make(chan struct{}), tellerDone: make(chan struct{}),
 		turn: make(chan struct{}, 1), uart: &uartText{wake: make(chan struct{}, 1)}, streams: map[int]context.CancelFunc{}}
 	if cfg.Recipe.ESPI != nil {
 		c.findESPI()
@@ -483,6 +488,12 @@ func (c *Controller) removeSockets() {
 
 // Unlisted says the image is none that the recipe lists.
 func (c *Controller) Unlisted() bool { return c.unlisted }
+
+// Image is the SHA-256 of the image that the controller was opened with, in hex.
+func (c *Controller) Image() string { return c.sum }
+
+// Version is the version of the emulator, with what its builder added to it.
+func (c *Controller) Version() string { return c.version }
 
 // Close ends the emulator and waits for the controller's goroutines, the teller's word under way included: no word is told
 // once it has returned. It is safe to call twice.

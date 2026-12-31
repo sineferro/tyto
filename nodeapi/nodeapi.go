@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/sineferro/libhootl/clock"
+
+	"github.com/sineferro/tyto/nodeapi/bodies"
 )
 
 // Ask makes one request of a node, which has limit by c to answer it. The error is an ErrNoAnswer where that or a deadline of
@@ -43,6 +45,9 @@ type Node interface {
 	Machine(ctx context.Context) (Machine, error)
 	// Changes is what changed in the machine after the change numbered after, within the life Machine gave.
 	Changes(ctx context.Context, after uint64) (Changes, error)
+	// Alarms are the alarms of the machine, by name, and what each stands by. A change at an alarm's key, as statekey has them,
+	// says that they are to be read again. A node that has none to give is a Refusal of 404.
+	Alarms(ctx context.Context) ([]bodies.Alarm, error)
 	Do(ctx context.Context, a Act) error
 	// DoAnswered is Do for an act that Answers, and gives the answer as the node wrote it.
 	DoAnswered(ctx context.Context, a Act) (json.RawMessage, error)
@@ -107,7 +112,9 @@ func (r *Refusal) Error() string { return "nodeapi: the node refused" }
 const (
 	// MachineLinks sets links, all of them or none.
 	MachineLinks = "machine-links"
-	SnapshotTake = "snapshot-take"
+	// MachineInputs gives input signals their values or takes them back, all of them or none.
+	MachineInputs = "machine-inputs"
+	SnapshotTake  = "snapshot-take"
 	// MachineIdentity gives the hardware that is in other numbers.
 	MachineIdentity = "machine-identity"
 	// RestoreCheck is Restorable's, and no act.
@@ -118,6 +125,27 @@ const (
 const (
 	MaxLinks     = 256
 	MaxLinksBody = 16 << 10
+)
+
+// What the body of a MachineInputs may have.
+const (
+	MaxInputs     = 256
+	MaxInputsBody = 16 << 10
+)
+
+// Acts on the alarms of a machine.
+const (
+	AlarmsSet    = "alarms-set"
+	AlarmsClear  = "alarms-clear"
+	AlarmsEnable = "alarms-enable"
+	// MaxAlarmBody is the most bytes that the body of an AlarmsSet has.
+	MaxAlarmBody = 16 << 10
+)
+
+// Acts on the limits of a machine's signals, which its alarms have in their list.
+const (
+	LimitsSet   = "limits-set"
+	LimitsClear = "limits-clear"
 )
 
 // MaxChanges is the most changes that one Changes has. It has fewer where those of the next instant do not all fit.
@@ -140,13 +168,18 @@ type Numbers struct {
 
 // Status is what a node says of itself. Seed tells one run of a node from another. Validity is the run's validity block as the
 // node wrote it. Roost is the digest of the roost that it serves from, and Captures that of each capture which it served, by
-// name.
+// name. Emulated has each controller that runs its firmware's own image in an emulator, by the controller.
 type Status struct {
 	Seed     string
 	Validity json.RawMessage
 	Roost    string
 	Captures map[string]string
+	Emulated map[string]Emulated
 }
+
+// Emulated is what a controller runs of its own: the SHA-256 of its firmware image in hex, the firmware level that the roost's
+// emulation file runs it as, and the version of the emulator.
+type Emulated struct{ Image, Level, Emulator string }
 
 // Clock is a node's clock and how fast it goes, 0 while it stands.
 type Clock struct {

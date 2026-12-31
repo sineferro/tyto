@@ -12,7 +12,8 @@
 // no path is left to collide on or to leak.
 //
 // A start order launches a process stopped, then lets it go; a kill order ends it with a signal, never by asking it, and
-// with it the rest of its process group, where a program that a script runs is. A reset of a guest that runs is asked of
+// with it the rest of its process group, where a program that a script runs is. A launch whose program has not greeted yet ends
+// as soon as Doom tells that a kill of it waits, and is no loss. A reset of a guest that runs is asked of
 // the program, and one of a guest that is off or gone launches the process again. A press and an NMI reach a guest that
 // runs and no other. An order of an older start than the one that runs does nothing, and a kill ends the running start if
 // it is of that number or an older one.
@@ -379,6 +380,8 @@ type VM struct {
 	ord   chan struct{} // one order at a time, which a launch that waited for its images takes too
 	logMu sync.Mutex
 
+	launching launches
+
 	lim     limits
 	base    context.Context // ends at Close, with every fetch
 	endBase context.CancelFunc
@@ -422,7 +425,7 @@ type VM struct {
 	rtcOf uint64
 }
 
-var _ backend.Backend = (*VM)(nil)
+var _ backend.Doomer = (*VM)(nil)
 
 func (s Settings) resolve() (Settings, error) {
 	if s.Memory < 0 || s.Processors < 0 || s.Disk < 0 || s.Disk > maxDiskMiB || (s.Code == "") != (s.Vars == "") ||

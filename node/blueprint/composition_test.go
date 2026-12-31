@@ -3,8 +3,10 @@
 package blueprint
 
 import (
+	"slices"
 	"testing"
 
+	"github.com/sineferro/roost/platform/physics"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/node/nodetest"
@@ -113,5 +115,18 @@ func TestCapturedDefectReached(t *testing.T) {
 		if got := reached(rules, thing); got["Thing"].From != want {
 			t.Errorf("defect %v: the depth is from %v, want %v", defect, got["Thing"].From, want)
 		}
+	}
+}
+
+// What a hardware file leaves out of numbers that were published is named beside its part, and all of a part that was invented is
+// by the part alone.
+func TestInventedPhysics(t *testing.T) {
+	published := physics.Source{From: "published"}
+	some := physics.Source{From: "published", Filled: []string{"toAir", "within"}}
+	d := &physics.Device{Air: physics.Air{Source: published}, Parts: []physics.Part{{Name: "gpu1", Source: some},
+		{Name: "gpu2", Source: published}, {Name: "gpu3", Source: physics.Source{From: "invented"}}}}
+	want := []profile.Sourced{{Name: "physics of the parts", Value: "gpu1 (toAir within), gpu3", From: profile.Provisional}}
+	if got := inventedPhysics(d); !slices.Equal(got, want) {
+		t.Errorf("the status names %+v, want %+v", got, want)
 	}
 }

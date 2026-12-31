@@ -36,8 +36,8 @@ for name in "$@"; do
 	case $name in
 	qemu)
 		got=$(fetched \
-			https://github.com/sineferro/qemu-build/releases/download/11.2.0-sineferro-5/qemu-build-11.2.0-a525ab0a6254-linux-x86_64.tar.xz \
-			b7f8ee1be27d0082170a98fd6c3f14cec7a6bd15e43403c3eb2af169bbc668dd)
+			https://github.com/sineferro/qemu-build/releases/download/11.2.0-sineferro-6/qemu-build-11.2.0-7af4558cf1dc-linux-x86_64.tar.xz \
+			b8722e74fc97c46e6e726ce08833eecc9549cfff0a37f915c6a6c588210d713b)
 		rm -rf "$dir/qemu"
 		mkdir "$dir/qemu"
 		tar -xJf "$got" -C "$dir/qemu" --strip-components=1

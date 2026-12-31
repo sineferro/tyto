@@ -216,7 +216,7 @@ controller's writes. A write of an account does not wait for an update.
 - **The interfaces within a machine**: KCS, SMIC, BT, SSIF, IPMB and the serial ones. There is only the LAN.
 - **Alerts and event filters.** No trap is ever sent, and the PEF commands are not served.
 - **A watchdog.** Get Watchdog Timer tells of one that is stopped, and none can be set.
-- **Changes of what a machine is.** Writes of FRU data, of sensor records, of thresholds and hysteresis are not served.
+- **Changes of what a machine is.** Writes of FRU data and of sensor records are not served.
 - **Other commands that some tools ask for**, all answered with C1h by default: Get System GUID (the GUID in a login is
   zeros), Get Self Test Results, Get POH Counter, Get System Restart Cause, Set Power Restore Policy, Get Sensor Event
   Status, Suspend/Resume Payload Encryption.
@@ -437,6 +437,14 @@ An account that the node was started with keeps its name and its role, and no cl
 Set User Access that would give it another role changes nothing. It can be disabled, the last administrator too; a
 factory default brings it back. Over Redfish no request deletes the account whose token or password it carries either:
 it is answered as one that the role does not allow.
+
+In Redfish an account's `AccountTypes` is `Redfish` and `IPMI` where it may use both: its role has a level, messaging is on, and
+its name and password are [ones that IPMI takes](#who-cannot-log-in). It is `Redfish` alone otherwise, at a bundle that serves no
+IPMI, and where IPMI has [users of its own](#where-ipmi-has-users-of-its-own). Whether the account is enabled or locked is
+not told by it. A list that the capture holds of the account at that path stands instead, whatever the account may use.
+
+What a command here changes of what an account reads as over Redfish changes the account's `ETag` too. A password shows in no
+read, so a new one changes the tag only where `AccountTypes` changes with it.
 
 A lockdown refuses every write of these. A write that waits behind others is judged again as its turn comes. Where its
 session has ended by then, as its account was deleted, disabled or given another password, or the controller restarted,
@@ -734,10 +742,13 @@ suite at level 0 has no login, and one whose family gives it no limit is held to
 | Reserve SDR Repository | a reservation, which ends the one before it, whoever has that |
 | Get SDR | a record or a part of it, and the id of the next. A part that does not start at the first byte needs the reservation that holds, C5h else; more than a message has room for is refused with CAh |
 | Get Sensor Reading | the raw value, and the thresholds it is past or the states asserted |
-| Get Sensor Thresholds, Get Sensor Hysteresis, Get Sensor Reading Factors | what the sensor's record says of them |
+| Get Sensor Thresholds, Get Sensor Hysteresis | what the sensor's record says of them, until one is changed: then the byte that is nearest to each number of the machine |
+| Set Sensor Thresholds, Set Sensor Hysteresis | changes those of a sensor whose signal has [limits](operator.md#change-a-limit), where the record's `thresholdAccess` or `hysteresisSupport` is 2. The upper byte of its `readingMask` says which thresholds, and CCh refuses the others, those that would be out of order, and a hysteresis so wide that no reading would be back. Needs the operator level |
+| Get Sensor Reading Factors | what the sensor's record says of them |
 
 The records are those of the set's [`sdr`][roost: roost.md#sensor-data-records]. Nothing over IPMI changes a
-record or a sensor.
+record: it goes on holding the first thresholds. What a client sets shows on every surface, as the number that the byte stands for.
+None of it trips the throttle or the protection of the hardware, or keeps one from its work: those go by the metal's numbers.
 
 A sensor reads what a Redfish sensor of the same source reads at that instant, so every act on the machine shows in
 both. On the `counted` platform, put one past a threshold with `machine-hold`:
@@ -756,6 +767,10 @@ The controller judges the thresholds at each second of the node's clock, and at 
 A threshold that was reached stays so until the reading is back past it by more than its hysteresis. What crossed a
 threshold between two of these and came back is not seen, as it is in no Redfish reading either. A sensor of a part that
 is absent or has no power has no valid reading, and answers in the family's form.
+
+A sensor of a signal that has [limits][roost: roost.md#limits] compares nothing itself: its thresholds and its hysteresis are those of
+the limits, and its status tells which of them the machine is past. Between two raw values the two can seem to differ: a reading
+just below a limit may round to the raw value of the threshold, and is not past it.
 
 A restart of the controller, a crash and a restore end every reservation. The first two have the thresholds judged
 afresh; a snapshot holds which of them were reached, and a restore puts that back.
@@ -819,6 +834,8 @@ clock, and so does an update that locks the controller's writes. An add that sto
 no room in the log. What the log's model states for `log-cleared` it appends after a clear over either surface.
 
 **Records and entries.** A record's id is that of its entry in Redfish, up to FFFEh; the entry after that has 1 again.
+An entry whose model has `fromSensor` has the record of an event of the sensor that reads the signal: its owner, number and type,
+and which limit was passed at which reading, both as the sensor counts them. A crossing back is the same with the direction bit.
 An entry that no record could hold takes room in the log, and IPMI passes over it, also in the time that a record was
 last added. IPMI gives the records in the order of their ids, also where the capture lists the newest first; Redfish
 lists the entries so once the log has changed. A record that a client added shows in Redfish as a `SEL` entry of the
@@ -969,6 +986,7 @@ fault.
 [roost: roost.md#fru-inventory-devices]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#fru-inventory-devices
 [roost: roost.md#ipmi]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#ipmi
 [roost: roost.md#ipmi-1]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#ipmi-1
+[roost: roost.md#limits]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#limits
 [roost: roost.md#oem-commands]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#oem-commands
 [roost: roost.md#scenarios-scenariosyaml]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#scenarios-scenariosyaml
 [roost: roost.md#sensor-data-records]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#sensor-data-records

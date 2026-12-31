@@ -180,8 +180,8 @@ func (s Slots) Controls() []string {
 func (s Slots) For(index int) Slots {
 	out := maps.Clone(s)
 	for n, slot := range out {
-		slot.Socket, slot.Functions.Socket = withNumber(slot.Socket, index), withNumber(slot.Functions.Socket, index)
-		slot.Control = withNumber(slot.Control, index)
+		slot.Socket, slot.Functions.Socket = WithNumber(slot.Socket, index), WithNumber(slot.Functions.Socket, index)
+		slot.Control = WithNumber(slot.Control, index)
 		out[n] = slot
 	}
 	return out

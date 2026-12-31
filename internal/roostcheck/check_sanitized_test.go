@@ -34,7 +34,7 @@ func setOf(tree string) string { return "platforms/" + tree + "/controllers/bmc/
 func TestCheckRoostSanitized(t *testing.T) {
 	t.Run("T-MODEL-242", func(t *testing.T) {
 		t.Run("a roost whose sanitized capture is held is checked in silence", func(t *testing.T) {
-			absent, err := CheckRoost(t.Context(), holding(t, "stage"))
+			absent, err := besides(CheckRoost(t.Context(), holding(t, "stage")))
 			if err != nil || len(absent) != 0 {
 				t.Errorf("CheckRoost = %v, %v; want it taken, nothing absent", absent, err)
 			}
@@ -53,7 +53,7 @@ func TestCheckRoostSanitized(t *testing.T) {
 			return dir
 		}
 		t.Run("a capture the checkout does not hold is listed by its set, and the roost is taken", func(t *testing.T) {
-			absent, err := CheckRoost(t.Context(), absentRoost(t))
+			absent, err := besides(CheckRoost(t.Context(), absentRoost(t)))
 			if want := []string{setOf("stage") + " lists what is not in captures/sanitized: /captures/0"}; err != nil ||
 				!slices.Equal(absent, want) {
 				t.Errorf("CheckRoost = %v, %v; want %v listed and no error", absent, err, want)
@@ -71,7 +71,7 @@ func TestCheckRoostSanitized(t *testing.T) {
 			}
 		})
 		t.Run("a failure of another set, checked after the absent one, still ends the check", func(t *testing.T) {
-			absent, err := CheckRoost(t.Context(), absentRoost(t, machines.NoBMC("stored")...))
+			absent, err := besides(CheckRoost(t.Context(), absentRoost(t, machines.NoBMC("stored")...)))
 			if !refusedAs(err, admission.KindTemplates) || !strings.HasPrefix(err.Error(), "platforms/stored is refused") ||
 				len(absent) != 0 {
 				t.Errorf("CheckRoost = %v, %v; want the stored tree refused", absent, err)
@@ -80,7 +80,7 @@ func TestCheckRoostSanitized(t *testing.T) {
 		t.Run("a failure of the same set beside its absent capture ends the check, naming the set", func(t *testing.T) {
 			dir := absentRoost(t, machines.Replace(setOf("stage"), "captures: [{sanitized: stagecap}]",
 				"captures: [{sanitized: stagecap, defects: [{path: /etc/passwd, breaks: duplicate-name}]}]"))
-			absent, err := CheckRoost(t.Context(), dir)
+			absent, err := besides(CheckRoost(t.Context(), dir))
 			if !refusedAs(err, admission.KindCapture) || errors.Is(err, importer.ErrAbsent) ||
 				!strings.HasPrefix(err.Error(), setOf("stage")+" is refused") || len(absent) != 0 {
 				t.Errorf("CheckRoost = %v, %v; want the declaration at %s refused", absent, err, setOf("stage"))
@@ -136,7 +136,7 @@ func TestCheckRoostBudget(t *testing.T) {
 	t.Cleanup(func() { checkCaptureBytes = was })
 	t.Run("captures read within the budget together are taken", func(t *testing.T) {
 		checkCaptureBytes = total
-		if absent, err := CheckRoost(t.Context(), dir); err != nil || len(absent) != 0 {
+		if absent, err := besides(CheckRoost(t.Context(), dir)); err != nil || len(absent) != 0 {
 			t.Errorf("CheckRoost = %v, %v with exactly the bytes of both", absent, err)
 		}
 	})

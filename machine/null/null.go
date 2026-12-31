@@ -38,5 +38,8 @@ type view struct{ now time.Time }
 func (s view) Now() time.Time { return s.now }
 func (s view) Seq() uint64    { return 0 }
 
+func (view) Alarms() []machine.Alarm  { return nil }
+func (view) Standing() []statekey.Key { return nil }
+
 // Value holds no key.
 func (view) Value(statekey.Key) (machine.Value, bool) { return machine.Value{}, false }

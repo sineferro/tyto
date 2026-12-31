@@ -1,0 +1,45 @@
+# Two GPUs that get too hot and a supply that is pulled. Every number is invented.
+apiVersion: roost/v1
+kind: Hardware
+sku: synth
+computers:
+  host: {}
+components:
+  gpu1: {kind: gpu}
+  gpu2: {kind: gpu}
+  psu1: {kind: psu}
+  psu2: {kind: psu}
+power:
+  sources: {feed-a: {external: true}}
+  graph: {feed-a: [psu1, psu2]}
+wiring:
+  bmc: {power: host}
+signals:
+  gpu1.temp0: {from: 60.5, kind: temperature, input: true}
+  gpu2.temp0: {from: 61.0, kind: temperature, input: true}
+  gpu1.power: {from: "past(gpu1.temp0.upper-critical, 300, 700)", kind: power}
+  gpu2.power: {from: "past(gpu2.temp0.upper-critical, 300, 700)", kind: power}
+limits:
+  gpu-hot: {of: "gpu{i}.temp0", from: invented, upper-critical: 90, upper-fatal: 105, hysteresis: 3,
+    turnsOff: {upper-fatal: host}}
+alarms:
+  gpu-hot: {when: {past: "gpu{i}.temp0.upper-critical"}, health: {of: "gpu{i}", is: critical},
+    log: [{in: events}, {in: own, entry: hot, clear: cool, standing: true}]}
+  gpu-fatal: {when: {past: "gpu{i}.temp0.upper-fatal"}, log: [{in: events}]}
+  psu-out: {when: {key: "f:psu{n}.absent"}, health: {of: host, is: critical}, log: [{in: events}]}
+  port-out: {when: {key: "host.cable.{port*}"}, health: {of: host, is: warning}}
+statechart:
+  host:
+    regions: [power, boot-progress]
+    parentEvents: {ac-loss: propagate, ac-restore: propagate, standby: propagate, host-reset: propagate,
+      dc-cycle: propagate, ac-cycle: propagate}
+  gpu1:
+    parent: host
+    regions: [power]
+    parentEvents: {ac-loss: propagate, ac-restore: propagate, standby: propagate, power-on: propagate,
+      power-off: propagate, dc-cycle: propagate, ac-cycle: propagate}
+  gpu2:
+    parent: host
+    regions: [power]
+    parentEvents: {ac-loss: propagate, ac-restore: propagate, standby: propagate, power-on: propagate,
+      power-off: propagate, dc-cycle: propagate, ac-cycle: propagate}

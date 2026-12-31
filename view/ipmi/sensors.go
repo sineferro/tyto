@@ -14,6 +14,12 @@ import (
 type Sensors interface {
 	// Readings are those of one instant. A sensor that they do not hold has no valid reading.
 	Readings() ipmitable.SensorReadings
+	// Thresholds are those of a sensor of which somebody changed one, and false where they are what its record says.
+	Thresholds(id ipmi.SensorID) (ipmitable.SensorThresholds, bool)
+	// SetThresholds changes those of set, by their bits, and SetHysteresis both. ipmitable.ErrField is of values that the
+	// sensor does not take.
+	SetThresholds(id ipmi.SensorID, set uint8, raw [6]uint8) error
+	SetHysteresis(id ipmi.SensorID, positive, negative uint8) error
 }
 
 // InvalidSensor is the answer of a sensor without a valid reading: a completion code, or where that is zero a raw value and
@@ -41,7 +47,9 @@ var sensorCommands = map[ipmi.Command]entry{
 	{NetFn: netFnStorage, Number: 0x22}: {ipmi.PrivilegeUser, (*call).reserveRepository},
 	{NetFn: netFnStorage, Number: 0x23}: {ipmi.PrivilegeUser, (*call).record},
 	{NetFn: netFnSensor, Number: 0x23}:  {ipmi.PrivilegeUser, (*call).sensorFactors},
+	{NetFn: netFnSensor, Number: 0x24}:  {ipmi.PrivilegeOperator, (*call).setHysteresis},
 	{NetFn: netFnSensor, Number: 0x25}:  {ipmi.PrivilegeUser, (*call).sensorHysteresis},
+	{NetFn: netFnSensor, Number: 0x26}:  {ipmi.PrivilegeOperator, (*call).setThresholds},
 	{NetFn: netFnSensor, Number: 0x27}:  {ipmi.PrivilegeUser, (*call).sensorThresholds},
 	{NetFn: netFnSensor, Number: 0x2d}:  {ipmi.PrivilegeUser, (*call).sensorReading},
 }
@@ -182,8 +190,8 @@ func (c *call) sensorReading(s *session, data []byte) (uint8, []byte) {
 }
 
 // sensorThresholds is Get Sensor Thresholds. One that cannot be read is zero.
-func (c *call) sensorThresholds(_ *session, data []byte) (uint8, []byte) {
-	r, _, code := c.sensor(data, 1)
+func (c *call) sensorThresholds(se *session, data []byte) (uint8, []byte) {
+	r, id, code := c.sensor(data, 1)
 	if code != 0 {
 		return code, nil
 	}
@@ -197,21 +205,70 @@ func (c *call) sensorThresholds(_ *session, data []byte) (uint8, []byte) {
 		return 0, out
 	}
 	t := &full.Thresholds
-	for n, v := range []uint8{t.LowerNonCritical, t.LowerCritical, t.LowerNonRecoverable, t.UpperNonCritical,
-		t.UpperCritical, t.UpperNonRecoverable} {
-		if bit := byte(1) << n; s.ReadingMask&uint16(bit) != 0 {
+	is := ipmitable.SensorThresholds{Has: everyThreshold, Raw: [6]uint8{t.LowerNonCritical, t.LowerCritical,
+		t.LowerNonRecoverable, t.UpperNonCritical, t.UpperCritical, t.UpperNonRecoverable}}
+	if code := c.changed(se, id, &is); code != 0 {
+		return code, nil
+	}
+	for n, v := range is.Raw {
+		if bit := byte(1) << n; s.ReadingMask&uint16(bit) != 0 && is.Has&bit != 0 {
 			out[0], out[n+1] = out[0]|bit, v
 		}
 	}
 	return 0, out
 }
 
+const everyThreshold = 0x3f
+
+// changed has is be the thresholds of a sensor where somebody changed one.
+func (c *call) changed(s *session, id ipmi.SensorID, is *ipmitable.SensorThresholds) uint8 {
+	return c.ask(s, func(t Table) error {
+		if now, changed := t.Thresholds(id); changed {
+			*is = now
+		}
+		return nil
+	})
+}
+
+// setThresholds is Set Sensor Thresholds, of those that the record says can be set.
+func (c *call) setThresholds(s *session, data []byte) (uint8, []byte) {
+	r, id, code := c.sensor(data, 8)
+	if code != 0 {
+		return code, nil
+	}
+	of := records.SensorOf(r.Record)
+	if _, full := r.Record.(*records.Full); !full || !of.HasThresholds() || of.Capabilities.ThresholdAccess != settable {
+		return notOfSensor, nil
+	}
+	set := data[1]
+	if set&^(uint8(of.ReadingMask>>8)&everyThreshold) != 0 {
+		return c.e.cfg.codes.Field, nil
+	}
+	return c.ask(s, func(t Table) error { return t.SetThresholds(id, set, [6]uint8(data[2:])) }), nil
+}
+
+// setHysteresis is Set Sensor Hysteresis. Its second byte is reserved.
+func (c *call) setHysteresis(s *session, data []byte) (uint8, []byte) {
+	r, id, code := c.sensor(data, 4)
+	if code != 0 {
+		return code, nil
+	}
+	of := records.SensorOf(r.Record)
+	if _, full := r.Record.(*records.Full); !full || !of.HasThresholds() || of.Capabilities.HysteresisSupport != settable {
+		return notOfSensor, nil
+	}
+	return c.ask(s, func(t Table) error { return t.SetHysteresis(id, data[2], data[3]) }), nil
+}
+
 // readable says whether thresholds or hysteresis of an access or a support can be read, and perhaps set.
-func readable(support uint8) bool { return support == 1 || support == 2 }
+func readable(support uint8) bool { return support == 1 || support == settable }
+
+// settable is the access or the support of thresholds or hysteresis that can be read and set.
+const settable = 2
 
 // sensorHysteresis is Get Sensor Hysteresis. Its second byte is reserved.
-func (c *call) sensorHysteresis(_ *session, data []byte) (uint8, []byte) {
-	r, _, code := c.sensor(data, 2)
+func (c *call) sensorHysteresis(se *session, data []byte) (uint8, []byte) {
+	r, id, code := c.sensor(data, 2)
 	if code != 0 {
 		return code, nil
 	}
@@ -222,7 +279,11 @@ func (c *call) sensorHysteresis(_ *session, data []byte) (uint8, []byte) {
 	case !readable(s.Capabilities.HysteresisSupport):
 		return 0, []byte{0, 0}
 	}
-	return 0, []byte{s.PositiveHysteresis, s.NegativeHysteresis}
+	is := ipmitable.SensorThresholds{Positive: s.PositiveHysteresis, Negative: s.NegativeHysteresis}
+	if code := c.changed(se, id, &is); code != 0 {
+		return code, nil
+	}
+	return 0, []byte{is.Positive, is.Negative}
 }
 
 // sensorFactors is Get Sensor Reading Factors, which are those of the record for every reading.

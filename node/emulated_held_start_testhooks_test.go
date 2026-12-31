@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/qemu/devices/espi/espitest"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/emulated/ffs"
 	"github.com/sineferro/tyto/machine"
 )
@@ -96,9 +96,9 @@ func TestEmulatedFlashAtEachStart(t *testing.T) {
 	watch := func(e *emuNode, path string, bus *espitest.Bus) *flashedStart {
 		s := &flashedStart{emuNode: e, path: path, bus: bus, asked: make(chan machine.Value, 8)}
 		fw := &bmcFirmware{flags: []byte{0, 0, 0, 0, 0}, asked: make(chan struct{}, 16), sets: make(chan struct{}, 16)}
-		e.n.bmc.(*emulatedBMC).AskWith(func(ctx context.Context, r emulated.Request) (emulated.Reply, error) {
+		e.n.bmc.(*emulatedBMC).AskWith(func(ctx context.Context, r ipmi.Request, once bool) (ipmi.Answer, error) {
 			s.asked <- s.active()
-			return fw.ask(ctx, r)
+			return fw.ask(ctx, r, once)
 		})
 		return s
 	}

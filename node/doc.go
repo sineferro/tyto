@@ -37,16 +37,19 @@
 //   - compose.go, model.go: the controllers of a life, and the machine they run on; relay.go: the way from one controller to
 //     another
 //   - lives.go: a life from its start to its end, and what follows a panic; surface.go: the lives of its surfaces
-//   - gate.go: the sockets, with the port_ and socket_ files for what each system can do; hooked.go: a request from the door of
+//   - gate.go: the sockets, with port.go and the port_ files for what each system can do; hooked.go: a request from the door of
 //     a life to its answer; query.go: the bounds of an expand; lan.go and the ipmi files: IPMI over LAN
 //   - level.go, selflevel.go: a move to another level, asked for or found; snapshot.go, snapshot_form.go: a snapshot and its
 //     restore, where package operator holds one taken to be kept; turn.go: what takes these one at a time
 //   - admin.go: the operator listener; operate.go: the operator's acts, with those of a kind of their own in pins.go, updates.go,
 //     attest.go, schedule.go and preload.go; status.go, machine_reads.go: what the operator reads, where the status files
 //     of package blueprint say what the node was bound to; refused.go: what a node with an emulated BMC refuses
-//   - host.go, host_identity.go: the virtual machine that runs the host, and what it is told it is
-//   - bmc.go: what a node asks of whatever answers as its BMC; emulated.go, emulated_link.go: one run from its firmware, which
-//     package board wires to the machine
+//   - numbers.go, stated.go: the numbers of the hardware, and those that a start states; swap.go: a part replaced, taken out or
+//     put back; machine_structure.go: what the machine is made of
+//   - host.go, host_identity.go: the virtual machine that runs the host, and what it is told it is; host_setup.go: the seeds of
+//     its guests' setup; host_state.go, host_told.go: what a guest is told of the machine
+//   - bmc.go: what a node asks of whatever answers as its BMC; emulated.go, emulated_link.go, emulated_numbers.go: one
+//     run from its firmware, which package board wires to the machine
 //   - check.go: what a node would refuse, found with none bound
 //
 // # Locks

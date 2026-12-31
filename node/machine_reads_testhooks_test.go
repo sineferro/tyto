@@ -30,6 +30,7 @@ func adminRead[T any](t *testing.T, n *Node, path string) T {
 
 func TestMachineReads(t *testing.T) {
 	t.Parallel()
+	boots := []machine.Boot{{Computer: "host", Target: "Pxe", Continuous: true}, {Computer: "host"}} // each of several changes
 	t.Run("the state read, with the changes since taken over it, is the state read again", func(t *testing.T) {
 		n := servedMachine(t, machines.Named(t, "levels"), bundleStep{Bundle: "b1"}, epoch).r.n
 		was, held := machineHolds(t, n)
@@ -61,7 +62,7 @@ func TestMachineReads(t *testing.T) {
 		was, _ := machineHolds(t, r.n)
 		for i := range 4000 {
 			r.clk.Advance(time.Millisecond)
-			r.n.Machine().Do(machine.Command{From: byOperator(), Act: machine.Feed{Feed: "feed-a", On: i%2 == 1}})
+			r.n.Machine().Do(machine.Command{From: byOperator(), Act: boots[i%2]})
 		}
 		last, read, pages := r.n.Machine().View().Seq(), was.Seq, 0
 		var at time.Time
@@ -82,7 +83,7 @@ func TestMachineReads(t *testing.T) {
 		n := servedMachine(t, machines.Named(t, "levels"), bundleStep{Bundle: "b1"}, epoch).r.n
 		was, _ := machineHolds(t, n)
 		for i := range 4000 {
-			n.Machine().Do(machine.Command{From: byOperator(), Act: machine.Feed{Feed: "feed-a", On: i%2 == 1}})
+			n.Machine().Do(machine.Command{From: byOperator(), Act: boots[i%2]})
 		}
 		got := adminRead[bodies.MachineChanges](t, n, fmt.Sprintf("machine/changes?after=%d", was.Seq))
 		if got.Whole || !got.More || len(got.Changes) != 0 || got.Seq != was.Seq {

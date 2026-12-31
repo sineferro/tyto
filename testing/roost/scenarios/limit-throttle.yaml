@@ -1,0 +1,40 @@
+# A GPU gets too hot, draws less while it is, cools and recovers. Another gets so hot that the host loses its power, which stays
+# off as often as it is turned on until the GPU is cool. The readings, the healths, the status of the sensor over IPMI and the
+# power show it.
+apiVersion: roost/v1
+kind: Scenario
+needs: [ipmi, sensors]
+require:
+  - {wait: {polls: 1, request: {method: GET, path: /redfish/v1/Chassis/1/Sensors/GPU1_Temp},
+      expect: {outcome: ok, at: {/Thresholds/UpperCritical/Reading: 90, /Thresholds/UpperFatal/Reading: 105}}}}
+with: {hot: gpu1.temp0, fatal: gpu2.temp0, computer: host}
+steps:
+  - operator: {act: machine-hold, body: {signal: "{hot}", value: "89.9"}}
+  - operator: {act: clock-advance, body: {by: 2s}}
+  - {request: {login: admin, method: GET, path: /redfish/v1/Chassis/1/Sensors/GPU1_Power, expect: {at: {/Reading: 700}}}}
+  - {request: {login: admin, method: GET, path: /redfish/v1/Systems/1/Processors/GPU1, expect: {at: {/Status/Health: OK}}}}
+  - operator: {act: machine-hold, body: {signal: "{hot}", value: "95"}}
+  - {request: {login: admin, method: GET, path: /redfish/v1/Systems/1/Processors/GPU1, expect: {at: {/Status/Health: Critical}}}}
+  - {request: {login: admin, method: GET, path: /redfish/v1/Systems/1, expect: {at: {/Status/HealthRollup: Critical}}}}
+  - {name: past the critical threshold, ipmi: {login: admin, level: user, netFn: 0x04, command: 0x2d, data: "30",
+      expect: {at: {2: {mask: "3f", equal: "10"}}}}}
+  - operator: {act: clock-advance, body: {by: 2s}}
+  - {request: {login: admin, method: GET, path: /redfish/v1/Chassis/1/Sensors/GPU1_Power, expect: {at: {/Reading: 300}}}}
+  - operator: {act: machine-hold, body: {signal: "{hot}", value: "88"}} # back by less than the hysteresis
+  - operator: {act: clock-advance, body: {by: 2s}}
+  - {request: {login: admin, method: GET, path: /redfish/v1/Chassis/1/Sensors/GPU1_Power, expect: {at: {/Reading: 300}}}}
+  - operator: {act: machine-release, body: {signal: "{hot}"}}
+  - operator: {act: clock-advance, body: {by: 3s}}
+  - {request: {login: admin, method: GET, path: /redfish/v1/Chassis/1/Sensors/GPU1_Power, expect: {at: {/Reading: 700}}}}
+  - {request: {login: admin, method: GET, path: /redfish/v1/Systems/1/Processors/GPU1, expect: {at: {/Status/Health: OK}}}}
+  - operator: {act: machine-hold, body: {signal: "{fatal}", value: "110"}}
+  - operator: {act: clock-advance, body: {by: 2s}}
+  - {request: {login: admin, method: GET, path: /redfish/v1/Systems/1, expect: {at: {/PowerState: "Off"}}}}
+  - operator: {act: machine-button, body: {computer: "{computer}"}}
+  - operator: {act: clock-advance, body: {by: 10m}}
+  - {request: {login: admin, method: GET, path: /redfish/v1/Systems/1, expect: {at: {/PowerState: "Off"}}}}
+  - operator: {act: machine-release, body: {signal: "{fatal}"}}
+  - operator: {act: clock-advance, body: {by: 2s}}
+  - operator: {act: machine-button, body: {computer: "{computer}"}}
+  - operator: {act: clock-advance, body: {by: 10m}}
+  - {request: {login: admin, method: GET, path: /redfish/v1/Systems/1, expect: {at: {/PowerState: "On"}}}}

@@ -111,6 +111,19 @@ the set's `task.messages` nor a registry of the capture gives its text, or where
 message with no `Message`, which a strict client may not read. There is one for each id. The message that a failed fetch ends in
 is given one only where the set names it.
 
+A notice is also of each stated row where the capture shows a health that the alarms and the limits of the hardware do not
+give at the start, as `platforms/<tree>/controllers/<set>.yaml row 4 shows OK of gpu2, which is Critical at the start by the alarm
+gpu-hot-part: a node serves that, from machines/limits.yaml`. Of a health that alarms which are off would give it says
+`by alarms that are off`. It refuses no start:
+[the node serves the worse of the two](../guides/operator.md#follow-the-machine). A limit whose number is another in the capture
+than in the hardware file is refused, by its row.
+
+Three more are of what makes an alarm go unseen: a part that an alarm gives a health and that the `statechart` puts below no computer, where the
+machine has one computer, so that the `health-rollup` of the computer never tells of it; a property that an alarm sets
+and that no capture of the tree has, told once each of them was read; and a sensor that shows the health its
+limits give while its family says nothing, in `bodies.invalid`, of a sensor that reads nothing. Such a sensor of a part without
+power keeps its captured reading, and is `OK`.
+
 `tyto serve --roost` reports the same digest in its status, as `roostDigest`, and the reports of `make scenarios` and
 `make gate` name it. The status lists in `captures` each sanitized capture the node has served, the one it started on and
 each a move of bundle took it to, by `name` and `digest`; the scenario runner names those its nodes served after its

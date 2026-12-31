@@ -33,6 +33,9 @@ func (h *history) View() machine.Instant { return seqAt(h.at) }
 
 type seqAt uint64
 
+func (seqAt) Alarms() []machine.Alarm  { return nil }
+func (seqAt) Standing() []statekey.Key { return nil }
+
 func (s seqAt) Now() time.Time                           { return time.Time{} }
 func (s seqAt) Seq() uint64                              { return uint64(s) }
 func (s seqAt) Value(statekey.Key) (machine.Value, bool) { return machine.Value{}, false }
@@ -41,10 +44,10 @@ func (s seqAt) Value(statekey.Key) (machine.Value, bool) { return machine.Value{
 // it takes none of what is left and goes on from the machine's present.
 func TestSyncTakesEachEventOnce(t *testing.T) {
 	out := func(seq uint64) machine.Event {
-		return machine.Event{Seq: seq, Change: machine.Change{Key: "f:p.absent"}}
+		return machine.Event{Seq: seq, Change: stood("out", "f:p.absent", "")}
 	}
 	model := platform.LogModel{Capacity: 8, Full: "wrap", Entries: map[string]platform.LogEntry{
-		"out": {On: []platform.LogTrigger{{Key: "f:p.absent"}}}}}
+		"out": {}}}
 	for _, c := range []struct {
 		name          string
 		whole         bool
@@ -59,7 +62,8 @@ func TestSyncTakesEachEventOnce(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			g := &grown{EventLog: EventLog{Name: "sel", Model: model}, next: 1}
 			b := &logbook{m: &history{batches: []machine.Batch{{Events: c.events}}, whole: c.whole, at: 9},
-				clk: clock.NewDriven(time.Unix(0, 0)), seq: c.seq, logs: []*grown{g}}
+				clk: clock.NewDriven(time.Unix(0, 0)), seq: c.seq, logs: []*grown{g},
+				seen: seenIn("sel", model)}
 			b.sync()
 			if uint64(len(g.added)) != c.want || b.seq != c.wantSeq {
 				t.Errorf("took %d entries and is at %d, want %d at %d", len(g.added), b.seq, c.want, c.wantSeq)
@@ -67,6 +71,40 @@ func TestSyncTakesEachEventOnce(t *testing.T) {
 		})
 	}
 }
+
+// A controller whose boot ended in what the machine dropped tells again of the alarms that stand now, and of none that stood
+// before.
+func TestSkipTellsOfNoAlarmThatIsOver(t *testing.T) {
+	model := platform.LogModel{Capacity: 8, Full: "wrap", Entries: map[string]platform.LogEntry{"hot": {}}}
+	told := toldIn("sel", model)
+	told.Own["hot"].Log[0].Standing = true
+	clk := clock.NewDriven(time.Unix(100, 0))
+	g := &grown{EventLog: EventLog{Name: "sel", Model: model}, next: 1}
+	over, now := stood("hot", "f:a.absent", ""), stood("hot", "f:b.absent", "")
+	b := &logbook{m: &skipped{holds: now}, clk: clk, logs: []*grown{g}, booting: true, until: time.Unix(50, 0),
+		seen: alarms{Alarms: told, has: told.Own, stand: map[statekey.Key]string{over.Key: ""}}}
+	b.sync()
+	if len(g.added) != 1 || g.added[0].Of.Key != "f:b.absent" {
+		t.Errorf("the log has %+v, want one entry of b", g.added)
+	}
+}
+
+// skipped is a machine that dropped what it did, and holds one key.
+type skipped struct {
+	history
+	holds machine.Change
+}
+
+func (s *skipped) View() machine.Instant { return holding{seqAt(9), s.holds} }
+
+type holding struct {
+	seqAt
+	is machine.Change
+}
+
+func (h holding) Standing() []statekey.Key { return []statekey.Key{h.is.Key} }
+
+func (h holding) Value(k statekey.Key) (machine.Value, bool) { return h.is.Value, k == h.is.Key }
 
 // The logs take one entry of a reset that a client asks for, of the answer to it alone: ahead of what it does, and not of the
 // same reset by another before or after it.
@@ -76,11 +114,11 @@ func TestAskedReset(t *testing.T) {
 	}
 	model := platform.LogModel{Capacity: 8, Full: "wrap", Entries: map[string]platform.LogEntry{
 		"cycled": entry("dc-cycle"), "skipped": entry(platform.LogCycleSkipped),
-		"off": {On: []platform.LogTrigger{{Key: "host.power"}}}}}
+		"off": {}}}
 	cycle := machine.Command{From: machine.Source{Kind: machine.Controller, ID: "bmc"},
 		Act: machine.Reset{Target: "host", Class: machine.DCCycle}}
 	done := func(seq uint64) machine.Batch {
-		return machine.Batch{Cause: cycle, Events: []machine.Event{{Seq: seq, Change: machine.Change{Key: "host.power"}}}}
+		return machine.Batch{Cause: cycle, Events: []machine.Event{{Seq: seq, Change: stood("off", "host.power", "")}}}
 	}
 	applied := func(constraint string) machine.Result {
 		return machine.Result{Outcome: machine.Applied, Constraint: constraint}
@@ -106,7 +144,8 @@ func TestAskedReset(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			g := &grown{EventLog: EventLog{Name: "sel", Model: model}, next: 1}
 			h := &history{batches: c.before, whole: true}
-			b := &logbook{m: h, clk: clock.NewDriven(time.Unix(0, 0)), logs: []*grown{g}, crashed: c.down}
+			b := &logbook{m: h, clk: clock.NewDriven(time.Unix(0, 0)), logs: []*grown{g}, crashed: c.down,
+				seen: seenIn("sel", model)}
 			b.asks(cycle, "dc-cycle")
 			h.batches = slices.Concat(h.batches, c.during)
 			b.answered(c.answer)
@@ -127,9 +166,9 @@ func TestAskedReset(t *testing.T) {
 // does meanwhile is taken on release, unless the release boots the controller, which lost its power with those events.
 func TestHoldPutsOffTheLogs(t *testing.T) {
 	at := time.Unix(0, 0)
-	out := machine.Batch{At: at, Events: []machine.Event{{Seq: 1, Change: machine.Change{Key: "f:p.absent"}}}}
+	out := machine.Batch{At: at, Events: []machine.Event{{Seq: 1, Change: stood("out", "f:p.absent", "")}}}
 	model := platform.LogModel{Capacity: 8, Full: "wrap", Entries: map[string]platform.LogEntry{
-		"out": {On: []platform.LogTrigger{{Key: "f:p.absent"}}}}}
+		"out": {}}}
 	for _, c := range []struct {
 		name           string
 		before, during []machine.Batch
@@ -143,7 +182,7 @@ func TestHoldPutsOffTheLogs(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			g := &grown{EventLog: EventLog{Name: "sel", Model: model}, next: 1}
 			h := &history{batches: c.before, whole: true}
-			b := &logbook{m: h, clk: clock.NewDriven(at), logs: []*grown{g}}
+			b := &logbook{m: h, clk: clock.NewDriven(at), logs: []*grown{g}, seen: seenIn("sel", model)}
 			b.hold()
 			h.batches = slices.Concat(c.before, c.during)
 			if c.reboot {
@@ -165,12 +204,14 @@ func TestCheckLogs(t *testing.T) {
 	if err := (&logbook{}).check([]SavedLog{ok}); err != nil {
 		t.Errorf("check of a well formed log = %v, want nil", err)
 	}
+	unsaid := &AlarmEntry{Alarm: "a", LogEntry: platform.LogEntry{EntryType: "Event", Message: "m"}}
 	for name, ks := range map[string][]SavedLog{
 		"a log named twice":         {ok, ok},
 		"a negative count captured": {{Name: "sel", Captured: -1, Next: 1}},
 		"no id next":                {{Name: "sel", Next: 0}},
 		"entries out of order":      {{Name: "sel", Next: 3, Entries: []AppendedEntry{{ID: 2, At: at}, {ID: 1, At: at}}}},
 		"an entry at the next id":   {{Name: "sel", Next: 2, Entries: []AppendedEntry{{ID: 2, At: at}}}},
+		"an alarm's of no severity": {{Name: "sel", Next: 2, Entries: []AppendedEntry{{ID: 1, At: at, Of: unsaid}}}},
 		"an entry of no date":       {{Name: "sel", Next: 2, Entries: []AppendedEntry{{ID: 1}}}},
 	} {
 		if err := (&logbook{}).check(ks); err == nil {

@@ -56,4 +56,20 @@ recipes:
         shunt: 100
         of: hsc3
         signals: {vin: hsc3-input.vin, vout: hsc3.vout, iout: hsc3.iout, pin: hsc3.pin, temp: hsc3-input.temp}
+    adc:                                    # its management module's rails: references by its device tree, ratios its dividers'
+      - engine: 0
+        reference: 1.8
+        channels:
+          - {channel: 0, signal: scm.p12v, ratio: 0.112359551}
+          - {channel: 1, signal: scm.p5v, ratio: 0.27173913}
+          - {channel: 2, signal: scm.p3v3, ratio: 0.410677618}
+          - {channel: 3, signal: scm.p2v5, ratio: 0.54200542}
+          - {channel: 4, signal: scm.p1v8, ratio: 0.750469043}
+          - {channel: 5, signal: scm.pgppa, ratio: 0.410677618}
+          - {channel: 6, signal: scm.p1v2}
+          - {channel: 7, signal: scm.p3v-bat, ratio: 0.333333333}
+      - engine: 1
+        reference: 2.5
+        channels:
+          - {channel: 2, signal: scm.p1v0}
     ready: {within: 3m}

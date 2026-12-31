@@ -231,6 +231,7 @@ func readCases() []struct {
 		{"too many entries", func(b []byte) { put(b, 8, 4); put(b, 16, 257); table(b) }, "", ErrHeader},
 		{"entries past the table", header(16, 32), "", ErrHeader},
 		{"table of no block", header(8, 0), "", ErrHeader},
+		{"table of more blocks than the chip's", header(8, 5), "", ErrHeader},
 		{"block under 4 KiB", header(20, 2048), "", ErrHeader},
 		{"block no power of two", header(20, 3*blk), "", ErrHeader},
 		{"block over 64 KiB", header(20, 128<<10), "", ErrHeader},
@@ -251,6 +252,11 @@ func readCases() []struct {
 		{"backup header checksum", func(b []byte) { b[chipLen-blk+44] ^= 1 }, "", ErrBackup},
 		{"backup a copy of the primary", func(b []byte) { copy(b[chipLen-blk:], b[:entryAt(3)]) }, version, nil},
 		{"backup of another block count", inBackup(24, 5), "", ErrBackup},
+		{"backup of fewer blocks, which hold all that it names", func(b []byte) {
+			put(b, chipLen-blk+entryAt(0)+16, 0)
+			put(b, chipLen-blk+entryAt(0)+20, 0)
+			inBackup(24, 3)(b)
+		}, "", ErrBackup},
 		{"backup of another block size", inBackup(20, 8192), "", ErrBackup},
 		{"backup of fewer entries", inBackup(16, 2), "", ErrBackup},
 		{"backup with a partition moved", inBackup(entryAt(1)+16, 2), "", ErrBackup},
@@ -273,6 +279,7 @@ func readCases() []struct {
 			copy(b[blk:], secured("v7\n"))
 		}, "v7", nil},
 		{"with check bytes", body([]byte("v8\n"), true), "v8", nil},
+		{"longest with check bytes", body([]byte(long+"\n"), true), long, nil},
 		{"a check bit wrong", func(b []byte) { versionAt(b, []byte("v8\n"), true); b[blk+8] ^= 1 }, "v8", nil},
 		{"a data bit wrong", func(b []byte) { versionAt(b, []byte("v8\n"), true); b[blk] ^= 1 }, "v8", nil},
 		{"two data bits wrong", func(b []byte) { versionAt(b, []byte("v8\n"), true); b[blk] ^= 3 }, "", ErrECC},

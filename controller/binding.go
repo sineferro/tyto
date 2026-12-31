@@ -49,6 +49,25 @@ type BoundProperty struct {
 	// Else is what the place shows while While does not hold, whatever the machine holds at Key; "" for a place of no guard.
 	While platform.Guard
 	Else  string
+	// LimitsOf is the signal whose passed limits give the health that the place shows, in place of a Key; "" for none. The health
+	// is no better than Least, "" for any.
+	LimitsOf, Least string
+	// Literal is what the place shows, as JSON, whatever the machine holds; nil for none.
+	Literal []byte
+}
+
+// value is what snap holds for the place: the value at its key, or the worst health that a limit of its signal gives.
+func (b BoundProperty) value(snap machine.Instant) (machine.Value, bool) {
+	if b.LimitsOf == "" {
+		return snap.Value(b.Key)
+	}
+	worst := max(0, slices.Index(statekey.Healths, b.Least))
+	for _, limit := range statekey.Limits {
+		if _, passed := snap.Value(statekey.Limit(b.LimitsOf, limit)); passed {
+			worst = max(worst, slices.Index(statekey.Healths, statekey.LimitHealth(limit)))
+		}
+	}
+	return machine.Value{Text: statekey.Healths[worst], Validity: machine.Valid}, true
 }
 
 // Kind is what a bound place shows.
@@ -75,6 +94,44 @@ type Binding struct {
 	// Numbers are the places of the resource at a path that show a number no row binds there, each with the key that the
 	// machine holds it by once it was given another. Until then the place is as if nothing bound it. None is no such place.
 	Numbers func(path string) []BoundProperty
+	// Kept is the path that the capture has a resource under, for one that it answers under others too; nil where each is
+	// its own.
+	Kept func(path string) string
+}
+
+// alarmed are the places that the alarms which stand in snap set, by path and pointer: of two at one place, that which has stood
+// for the shorter time, and then the last by name.
+func (b *Binding) alarmed(snap machine.Instant) map[string]map[string][]byte {
+	var out map[string]map[string][]byte
+	since := map[[2]string]time.Time{}
+	all := snap.Alarms()
+	if !slices.ContainsFunc(all, func(a machine.Alarm) bool { return len(a.Set) > 0 }) {
+		return nil
+	}
+	for _, fact := range snap.Standing() {
+		i := slices.IndexFunc(all, func(a machine.Alarm) bool { return a.Name == fact.Owner() })
+		if i < 0 {
+			continue
+		}
+		v, _ := snap.Value(fact)
+		at, _, _ := statekey.Since(v.Text)
+		for _, set := range all[i].Set {
+			path, pointer := set.Place(all[i].Alarm, statekey.Key(fact.Name()))
+			place := [2]string{path, pointer}
+			if was, set := since[place]; set && at.Before(was) {
+				continue
+			}
+			since[place] = at
+			if out == nil {
+				out = map[string]map[string][]byte{}
+			}
+			if out[path] == nil {
+				out[path] = map[string][]byte{}
+			}
+			out[path][pointer] = set.To.RawMessage
+		}
+	}
+	return out
 }
 
 // maxScalars bounds the scalars of a body the controller writes into.
@@ -157,6 +214,7 @@ func (s *Sim) withReadings(path string, body []byte, view View, pinned []string)
 			return held.Value, held.At, ok
 		}
 	}
+	alarmed := s.binding.alarmed(view.Machine)
 	byID := map[string]map[string]BoundProperty{}
 	places := func(id string) map[string]BoundProperty {
 		m, ok := byID[id]
@@ -172,6 +230,16 @@ func (s *Sim) withReadings(path string, body []byte, view View, pinned []string)
 					m = map[string]BoundProperty{}
 				}
 				m[b.Pointer] = b
+			}
+			kept := id
+			if s.binding.Kept != nil {
+				kept = s.binding.Kept(id)
+			}
+			for pointer, text := range alarmed[kept] {
+				if m == nil {
+					m = map[string]BoundProperty{}
+				}
+				m[pointer] = BoundProperty{Pointer: pointer, Literal: text}
 			}
 			byID[id] = m
 		}
@@ -239,7 +307,11 @@ func (s *Sim) withReadings(path string, body []byte, view View, pinned []string)
 		if !found || b.Kind == Member || slices.ContainsFunc(pinned, func(p string) bool { return under(pointer, p) }) {
 			continue
 		}
-		v, ok := view.Machine.Value(b.Key)
+		if b.Literal != nil {
+			cuts = append(cuts, overwrite{at: at, text: b.Literal})
+			continue
+		}
+		v, ok := b.value(view.Machine)
 		if !ok && b.Unheld != "" {
 			v, ok = view.Machine.Value(b.Unheld)
 		}
@@ -568,6 +640,14 @@ func (s *Sim) placed(b BoundProperty, lit []byte, v machine.Value, held bool, vi
 		return q, err == nil
 	}
 	text := v.Text
+	if signal, limit, is := statekey.CutLimit(b.Key.Name()); is {
+		if _, changed := view.Machine.Value(statekey.MetalLimit(signal, limit)); changed && lit[0] != '"' {
+			if text == "" { // it is taken out
+				return []byte("null"), true
+			}
+			lit = []byte("null") // as whoever changed it wrote it, whatever decimals the captured one has
+		}
+	}
 	if b.Floor {
 		var ok bool
 		if text, ok = literal.Floored(text); !ok {

@@ -48,16 +48,26 @@ func liveEnv(t *testing.T, names ...string) []string {
 	return out
 }
 
-// liveRecipe is an emulation file of testdata for every level, without what stands under the key drop.
+// liveRecipe is an emulation file of testdata for every level, without its analog inputs, whose signals the relay platform does
+// not have, and without what stands under the key drop.
 func liveRecipe(t *testing.T, name, drop string) string {
 	t.Helper()
 	file, err := os.ReadFile(filepath.Join("testdata", "emulation", name))
 	testkit.Must(t, err)
+	kept := without(forLevels.ReplaceAllString(string(file), "  - images:"), "adc")
+	if drop != "" {
+		kept = without(kept, drop)
+	}
+	return kept
+}
+
+// without is the emulation file without the key of its recipes.
+func without(file, key string) string {
 	var out []string
 	in := false
-	for _, line := range strings.Split(forLevels.ReplaceAllString(string(file), "  - images:"), "\n") {
+	for _, line := range strings.Split(file, "\n") {
 		switch {
-		case drop != "" && strings.HasPrefix(line, "    "+drop+":"):
+		case strings.HasPrefix(line, "    "+key+":"):
 			in = true
 		case in && !strings.HasPrefix(line, "     "):
 			in = false

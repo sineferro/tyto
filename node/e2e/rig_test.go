@@ -38,7 +38,8 @@ func (c rig) config() node.Config {
 	cfg := node.Config{RedfishAddr: c.RedfishAddr,
 		Admin: endpoint.Config{Address: c.AdminAddr, Token: c.AdminToken}, IPMIAddr: testkit.Loopback(),
 		Seed: c.Seed, Accounts: c.Accounts, Generated: c.Generated,
-		Index: c.Index, Level: c.Level, Host: c.Host, Emulate: c.Emulate, PinWrites: c.PinWrites}
+		Index: c.Index, Level: c.Level, Host: c.Host, Emulate: c.Emulate, PinWrites: c.PinWrites,
+		AlarmsOff: c.AlarmsOff}
 	if c.Log != nil {
 		cfg.Log = c.Log
 	}

@@ -133,6 +133,9 @@ func bootMachine(t *testing.T, machineName, qemu, image, recipe string, see io.W
 	t.Helper()
 	file, err := os.ReadFile(recipe)
 	testkit.Must(t, err)
+	if !playsADC(t, qemu) {
+		file = []byte(without(string(file), "adc"))
+	}
 	cfg := levelRig(t, machineName, liveChanges(machineName, withoutParts(string(file)))...)
 	cfg.Emulate = &EmulatedBMC{QEMU: qemu, Directory: filepath.Join(t.TempDir(), "emu"), Image: image,
 		record: consoleTo(see, emutest.Record(t, strings.TrimSuffix(filepath.Base(recipe), ".yaml")))}

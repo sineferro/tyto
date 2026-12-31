@@ -479,11 +479,12 @@ func TestOnlyWithoutFollowsTheBuild(t *testing.T) {
 	}
 }
 
-// The race detector sees only code that runs concurrently: a package whose test binary has no go statement of the
-// module's, its own or a dependency's, has nothing for it.
+// The race detector sees only code that runs concurrently: a package whose tests start no goroutine, by themselves or in the
+// module's code that they build, has nothing for it. In i a test has a go statement, in p a call of a WaitGroup's Go is in the
+// code and in q one of AfterFunc in a test.
 func TestRaceNeedsGoKeepsThePackagesThatStartGoroutines(t *testing.T) {
-	got := ran(t, "-race-needs-go", "./f", "./i", "./k", "./l")
-	if want := []string{"k", "l"}; !slices.Equal(got, want) {
+	got := ran(t, "-race-needs-go", "./f", "./i", "./k", "./l", "./p", "./q")
+	if want := []string{"i", "k", "l", "p", "q"}; !slices.Equal(got, want) {
 		t.Errorf("ran %v, want %v", got, want)
 	}
 }
@@ -514,7 +515,7 @@ func TestSkipLeavesAPackageOut(t *testing.T) {
 
 // The race selection can still name a package that it would not find.
 func TestAlsoKeepsAPackageWithNoGoroutine(t *testing.T) {
-	got := runResults(t, "-race-needs-go", "-also", "./f", "./f", "./i", "./k")
+	got := runResults(t, "-race-needs-go", "-also", "./f", "./f", "./h", "./k")
 	if want := map[string]int{"f.TestOnly=pass": 1, "k.TestIt=pass": 1}; !maps.Equal(got, want) {
 		t.Errorf("ran %v, want %v", got, want)
 	}

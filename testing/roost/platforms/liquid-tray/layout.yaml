@@ -1,0 +1,15 @@
+# A server with cold plates on its CPUs and GPUs, and air for the rest. Every value is invented.
+apiVersion: roost/v1
+kind: Layout
+from: invented
+size: [440, 43, 760]
+parts:
+  "fan{1..4}": {at: [20, 2, 60], size: [40, 40, 30], step: [110, 0, 0]}
+  "cpu{1..2}": {at: [60, 5, 200], size: [90, 30, 90], step: [220, 0, 0]}
+  "gpu{1..4}": {at: [60, 5, 340], size: [90, 30, 100], step: [220, 0, 120], grid: [2, 1, 2]}
+  "nic{1..2}": {at: [60, 5, 590], size: [90, 30, 160], step: [220, 0, 0]}
+air:
+  main: {fans: ["fan{1..4}"], past: ["cpu{1..2}", "gpu{1..4}", "nic{1..2}"]}
+liquid:                 # two branches, side by side
+  left: {past: [cpu1, gpu1, gpu3]}
+  right: {past: [cpu2, gpu2, gpu4]}

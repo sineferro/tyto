@@ -21,3 +21,7 @@ statechart:
     regions: [power, boot-progress]
     parentEvents: {ac-loss: propagate, ac-restore: propagate, standby: propagate, host-reset: propagate,
       dc-cycle: propagate, ac-cycle: propagate}
+alarms:
+  board-out: {when: {key: f:board.absent}, log: [{in: sel, entry: board-out, clear: board-in}]}
+  power-on: {when: {key: host.power, is: "on"}, log: [{in: sel, entry: power-on}]}
+  power-off: {when: {key: host.power, is: "off"}, log: [{in: sel, entry: power-off}]}

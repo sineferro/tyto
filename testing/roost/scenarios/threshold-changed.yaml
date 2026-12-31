@@ -1,0 +1,32 @@
+# A client lowers the critical threshold of a sensor below what it reads. The sensor and the GPU are critical at once, and the GPU
+# draws what it drew, as its throttle goes by the number of the hardware. One that raises the threshold keeps the throttle from
+# nothing either. The action of the sensor gives the first numbers back.
+apiVersion: roost/v1
+kind: Scenario
+needs: [sensors]
+require:
+  - {wait: {polls: 1, request: {method: GET, path: /redfish/v1/Chassis/1/Sensors/GPU1_Temp},
+      expect: {outcome: ok, at: {/Thresholds/UpperCritical/Reading: 90, /Thresholds/UpperFatal/Reading: 105}}}}
+with: {hot: gpu1.temp0}
+steps:
+  - operator: {act: machine-hold, body: {signal: "{hot}", value: "88"}}
+  - {request: {login: admin, method: GET, path: /redfish/v1/Chassis/1/Sensors/GPU1_Temp, expect: {at: {/Status/Health: OK}}}}
+  - {request: {login: admin, method: PATCH, path: /redfish/v1/Chassis/1/Sensors/GPU1_Temp,
+      body: {Thresholds: {UpperCritical: {Reading: 85.5}}}, expect: {outcome: ok}}}
+  - {request: {login: admin, method: GET, path: /redfish/v1/Chassis/1/Sensors/GPU1_Temp,
+      expect: {at: {/Thresholds/UpperCritical/Reading: 85.5, /Status/Health: Critical}}}}
+  - {request: {login: admin, method: GET, path: /redfish/v1/Systems/1/Processors/GPU1, expect: {at: {/Status/Health: Critical}}}}
+  - operator: {act: clock-advance, body: {by: 2s}}
+  - {request: {login: admin, method: GET, path: /redfish/v1/Chassis/1/Sensors/GPU1_Power, expect: {at: {/Reading: 700}}}}
+  - {name: past the fatal one, request: {login: admin, method: PATCH, path: /redfish/v1/Chassis/1/Sensors/GPU1_Temp,
+      body: {Thresholds: {UpperCritical: {Reading: 106}}}, expect: {outcome: refused}}}
+  - {request: {login: admin, method: PATCH, path: /redfish/v1/Chassis/1/Sensors/GPU1_Temp,
+      body: {Thresholds: {UpperCritical: {Reading: 104}}}, expect: {outcome: ok}}}
+  - operator: {act: machine-hold, body: {signal: "{hot}", value: "95"}}
+  - operator: {act: clock-advance, body: {by: 2s}}
+  - {request: {login: admin, method: GET, path: /redfish/v1/Chassis/1/Sensors/GPU1_Temp, expect: {at: {/Status/Health: OK}}}}
+  - {request: {login: admin, method: GET, path: /redfish/v1/Chassis/1/Sensors/GPU1_Power, expect: {at: {/Reading: 300}}}}
+  - {request: {login: admin, method: POST,
+      path: /redfish/v1/Chassis/1/Sensors/GPU1_Temp/Actions/Sensor.ResetThresholdsToDefaults, body: {}, expect: {outcome: ok}}}
+  - {request: {login: admin, method: GET, path: /redfish/v1/Chassis/1/Sensors/GPU1_Temp,
+      expect: {at: {/Thresholds/UpperCritical/Reading: 90, /Status/Health: Critical}}}}

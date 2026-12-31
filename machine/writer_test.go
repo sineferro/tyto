@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"math/rand/v2"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -34,14 +35,28 @@ func noised(i int) string { return fmt.Sprintf("noise(%d, 3)", 40+i%20) }
 
 func constant(i int) string { return fmt.Sprintf("%d", 40+i%20) }
 
-// BenchmarkAdvanceLong is an hour's advance over 2,000 signals: noise changes most signals at every tick, and still only
-// the few of the signal rig that draw.
+// BenchmarkAdvanceLong is an hour's advance over 2,000 signals: noise changes most signals at every tick, limited does too, and
+// half of them have four limits that worsen a health and are not passed, and still changes only the few of the signal rig that
+// draw.
 func BenchmarkAdvanceLong(b *testing.B) {
-	for _, name := range []string{"noise", "still"} {
-		form := map[string]func(int) string{"noise": noised, "still": constant}[name]
+	for _, name := range []string{"noise", "limited", "still"} {
+		form := map[string]func(int) string{"noise": noised, "limited": noised, "still": constant}[name]
 		b.Run(name, func(b *testing.B) {
 			b.ReportAllocs()
 			hw := manyHardware(2000-len(sigHardware().Signals), form)
+			if name == "limited" {
+				for i := range 1000 {
+					id := fmt.Sprintf("gpu1.s%d", i)
+					hw.Signals["gpu1.t"+id[6:]] = hw.Signals[id]
+					delete(hw.Signals, id)
+				}
+				hw.Limits = map[string]platform.LimitRule{"hot": {Of: "gpu1.t{i}", From: platform.Invented,
+					LowerCritical: limitOf("1"), LowerCaution: limitOf("2"),
+					UpperCaution: limitOf("80"), UpperCritical: limitOf("90"), Hysteresis: limitOf("3")}}
+				hw.Alarms = map[string]platform.Alarm{"hot-part": {
+					When: platform.AlarmCause{Key: "l:gpu1.t{i}.upper-critical"}, Health: &platform.AlarmHealth{Of: "gpu1",
+						Is: statekey.HealthCritical}}}
+			}
 			for range b.N {
 				b.StopTimer()
 				clk := clock.NewDriven(epoch)
@@ -53,6 +68,14 @@ func BenchmarkAdvanceLong(b *testing.B) {
 				b.StartTimer()
 			}
 		})
+	}
+}
+
+// A long advance copies every value that a tick changes, for the state and for its event, so that a text more in each is half as
+// much again: what few of them have is kept beside them.
+func TestValueIsTwoTexts(t *testing.T) {
+	if is, most := reflect.TypeFor[machine.Value]().Size(), 2*reflect.TypeFor[string]().Size(); is > most {
+		t.Errorf("a value has %d bytes, want %d at most", is, most)
 	}
 }
 
@@ -363,7 +386,8 @@ func hooked(t testing.TB, seed uint64) (*machine.Core, func()) {
 // of their batches and final snapshots, as that code gave it but for the fraction of a second that a boot progress is now
 // stamped with, and for the signals being read from the start on and as their part gets its power back, pins every sample
 // and every change. That a machine has not booted yet, which that code did not tell, is left out, and that its first boot settles
-// its baseline, which it did not tell either, is in. The hooked runs nest commits inside steps, decline some, and restore.
+// its baseline, which it did not tell either, is in; and that a computer that is off already counts no reset, which that code had
+// it do. The hooked runs nest commits inside steps, decline some, and restore.
 func TestSeededRuns(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -372,8 +396,8 @@ func TestSeededRuns(t *testing.T) {
 		seeds, steps int
 		want         string
 	}{
-		{"plain", stepper, 20, 100, "527d6bd7ef8cc9a5d747740e03c4c14e0e9718c470eeb2d75add70374811cceb"},
-		{"hooked", hooked, 30, 150, "9be8a3980697a26fe7390f7c1eaf02f4c5bded6c7aef45f308a6b22f5e780e34"},
+		{"plain", stepper, 20, 100, "1cbdee475f01b62cd1445e48015a924ffaff0430e9a1aece51babc496d20c705"},
+		{"hooked", hooked, 30, 150, "1103c7403e345e23336345683025365622137741391c37be1833fce3c2650107"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			h := sha256.New()

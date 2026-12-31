@@ -4,6 +4,7 @@ package fake
 
 import (
 	"cmp"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"maps"
@@ -88,8 +89,11 @@ type (
 		Health    string `json:"health"`
 	}
 	inputBody struct {
-		Signal string `json:"signal"`
-		Value  string `json:"value"`
+		Signal string         `json:"signal"`
+		Value  jsontext.Value `json:"value"` // by which null is told from none
+	}
+	inputsBody struct {
+		Inputs []inputBody `json:"inputs"`
 	}
 	chooseBody struct {
 		Component string `json:"component"`
@@ -168,7 +172,15 @@ func (n *Node) act(a nodeapi.Act) (func() answer, answer) {
 			return b.Component != "" && slices.Contains([]string{"ok", "warning", "critical"}, b.Health)
 		}, n.condition)
 	case "machine-input":
-		return shaped(a, func(b inputBody) bool { return b.Signal != "" && b.Value != "" }, n.input)
+		return shaped(a, inputBody.shaped, func(b inputBody) answer { return n.inputs(inputsBody{[]inputBody{b}}) })
+	case nodeapi.MachineInputs:
+		if raw, _ := json.Marshal(a.Body); len(raw) > nodeapi.MaxInputsBody {
+			return nil, tooLarge
+		}
+		return shaped(a, func(b inputsBody) bool {
+			return len(b.Inputs) > 0 && len(b.Inputs) <= nodeapi.MaxInputs &&
+				!slices.ContainsFunc(b.Inputs, func(in inputBody) bool { return !in.shaped() })
+		}, n.inputs)
 	case "machine-choose":
 		return shaped(a, func(b chooseBody) bool {
 			return b.Component != "" && b.Choice != "" && b.Slot != "" && b.Value != ""
@@ -183,6 +195,28 @@ func (n *Node) act(a nodeapi.Act) (func() answer, answer) {
 			return shaped(a, func(baselineBody) bool { return true }, n.baseline)
 		}
 		return shaped(a, numbersBody.shaped, n.renumber)
+	case nodeapi.AlarmsSet, nodeapi.AlarmsClear, nodeapi.AlarmsEnable:
+		if n.cfg.Bare || n.cfg.Old {
+			return nil, noSuchAct
+		}
+		if raw, _ := json.Marshal(a.Body); a.Name == nodeapi.AlarmsSet && len(raw) > nodeapi.MaxAlarmBody {
+			return nil, tooLarge
+		}
+		switch a.Name {
+		case nodeapi.AlarmsSet:
+			return shaped(a, alarmShaped, n.alarmsSet)
+		case nodeapi.AlarmsClear:
+			return shaped(a, func(b alarmBody) bool { return b.Name != "" }, n.alarmsClear)
+		}
+		return shaped(a, enableBody.shaped, n.alarmsEnable)
+	case nodeapi.LimitsSet, nodeapi.LimitsClear:
+		if n.cfg.Bare || n.cfg.Old {
+			return nil, noSuchAct
+		}
+		if a.Name == nodeapi.LimitsSet {
+			return shaped(a, func(b limitBody) bool { return b.Signal != "" && b.Limit != "" && b.Number != nil }, n.limitsSet)
+		}
+		return shaped(a, func(b limitBody) bool { return b.Signal != "" && b.Number == nil }, n.limitsClear)
 	case Level:
 		return shaped(a, func(b levelBody) bool { return b.Bundle != "" }, func(levelBody) answer { n.newLife(); return done })
 	case "clock-advance":
@@ -401,7 +435,7 @@ func (n *Node) links(b linksBody) answer {
 	if slices.ContainsFunc(b.Links, func(l portBody) bool { return n.has(l.Component, statekey.FaultAbsent) }) {
 		return absent
 	}
-	from, now := len(n.history), n.now()
+	defer n.atOnce(len(n.history), n.now())
 	for _, l := range b.Links {
 		switch {
 		case l.Port == "":
@@ -412,10 +446,14 @@ func (n *Node) links(b linksBody) answer {
 			n.put(linkDownKey(l.Port), nodeapi.Value{})
 		}
 	}
+	return done
+}
+
+// atOnce has all changes from that one on be of one instant.
+func (n *Node) atOnce(from int, now time.Time) {
 	for i := range n.history[from:] {
 		n.history[from+i].At = now
 	}
-	return done
 }
 
 func (n *Node) cable(b cableBody) answer {
@@ -441,11 +479,32 @@ func (n *Node) condition(b conditionBody) answer {
 // plain is the form of a number that an input takes.
 var plain = regexp.MustCompile(`^-?[0-9]{1,9}(\.[0-9]{1,6})?$`)
 
-func (n *Node) input(b inputBody) answer {
-	if n.cfg.Input == "" || b.Signal != n.cfg.Input || !plain.MatchString(b.Value) {
-		return invalid
+// shaped takes an input without a value, which is taken back.
+func (b inputBody) shaped() bool {
+	return b.Signal != "" && (b.Value == nil || b.Value.Kind() == '"' && b.text() != "")
+}
+
+func (b inputBody) text() string {
+	text, _ := jsontext.AppendUnquote(nil, b.Value)
+	return string(text)
+}
+
+func (n *Node) inputs(b inputsBody) answer {
+	named := map[string]bool{}
+	for _, in := range b.Inputs {
+		if !slices.Contains(n.cfg.Inputs, in.Signal) || named[in.Signal] || in.Value != nil && !plain.MatchString(in.text()) {
+			return invalid
+		}
+		named[in.Signal] = true
 	}
-	n.put(statekey.Input(b.Signal).String(), nodeapi.Value{Text: b.Value})
+	defer n.atOnce(len(n.history), n.now())
+	for _, in := range b.Inputs {
+		if key := statekey.Input(in.Signal).String(); in.Value == nil {
+			n.remove(key)
+		} else {
+			n.put(key, nodeapi.Value{Text: in.text()})
+		}
+	}
 	return done
 }
 

@@ -9,17 +9,19 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/tyto/machine/heat"
 	"github.com/sineferro/tyto/machine/signal"
 )
 
 var tickCause = Command{From: Source{Kind: Scheduler}, Act: Tick{}}
 
 // signals plans the hardware's signal graph into vals, the initial state, and has every signal there read that may be sampled.
-func (m *Core) signals(g *signal.Graph, vals map[statekey.Key]Value) {
+func (m *Core) signals(g *signal.Graph, dev *heat.Device, vals map[statekey.Key]Value) error {
 	m.sig.graph, m.sig.order, m.sig.moving = g, g.Order(), g.Moving()
 	n := len(m.sig.order)
 	on := func(region string) bool { return lit(m.head.text(statekey.Key(region))) }
-	m.samples = samples{by: g.Sampler(), of: signal.Sampling{Live: make([]bool, n), Last: make([]string, n), On: on}}
+	past := func(limit string) bool { return m.sig.limits[limit].past(m.head) }
+	m.samples = samples{by: g.Sampler(), of: signal.Sampling{Live: make([]bool, n), Last: make([]string, n), On: on, Past: past}}
 	m.sig.ix, m.sig.plans, m.sig.every = make(map[string]int, n), make([]sigPlan, n), make([]int, n)
 	m.sig.lay = &layout{ix: make(map[statekey.Key]int, 3*n), keys: make([]statekey.Key, 3*n)}
 	partIx := map[string]int{}
@@ -47,18 +49,39 @@ func (m *Core) signals(g *signal.Graph, vals map[statekey.Key]Value) {
 			m.sig.parts = append(m.sig.parts, partPlan{id: part, absent: statekey.Faulted(part, statekey.FaultAbsent),
 				region: region, owned: owned})
 		}
-		m.sig.plans[i].part = p
-		m.sig.plans[i].inputs = g.Inputs(i)
+		m.sig.plans[i].part, m.sig.plans[i].keeps = p, m.hw.KeepsReading(id)
+	}
+	if err := m.limitsOf(vals); err != nil {
+		return err
 	}
 	m.head = m.sig.lay.view(0, vals)
-	tx := &txn{base: m.head}
-	m.revalidate(tx)
+	m.head.alarms = m.unarmed
 	now := m.clk.Now()
-	m.open(tx, now, func(Value) bool { return true })
-	for _, k := range tx.order {
-		vals[k], _ = tx.get(k)
+	was := &txn{at: now, base: m.head, alarms: m.head.alarms}
+	m.revalidate(was)
+	m.judge(was, true) // a signal may go by what the readings that the machine starts with are past
+	was.writeTo(vals)
+	m.head = m.sig.lay.view(0, vals)
+	m.head.alarms = m.unarmed
+	if dev != nil {
+		m.metals(dev)
+		tx := &txn{base: m.head, alarms: m.head.alarms}
+		m.revalidate(tx)
+		m.open(tx, now, func(Value) bool { return true })
+		if err := m.startMetal(tx); err != nil {
+			return err
+		}
 	}
+	tx := &txn{at: now, base: m.head, alarms: m.head.alarms}
+	m.revalidate(tx)
+	m.open(tx, now, func(Value) bool { return true })
+	if dev != nil {
+		m.tellEdge(tx, m.metal.told)
+	}
+	m.judge(tx, true)
+	tx.writeTo(vals)
 	m.sched.next = now.Truncate(time.Second).Add(time.Second)
+	return nil
 }
 
 // open samples into tx each signal that has no valid reading there and may be sampled, as the tick of now's second would: a draw
@@ -70,6 +93,13 @@ func (m *Core) open(tx *txn, now time.Time, keeps func(Value) bool) {
 	m.takeStock(tx)
 	of := m.samples.of
 	of.On = func(region string) bool { return lit(tx.text(statekey.Key(region))) }
+	of.Past = func(limit string) bool { return m.sig.limits[limit].past(tx) }
+	if tx.told != nil {
+		of.Told = make(map[int]*signal.Told, len(tx.told))
+		for i := range tx.told {
+			of.Told[m.metal.tells[i]] = &tx.told[i]
+		}
+	}
 	for i, id := range m.sig.order {
 		if _, held := of.Held[i]; held {
 			continue
@@ -83,6 +113,9 @@ func (m *Core) open(tx *txn, now time.Time, keeps func(Value) bool) {
 	}
 	of.Seed, of.At, of.Again = m.seed, now.Unix(), false
 	for i, text := range m.samples.by.Sample(of) {
+		if m.metal != nil && m.fresh(tx, i) {
+			continue // it is as warm as the old one until the metal is renewed, once this is done
+		}
 		if v, _ := tx.slot(i); v.Validity != Valid && text != "" {
 			tx.setSlot(i, cell{v: Value{Text: text, Validity: Valid}})
 		}
@@ -98,8 +131,12 @@ type signals struct {
 	every  []int          // the places in order
 	moving []int          // the places of the signals that can read anew with nothing but the tick changed
 	parts  []partPlan
-	lay    *layout // the slots: each signal's quantity at its place in order, its hold after them all, then its offset
-	counts []countPlan
+	// the slots: each signal's quantity at its place in order, its hold after them all, then its offset, then the facts of limits
+	lay     *layout
+	counts  []countPlan
+	limited []limited             // limit.go
+	limits  map[string]*limitPlan // each of them, by <signal>.<limit>
+	trips   []trip                // those that turn a computer off
 }
 
 // samples is how the writer samples the signals, tick after tick.
@@ -110,12 +147,12 @@ type samples struct {
 	same bool
 }
 
-// sigPlan is what a tick needs of one signal: its part, the places of the signals it reads, and where the value it is given
+// sigPlan is what a tick needs of one signal: its part and where the value it is given
 // from outside the machine is held, "" for a signal that is no input.
 type sigPlan struct {
-	part   int
-	inputs []int
-	given  statekey.Key
+	part  int
+	given statekey.Key
+	keeps bool // whether it keeps its reading while its part is out
 }
 
 // partPlan is the keys that say whether a part's signals may be sampled.
@@ -145,10 +182,11 @@ func (m *Core) tick(at, now time.Time) {
 	if tx.again = m.samples.same; !tx.again {
 		m.takeStock(tx)
 		places = m.sig.every
+	} else {
+		m.takeLast(tx, places)
 	}
-	for _, i := range places {
-		was, _ := tx.slot(i)
-		of.Last[i] = was.Text
+	if m.metal != nil {
+		m.goOn(tx)
 	}
 	of.Seed, of.At, of.Again = m.seed, at.Unix(), tx.again
 	texts := m.samples.by.Sample(*of)
@@ -163,17 +201,30 @@ func (m *Core) tick(at, now time.Time) {
 		}
 	}
 	m.commit(tx, tickCause, at, now)
+	m.protect(at, now)
 }
 
-// takeStock takes from tx what a tick samples from but for the tick itself: which signals may be sampled, and which are
-// held, given or offset.
+// takeLast takes from tx what the signals at places last read.
+func (m *Core) takeLast(tx *txn, places []int) {
+	for _, i := range places {
+		was, _ := tx.slot(i)
+		m.samples.of.Last[i] = was.Text
+	}
+}
+
+// takeStock takes from tx what a tick samples from but for the tick itself: which signals may be sampled, which are held, given
+// or offset, and what each last read.
 func (m *Core) takeStock(tx *txn) {
+	m.takeLast(tx, m.sig.every)
 	of, n := &m.samples.of, len(m.sig.order)
 	of.Held, of.Given, of.Offset = map[int]string{}, map[int]string{}, map[int]string{}
 	for i, v := range m.validities(tx, false) {
 		of.Live[i] = v == Valid
 		if v, ok := tx.slot(n + i); ok {
 			of.Held[i] = v.Text
+		}
+		if of.Live[i] && m.kept(tx, i) {
+			of.Held[i] = of.Last[i]
 		}
 		if v, ok := tx.slot(2*n + i); ok {
 			of.Offset[i] = v.Text
@@ -186,13 +237,17 @@ func (m *Core) takeStock(tx *txn) {
 	}
 }
 
-// revalidate takes again the validity of every signal, as of what tx holds, and says whether any is back: one whose part was
-// out or had no power, or that read one of such a part, and that may be sampled again. A signal keeps its text, and one that
-// may be sampled again is not sampled until it is.
+// revalidate takes again the validity of every signal, as of what tx holds, and says whether any is back: one whose part was out
+// or had no power, or that read one of such a part, and that may be sampled again, as may one of a part that is another now or is
+// in again, whatever it read. A signal keeps its text, and one that may be sampled again is not sampled until it is.
 func (m *Core) revalidate(tx *txn) (back bool) {
 	valid := m.validities(tx, true)
 	for i, r := range valid {
-		if v, _ := tx.slot(i); v.Validity != r {
+		v, _ := tx.slot(i)
+		if r == Valid && m.fresh(tx, i) {
+			r, back = NotSampled, true
+		}
+		if v.Validity != r {
 			back = back || r == NotSampled && (v.Validity == Absent || v.Validity == Unpowered)
 			tx.setSlot(i, cell{v: Value{Text: v.Text, Validity: r}})
 		}
@@ -200,8 +255,13 @@ func (m *Core) revalidate(tx *txn) (back bool) {
 	return back
 }
 
+// fresh says whether the signal at i in order is of a part that comes from outside in tx, so that no reading is of it yet.
+func (m *Core) fresh(tx *txn, i int) bool {
+	return tx.renewed != nil && slices.Contains(tx.renewed, m.sig.parts[m.sig.plans[i].part].id)
+}
+
 // validities is, by place in order, why a signal cannot be sampled, or Valid when it can: its part is absent or unpowered, or
-// it reads a signal that cannot be sampled. Between ticks a signal not valid already cannot become so.
+// it needs a signal that cannot be sampled. Between ticks a signal not valid already cannot become so.
 // The slice is tx's, until it takes them again.
 func (m *Core) validities(tx *txn, between bool) []Validity {
 	own := tx.own[:0]
@@ -209,11 +269,16 @@ func (m *Core) validities(tx *txn, between bool) []Validity {
 		own = append(own, m.own(tx, p))
 	}
 	out := slices.Grow(tx.valid[:0], len(m.sig.order))
-	for _, s := range m.sig.plans {
+	missing := func(at int) bool { return out[at] != Valid }
+	for i, s := range m.sig.plans {
 		r := own[s.part]
-		for _, in := range s.inputs {
-			if r == Valid && out[in] != Valid {
-				r = out[in]
+		if v, _ := tx.slot(i); r == Absent && v.Validity == Valid && m.kept(tx, i) {
+			out = append(out, Valid)
+			continue
+		}
+		if r == Valid {
+			if at, lacks := m.sig.graph.Lacks(i, missing); lacks {
+				r = out[at]
 			}
 		}
 		if between && r == Valid {
@@ -224,6 +289,16 @@ func (m *Core) validities(tx *txn, between bool) []Validity {
 		out = append(out, r)
 	}
 	tx.own, tx.valid = own, out
+	return out
+}
+
+// kept says whether the signal at i in order keeps what it last read as its part is out, which it does while the node has AC.
+func (m *Core) kept(tx *txn, i int) bool {
+	s := m.sig.plans[i]
+	if !s.keeps || tx.text(statekey.UnitPower) == statekey.ACOff {
+		return false
+	}
+	_, out := tx.get(m.sig.parts[s.part].absent)
 	return out
 }
 

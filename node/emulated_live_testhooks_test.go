@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/qemu/devices/i2c"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/statekey"
@@ -157,6 +158,12 @@ func liveChanges(machineName, file string) []machines.Change {
 		parts.WriteString("  " + of + "-input: {kind: hsc}\n")
 		for _, r := range []string{"-input.vin", ".vout", ".iout", ".pin", "-input.temp"} {
 			signals.WriteString("  " + of + r + ": {from: \"noise(12.0, 0.0)\"}\n")
+		}
+	}
+	if strings.Contains(file, "    adc:") {
+		parts.WriteString("  scm: {kind: board}\n")
+		for _, r := range liveRails {
+			signals.WriteString("  " + r.signal + ": {from: \"noise(" + strconv.FormatFloat(r.volts, 'f', 1, 64) + ", 0.0)\"}\n")
 		}
 	}
 	hw := "platforms/" + machineName + "/hardware.yaml"
@@ -361,9 +368,9 @@ func (f *liveBMC) inband(t *testing.T, netFn, cmd uint8, data []byte, min int) [
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	r, err := f.e.n.bmc.(*emulatedBMC).Emulator().Ask(ctx, emulated.Request{NetFn: netFn, Cmd: cmd, Data: data})
-	if err != nil || r.Code != 0 || len(r.Data) < min {
-		t.Fatalf("request %#x of netfn %#x: code %#x, %d bytes, %v", cmd, netFn, r.Code, len(r.Data), err)
+	r, err := f.e.n.bmc.(*emulatedBMC).Emulator().Ask(ctx, ipmi.Request{NetFn: netFn, Command: cmd, Data: data}, false)
+	if err != nil || r.Completion != 0 || len(r.Data) < min {
+		t.Fatalf("request %#x of netfn %#x: code %#x, %d bytes, %v", cmd, netFn, r.Completion, len(r.Data), err)
 	}
 	return r.Data
 }
@@ -604,6 +611,7 @@ func TestEmulatedLive(t *testing.T) {
 		}
 		return cat
 	}
+	t.Run("T-EMUC-209", func(t *testing.T) { liveAnalog(t, second(t)) })
 	t.Run("T-EMUC-055", func(t *testing.T) {
 		f := second(t)
 		for range 100 {
@@ -707,12 +715,12 @@ func TestEmulatedLive(t *testing.T) {
 	t.Run("T-EMUC-058", func(t *testing.T) {
 		f := second(t)
 		c := f.e.n.bmc.(*emulatedBMC).Emulator()
-		ask := func() (emulated.Reply, error) {
+		ask := func() (ipmi.Answer, error) {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 			defer cancel()
-			return c.Ask(ctx, emulated.Request{NetFn: 6, Cmd: 0x01})
+			return c.Ask(ctx, ipmi.Request{NetFn: 6, Command: 0x01}, false)
 		}
-		if r, err := ask(); err != nil || r.Code != 0 {
+		if r, err := ask(); err != nil || r.Completion != 0 {
 			t.Fatalf("before the reset: %+v, %v", r, err)
 		}
 		code, _ := f.redfish("POST", liveManager+"/Actions/Manager.Reset", `{"ResetType":"GracefulRestart"}`)
@@ -722,7 +730,7 @@ func TestEmulatedLive(t *testing.T) {
 		failed := false
 		f.await(t, "an answer again, with no restart of the node's own", liveBoot, func() bool {
 			r, err := ask()
-			if err != nil || r.Code != 0 {
+			if err != nil || r.Completion != 0 {
 				failed = true
 				return false
 			}

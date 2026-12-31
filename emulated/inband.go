@@ -46,33 +46,22 @@ const (
 // that stops answering fails a KCS message in three of its steps' waits, 15 s, and this ends one that is slow at every byte.
 const fullBound = 30 * time.Second
 
-// Request is an IPMI request, as the host sends it.
-type Request struct {
-	NetFn, LUN, Cmd uint8
-	Data            []byte
-	// Once is for a request that must not be carried out twice: the firmware gets it once at most. Another whose answer does not
-	// come is sent again, and the firmware may have carried it out before.
-	Once bool
-}
-
-// Reply is an IPMI answer: its completion code and the data after it. Of a request that failed, Code says why in one of the
-// codes above.
-type Reply struct {
-	Code uint8
-	Data []byte
-}
-
 // Ask sends the host's request to the firmware over the interface the recipe gives it, and returns the firmware's answer. One
 // request is on the interface at a time, in the order they come; a later one waits for the earlier, and for as long as ctx
-// allows. A request that fails comes back with the error that says why and a Reply whose Code can be given to the one who asked.
+// allows. A request that fails comes back with the error that says why and an answer that can be given to the one who asked: one
+// of the codes above, which says why too, and no data.
+//
+// once is for a request that must not be carried out twice: the firmware gets it once at most. Another whose answer does not come
+// is sent again, and the firmware may have carried it out before.
+//
 // Once ctx ends no further step is taken. It never holds a lock of the controller's while it waits for the firmware, and never
 // quotes what either side wrote.
-func (c *Controller) Ask(ctx context.Context, rq Request) (Reply, error) {
+func (c *Controller) Ask(ctx context.Context, rq ipmi.Request, once bool) (ipmi.Answer, error) {
 	if c.cfg.Recipe.KCS == 0 && c.cfg.Recipe.SSIF == nil {
-		return Reply{Code: CodeUnavailable}, ErrNoInband
+		return ipmi.Answer{Completion: CodeUnavailable}, ErrNoInband
 	}
-	return c.ask(ctx, rq, messageBound(), func(ctx context.Context, r *run, q ipmi.Request) (ipmi.Answer, error) {
-		m := inband.Message{Request: q, Once: rq.Once}
+	return c.ask(ctx, rq, messageBound(), func(ctx context.Context, r *run) (ipmi.Answer, error) {
+		m := inband.Message{Request: rq, Once: once}
 		if c.cfg.Recipe.KCS != 0 {
 			return c.overKCS(ctx, r, c.cfg.Recipe.KCS, m)
 		}
@@ -81,9 +70,9 @@ func (c *Controller) Ask(ctx context.Context, rq Request) (Reply, error) {
 }
 
 // ask takes the in-band turn and sends rq by via, within bound on the controller's clock, as Ask has it.
-func (c *Controller) ask(ctx context.Context, rq Request, bound time.Duration,
-	via func(context.Context, *run, ipmi.Request) (ipmi.Answer, error)) (Reply, error) {
-	failed := func(code uint8, err error) (Reply, error) { return Reply{Code: code}, err }
+func (c *Controller) ask(ctx context.Context, rq ipmi.Request, bound time.Duration,
+	via func(context.Context, *run) (ipmi.Answer, error)) (ipmi.Answer, error) {
+	failed := func(code uint8, err error) (ipmi.Answer, error) { return ipmi.Answer{Completion: code}, err }
 	if len(rq.Data) > maxMessage-2 {
 		return failed(CodeFailed, ErrBadAnswer)
 	}
@@ -104,10 +93,10 @@ func (c *Controller) ask(ctx context.Context, rq Request, bound time.Duration,
 	defer stop()
 	defer context.AfterFunc(r.ctx, stop)()
 	defer context.AfterFunc(c.quitCtx, stop)()
-	answer, err := via(ctx, r, ipmi.Request{NetFn: rq.NetFn, LUN: rq.LUN, Command: rq.Cmd, Data: rq.Data})
+	answer, err := via(ctx, r)
 	switch {
 	case err == nil:
-		return Reply{Code: answer.Completion, Data: answer.Data}, nil
+		return answer, nil
 	case errors.Is(err, ErrStalled):
 		return failed(CodeTimeout, err)
 	case errors.Is(err, ErrBadAnswer):

@@ -159,19 +159,25 @@ func (n Network) open() error {
 // For is n as the node numbered index has it: "%n" in the tap's name and the sockets' paths is the number, that of a service at
 // MetadataAddress included.
 func (n Network) For(index int) Network {
-	n.Tap, n.Socket, n.Peer = withNumber(n.Tap, index), withNumber(n.Socket, index), withNumber(n.Peer, index)
+	n.Tap, n.Socket, n.Peer = WithNumber(n.Tap, index), WithNumber(n.Socket, index), WithNumber(n.Peer, index)
 	if strings.HasPrefix(n.Metadata, unixPrefix) {
-		n.Metadata = withNumber(n.Metadata, index)
+		n.Metadata = WithNumber(n.Metadata, index)
 	}
 	return n
 }
 
-func withNumber(s string, index int) string { return strings.ReplaceAll(s, "%n", strconv.Itoa(index)) }
+// NodeNumber stands for the node's number in the name of a tap or a socket.
+const NodeNumber = "%n"
+
+// WithNumber is the name s as the node numbered index has it.
+func WithNumber(s string, index int) string {
+	return strings.ReplaceAll(s, NodeNumber, strconv.Itoa(index))
+}
 
 // validURL says whether s is an http or https address that names a host and holds no login, in printable ASCII.
 func validURL(s string) bool {
 	u, err := url.Parse(s)
-	if err != nil || len(s) > maxURL || u.Host == "" || u.User != nil || u.Scheme != "http" && u.Scheme != "https" {
+	if err != nil || len(s) > maxURL || u.Hostname() == "" || u.User != nil || u.Scheme != "http" && u.Scheme != "https" {
 		return false
 	}
 	for i := range len(s) {

@@ -81,6 +81,14 @@ type (
 		Signal string `json:"signal" minLength:"1"`
 		Value  string `json:"value" minLength:"1"`
 	}
+	// inputBody without a value takes back the one that the signal was given.
+	inputBody struct {
+		Signal string `json:"signal" minLength:"1"`
+		Value  string `json:"value,omitempty" minLength:"1"`
+	}
+	inputsBody struct {
+		Inputs []inputBody `json:"inputs" minItems:"1" nullable:"false"`
+	}
 	signalBody struct {
 		Signal string `json:"signal" minLength:"1"`
 	}
@@ -174,6 +182,11 @@ func (linksBody) TransformSchema(_ huma.Registry, s *huma.Schema) *huma.Schema {
 	return s
 }
 
+func (inputsBody) TransformSchema(_ huma.Registry, s *huma.Schema) *huma.Schema {
+	s.Properties["inputs"].MaxItems = new(nodeapi.MaxInputs)
+	return s
+}
+
 func faultsOf(s *huma.Schema, faults []string) *huma.Schema {
 	s.Properties["fault"].Enum = words2any(faults)
 	return s
@@ -199,6 +212,16 @@ func (b linksBody) act() machine.Act {
 		case machine.PortLink:
 			all.Ports = append(all.Ports, a)
 		}
+	}
+	return all
+}
+
+func (b inputBody) act() machine.Act { return machine.SetInput{Quantity: b.Signal, Text: b.Value} }
+
+func (b inputsBody) act() machine.Act {
+	all := machine.SetInputs{Inputs: make([]machine.SetInput, len(b.Inputs))}
+	for i, in := range b.Inputs {
+		all.Inputs[i] = machine.SetInput{Quantity: in.Signal, Text: in.Value}
 	}
 	return all
 }
@@ -324,7 +347,8 @@ func (bl *builder) acts() {
 		return out
 	})
 	act(bl, "hold", func(b holdBody) machine.Act { return machine.SetSignal{Quantity: b.Signal, Text: b.Value} })
-	act(bl, "input", func(b holdBody) machine.Act { return machine.SetInput{Quantity: b.Signal, Text: b.Value} })
+	act(bl, "input", inputBody.act)
+	actOf(bl, "inputs", nodeapi.MaxInputsBody, inputsBody.act)
 	act(bl, "release", func(b signalBody) machine.Act { return machine.SetSignal{Quantity: b.Signal} })
 	act(bl, "freeze", func(b signalBody) machine.Act { return machine.Freeze{Quantity: b.Signal} })
 	act(bl, "offset", func(b offsetBody) machine.Act { return machine.Offset{Quantity: b.Signal, By: b.By} })

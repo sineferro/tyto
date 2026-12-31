@@ -119,6 +119,7 @@ only you know about the board, then check the roost with `tyto roost check`.
 | `espi` | that the BMC is wired to the host's chipset by an eSPI bus, the signal that is the chipset's temperature, and the flash that belongs to the chipset |
 | `console` | the BMC's serial port that the host's console arrives on |
 | `i2c` | the parts tyto plays on the board's buses |
+| `adc` | the rails of the board that the firmware measures on the controller's own [analog inputs](#the-rails-on-the-analog-inputs) |
 | `clock` | where the firmware keeps its date, for a board without a clock chip in `i2c` |
 | `links` | the network that joins the BMC to a second controller, an HMC |
 | `usb` | the hub through which the firmware gives the host USB devices, such as virtual media |
@@ -151,7 +152,7 @@ The reference holds a file to its form. What tyto can do of it is less, and is l
 | the `format` of a `holds`, of a drive or of the chipset's flash | `ffs` |
 | the `pin` of a line | `gpio`, a bank `A` to `Z` or `AA` to `AC`, and a digit 0 to 7 |
 | `console` | `ttyS0` to `ttyS12`, but for the port of the firmware's own console |
-| `i2c` | on the BMC's board alone, not on that of a second controller |
+| `i2c` and `adc` | on the BMC's board alone, not on that of a second controller |
 
 `tyto roost check` refuses a recipe that asks for anything else, whatever level it is for, as does `tyto fw probe
 --emulation`. `tyto serve --emulate` refuses the recipe that it would run; a node with a simulated controller reads none:
@@ -405,6 +406,42 @@ machine type that has no eSPI controller, the emulator refuses to start.
 tyto does not play the processors' temperatures. The POST codes go by a [way of their
 own](#the-hosts-post-codes). A BIOS flash that is the BMC's own is a drive with [`holds`](#flash-the-parts), however the board
 brings it to the host.
+
+## The rails on the analog inputs
+
+A BMC measures the rails of its board with its own analog-to-digital converter. An emulator gives such an input no voltage of
+its own: it reads something else each time, and a firmware that watches the rail raises alarms that mean nothing. With `adc`
+in the recipe, each input has the volts of a signal of the machine:
+
+```yaml
+    adc:
+      - engine: 0
+        reference: 1.8
+        channels:
+          - {channel: 0, signal: board.p12v, ratio: 0.1124}
+          - {channel: 6, signal: board.p1v2}
+```
+
+The board's device tree and the firmware's configuration say what to write:
+
+- **`engine` and `channel`** are the converter and its input. In a Linux device tree they are `adc0` or `adc1` and the number
+  that `io-channels` gives. A device tree that lists the inputs under `iio-hwmon` numbers the firmware's sensors in that order.
+- **`reference`** is the voltage of the supply that `vref-supply` names. Leave it out where the device tree has none.
+- **`ratio`** is what the board's divider leaves of the rail, which is the `ScaleFactor` of an OpenBMC `ADC` sensor. Leave it
+  out where there is none.
+- **`signal`** is a signal of `hardware.yaml` in volts. State one for each rail, at the volts that the rail is to have.
+
+The inputs are set before the firmware runs, and follow the signals from then on. To take a rail out of its limits, set its
+signal ([operator.md](operator.md)): the firmware's sensor follows and raises its own alarm. A signal that cannot be read, as
+of a part without power, is 0 V at the input. An input has no noise, no error and no settling.
+
+The emulator must have the inputs: the properties `adci[N]` and `vref` of the engines of its converter, which the project's
+QEMU has from release `11.2.0-sineferro-6` on, and stock QEMU does not have. A node whose recipe names an input does
+not start without them, nor where the controller has no such engine or channel:
+
+```
+emulated: the emulator cannot be given an analog input that the recipe names
+```
 
 ## Take an emulated controller out
 

@@ -122,6 +122,24 @@ func TestPinOver(t *testing.T) {
 			t.Errorf("a change to the listed pins reached the table: %s", again[0].Value)
 		}
 	})
+	t.Run("of two pins that name one metric entry, one by its id too, the later stands", func(t *testing.T) {
+		const report = `{"MetricValues":[{"MetricId":"U","MetricProperty":"/p","MetricValue":"1"}]}`
+		byProperty := Target{Controller: "bmc", Path: "/r", MetricProperty: "/p"}
+		byID := byProperty
+		byID.MetricID = "U"
+		for _, order := range [][]Target{{byProperty, byID}, {byID, byProperty}} {
+			p, _ := table()
+			for i, tg := range order {
+				if err := p.Set([]byte(report), pinOf(tg, strconv.Itoa(7+i))); err != nil {
+					t.Fatal(err)
+				}
+			}
+			want := strings.Replace(report, `"1"`, `"8"`, 1)
+			if got, _ := p.Over("bmc", "/r", []byte(report)); string(got) != want {
+				t.Errorf("%v: Over = %s, want %s", order, got, want)
+			}
+		}
+	})
 	t.Run("a metric entry is pinned by its property, and by its id on a tie, in its string form", func(t *testing.T) {
 		const report = `{"MetricValues":[{"MetricId":"T","MetricProperty":"/p#/a","MetricValue":"44.5"},` +
 			`{"MetricId":"U","MetricProperty":"/p#/b","MetricValue":"2"},{"MetricId":"V","MetricProperty":"/p#/b",` +

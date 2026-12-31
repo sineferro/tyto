@@ -118,7 +118,7 @@ func TestProbeCommand(t *testing.T) {
 		t.Run("what the caller gave is a usage error, and anything else internal", func(t *testing.T) {
 			for _, err := range []error{emulated.ErrImage, emulated.ErrImageSize, emulated.ErrWriteBound, emulated.ErrSettings,
 				emulated.ErrDirectory, emulated.ErrSocketPath, emulated.ErrStorage, emulated.ErrInUse, emulated.ErrDefaults,
-				emulated.ErrVersion} {
+				emulated.ErrVersion, emulated.ErrNoADC} {
 				if code := exit.Code(probeFailed(err)); code != 2 {
 					t.Errorf("%v: exit %d", err, code)
 				}

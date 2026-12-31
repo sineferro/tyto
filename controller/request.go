@@ -3,6 +3,7 @@
 package controller
 
 import (
+	"context"
 	"io"
 
 	"github.com/sineferro/libhootl/net/wire"
@@ -10,7 +11,7 @@ import (
 
 // Request is one protocol request as a view hands it over: the path and query undecoded, the body read in full.
 // Three hands fill it, in the order of its fields: the view sets those down to Lost, the node that serves the view sets
-// Stale, and the controller keeps what is unexported.
+// Stale and Clocked, and the controller keeps what is unexported.
 //
 // Write is the body of a PATCH, PUT, POST or DELETE as the view parsed it; nil for any other method, and for a
 // body that is not one JSON object within the view's bounds. Unread marks a request whose declared body was over
@@ -37,6 +38,9 @@ type Request struct {
 	// It is asked as the read takes its view, after any wait, and set for reads alone: a write is judged on the machine
 	// as it stands.
 	Stale func() *Frozen
+	// Clocked, where given, ends as the request is to wait for the controller's clock no longer: one that does is then not
+	// answered.
+	Clocked context.Context
 
 	frozen *Frozen // what Stale gave as the read last took its view
 	by     string  // the id of the account it was authenticated as

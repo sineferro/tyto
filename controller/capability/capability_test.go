@@ -137,8 +137,8 @@ func full() platform.Capabilities {
 			Init: []string{"I1", "I2"}},
 		VirtualMedia: &platform.VirtualMedia{Protocols: []string{"HTTP", "CIFS"}},
 		EventLog: &platform.EventLog{Logs: map[string]platform.LogModel{"sel": {Service: "{system}/LogServices/SEL",
-			Capacity: 2, Full: "wrap", Entries: map[string]platform.LogEntry{"on": {On: []platform.LogTrigger{
-				{Key: "host.power", To: "on"}}, EntryType: "Event", Severity: "OK", Message: "m"}}}}},
+			Capacity: 2, Full: "wrap", Entries: map[string]platform.LogEntry{"on": {EntryType: "Event",
+				Severity: "OK", Message: "m"}}}}},
 		EventService: &platform.EventService{Subscriptions: 1, Streams: 1, Timeout: time.Second}}
 }
 
@@ -221,9 +221,6 @@ func TestNew(t *testing.T) {
 		{"a slot of no id", edited(slotAt, `{"Actions":{}}`), nil, nil},
 		{"a log service not captured", without(selAt), nil, nil},
 		{"a log service that links no entries", edited(selAt, `{"Name":"SEL"}`), nil, nil},
-		{"a log entry on no key", nil, func(c *platform.Capabilities) {
-			c.EventLog.Logs["sel"].Entries["on"].On[0].Key = "power"
-		}, nil},
 		{"two logs at one service, one named through the system", nil, func(c *platform.Capabilities) {
 			c.EventLog.Logs["other"] = platform.LogModel{Service: selAt, Capacity: 2, Full: "wrap",
 				Entries: c.EventLog.Logs["sel"].Entries}
@@ -319,6 +316,28 @@ func TestEventsBuilt(t *testing.T) {
 	caps.EventService = nil
 	if w := built(t, over(capture()), caps).Writes(controller.Writes{}); w.Events != nil || len(w.Logs) != 1 {
 		t.Errorf("a log alone gives events %+v and logs %+v, want the log and no service", w.Events, w.Logs)
+	}
+}
+
+// The origin of an entry may be named through the system or the manager, as its log's service may, and the platform's own model
+// stays as it was.
+func TestLogOrigins(t *testing.T) {
+	caps := full()
+	entries := caps.EventLog.Logs["sel"].Entries
+	entry := func(origin string) platform.LogEntry {
+		return platform.LogEntry{EntryType: "Event", Severity: "OK", Message: "m", Origin: origin}
+	}
+	entries["system"], entries["manager"] = entry("{system}/Sensors/{i}"), entry("{manager}/Fans/{i}")
+	entries["none"], entries["path"] = entry(""), entry("/redfish/v1/Chassis/{i}")
+	got := built(t, over(capture()), caps).Writes(controller.Writes{}).Logs[0].Model.Entries
+	for name, want := range map[string]string{"system": sysAt + "/Sensors/{i}", "manager": mgrAt + "/Fans/{i}", "none": "",
+		"path": "/redfish/v1/Chassis/{i}"} {
+		if got[name].Origin != want {
+			t.Errorf("the origin of %s is %q, want %q", name, got[name].Origin, want)
+		}
+	}
+	if entries["system"].Origin != "{system}/Sensors/{i}" {
+		t.Errorf("the platform's model has the origin %q now", entries["system"].Origin)
 	}
 }
 
@@ -886,8 +905,14 @@ func TestMediaActions(t *testing.T) {
 		{h, "//share.example/iso/x.iso", "CIFS", controller.NotInList},
 		{h, "http://images.example/x.iso", "HTTP", controller.Passed},
 		{s, "http://images.example/x.iso", "CIFS", controller.FormatError},
+		{h, "http://images.example/a@b.iso", "HTTP", controller.Passed},
+		{h, "http://user:pw@images.example/x.iso", "HTTP", controller.FormatError},
+		{h, "http://user@images.example/x.iso", "HTTP", controller.FormatError},
+		{s, "user:pw@share.example/iso/x.iso", "CIFS", controller.FormatError},
+		{s, "//user:pw@share.example/iso/x.iso", "CIFS", controller.FormatError},
 	} {
-		if got := c.set.Action(insertAt, insert(c.image, c.protocol), nil); got.Verdict != c.want {
+		got := c.set.Action(insertAt, insert(c.image, c.protocol), nil)
+		if got.Verdict != c.want || got.Address != (c.want == controller.FormatError) {
 			t.Errorf("insert %s over %s: %+v, want %v", c.image, c.protocol, got, c.want)
 		}
 	}

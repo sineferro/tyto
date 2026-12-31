@@ -28,6 +28,8 @@ type (
 		Updates *update.Counts `json:"updates,omitempty"`
 		// Surfaces are the surfaces of the controllers that have a life of their own, each in the state it is in.
 		Surfaces []Surface `json:"surfaces,omitempty"`
+		// Emulated are the controllers that run their own firmware.
+		Emulated []bodies.Emulated `json:"emulated,omitempty"`
 		bodies.Origin
 	}
 	advanceBody struct {
@@ -58,8 +60,9 @@ func (bl *builder) reads() {
 			v := Present(b.Validity())
 			v.Pins = pinsFor(ctx, v.Pins)
 			return &reply[statusBody]{statusBody{Validity: v, Seed: bl.seedFor(ctx), Desync: desyncFor(ctx, desyncOf(b.Desync)),
-				Updates: updatesOf(b.Updates), Surfaces: surfacesOf(b.Surfaces), Origin: bodies.Origin{
-					RoostDigest: b.RoostDigest, RoostRevision: b.RoostRevision, Captures: capturesOf(b.Captures)}}}, nil
+				Updates: updatesOf(b.Updates), Surfaces: surfacesOf(b.Surfaces), Emulated: emulatedOf(b.Emulated),
+				Origin: bodies.Origin{RoostDigest: b.RoostDigest, RoostRevision: b.RoostRevision,
+					Captures: capturesOf(b.Captures)}}}, nil
 		})
 	}
 	if b.Power != nil {
@@ -213,9 +216,8 @@ func Handler(tokens func() Tokens, b Backend) http.Handler {
 
 // steps register the API's operations, each group of them once.
 func (bl *builder) steps() []func() {
-	return []func(){bl.reads, bl.timeout, bl.faults, bl.pinned, bl.acts, bl.numbers, bl.snapshots, bl.desync, bl.updates,
-		bl.attestation,
-		bl.surfaces, bl.schedule}
+	return []func(){bl.reads, bl.timeout, bl.faults, bl.pinned, bl.acts, bl.alarms, bl.numbers, bl.snapshots, bl.desync,
+		bl.updates, bl.attestation, bl.surfaces, bl.schedule}
 }
 
 // handler serves what the steps registered, and the document that describes it, through the api it gives.
@@ -228,6 +230,14 @@ func (bl *builder) handler(tokens func() Tokens) (http.Handler, *api) {
 		h = inGraphQL(h)
 	}
 	return h, a
+}
+
+// emulatedOf is the controllers that run their own firmware, none where the node names none.
+func emulatedOf(f func() []bodies.Emulated) []bodies.Emulated {
+	if f == nil {
+		return nil
+	}
+	return f()
 }
 
 // capturesOf is the captures served, none where the node names none.

@@ -3,6 +3,7 @@
 package node
 
 import (
+	"context"
 	"errors"
 	"maps"
 	"slices"
@@ -137,8 +138,8 @@ func (n *Node) composed(res *admission.Resolved) (*next, error) {
 func (n *Node) enter(to *next, stated bool, saved []byte) error {
 	old, l, mo, number := to.old, to.l, to.mo, to.old.number+1
 	v, caps := to.made.Validity(l.ctl), capturesWith(n.Served(), to.served)
-	open := old.door.close(func() { n.turn.draining(true) })
-	n.turn.draining(false)
+	open := old.door.close(n.turn.draining)
+	n.turn.drained()
 	defer open(false)
 	var back error
 	was, served, err := func() (*model, bool, error) {
@@ -302,6 +303,35 @@ type barrier struct {
 	// long on a slow client: it ends the body still streaming in, or hurries the answer being written.
 	closing map[int]func()
 	nextID  int
+	// clocked ends as the requests past the door are to wait for the node's clock no longer. It is made as one asks for it,
+	// and anew once the door has opened again.
+	clocked context.Context
+	unclock context.CancelFunc
+}
+
+// waitsUntil is what ends the waits for the node's clock of a request that is past the door.
+func (b *barrier) waitsUntil() context.Context {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.waits()
+}
+
+// waits is waitsUntil with b.mu held.
+func (b *barrier) waits() context.Context {
+	if b.clocked == nil {
+		b.clocked, b.unclock = context.WithCancel(context.Background())
+	}
+	return b.clocked
+}
+
+// hurry ends the waits for the node's clock of the requests that a move waits for, those yet to begin too.
+func (b *barrier) hurry() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.idle != nil {
+		b.waits()
+		b.unclock()
+	}
 }
 
 // enter lets a request through the door, or refuses it where it comes once the node has moved. One let through
@@ -399,8 +429,8 @@ func (b *barrier) fail() {
 // close shuts the door and waits for the requests past it to leave. What it returns opens the door again, the first
 // time it is called: refusing every request where the node moved, or letting them in where it did not.
 //
-// waiting is called before it waits, where any request is past the door.
-func (b *barrier) close(waiting func()) func(moved bool) {
+// waiting is called before it waits, where any request is past the door, with what ends the waits of those for the node's clock.
+func (b *barrier) close(waiting func(hurry func())) func(moved bool) {
 	b.mu.Lock()
 	shut := make(chan struct{})
 	b.shut = shut
@@ -415,7 +445,7 @@ func (b *barrier) close(waiting func()) func(moved bool) {
 		f()
 	}
 	if idle != nil {
-		waiting()
+		waiting(b.hurry)
 		crashPoint(b.index, "drain")
 		<-idle
 	}
@@ -425,6 +455,9 @@ func (b *barrier) close(waiting func()) func(moved bool) {
 			b.mu.Lock()
 			defer b.mu.Unlock()
 			b.moved, b.shut = moved, nil
+			if b.clocked != nil && b.clocked.Err() != nil {
+				b.clocked, b.unclock = nil, nil
+			}
 			close(shut)
 		})
 	}

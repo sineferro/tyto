@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/sineferro/roost/platform/profile"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/machine"
 )
@@ -61,11 +62,8 @@ func (s *Sim) gate(r *Request, snap machine.Instant) (Answer, bool) {
 	}
 	now := snap.Now()
 	f := s.writeRules.Forms
-	s.wmu.Lock()
-	locked := s.locked
-	s.wmu.Unlock()
 	_, isReset := s.resetTarget(r)
-	if locked && !isReset && !s.identifyOnly(r) {
+	if s.lockedDown() && !isReset && !s.identifyOnly(r) {
 		return s.reply(f.Lockdown.V, now, ""), true
 	}
 	if r.Unread {
@@ -240,6 +238,10 @@ func (s *Sim) patch(target string, res Resource, body []Property, snap machine.I
 	}
 	if len(bound) > 0 {
 		if r := s.enactProps(target, bound, snap, false); r.Outcome != machine.Applied {
+			if r.Constraint == machine.LimitOrder || r.Constraint == machine.LimitRange {
+				p := s.atFault(target, bound, r.At, snap)
+				return refuse(f.NotInList.V, name(p), argOf(p.Value), name(p))
+			}
 			return &denied{form: s.refusedBy(r), machine: true}
 		}
 	}
@@ -250,6 +252,27 @@ func (s *Sim) patch(target string, res Resource, body []Property, snap machine.I
 	}
 	s.keep(ks)
 	return nil
+}
+
+// atFault is the one of props, bound properties of one write to path, that by itself sets the threshold at k.
+func (s *Sim) atFault(path string, props []Property, k statekey.Key, snap machine.Instant) Property {
+	i := slices.IndexFunc(props, func(p Property) bool {
+		act := s.writeRules.Behaviour.Act(path, []Property{p}, snap)
+		acts := []machine.Act{act}
+		if all, ok := act.(machine.Together); ok {
+			acts = all.Acts
+		}
+		return slices.ContainsFunc(acts, func(a machine.Act) bool {
+			set, _ := a.(machine.SetThresholds)
+			for word := range set.Numbers {
+				if statekey.LimitNumber(set.Signal, word) == k {
+					return true
+				}
+			}
+			return false
+		})
+	})
+	return props[max(i, 0)]
 }
 
 // writeRefusal is the family's refusal of p, a write at pl of class: what its code says of a bound property, and else what
@@ -368,8 +391,10 @@ func (s *Sim) refusedBy(r machine.Result) profile.Refusal {
 }
 
 // refusalID is the id of the message in the form of the machine's refusal r, "" for a form of no body.
-func (s *Sim) refusalID(r machine.Result) string {
-	form := s.refusedBy(r)
+func (s *Sim) refusalID(r machine.Result) string { return s.messageID(s.refusedBy(r)) }
+
+// messageID is the id of the message in form, "" for a form of no body.
+func (s *Sim) messageID(form profile.Refusal) string {
 	if form.Form != profile.Redfish {
 		return ""
 	}
@@ -424,10 +449,10 @@ func (s *Sim) reply(ref profile.Refusal, now time.Time, prop string, args ...str
 	for i, a := range args {
 		echoed[i] = capped(a)
 	}
-	a := Answer{Status: ref.Status, Header: s.dated(s.errorHead(), now)}
+	a := Answer{Status: ref.Status, Header: s.dated(borrowed(s.errorHead(), ref.Status), now)}
 	switch {
 	case ref.Form == profile.Empty:
-		a.Header = s.dated(typed(s.src.Head(), profile.Empty), now)
+		a.Header = s.dated(borrowed(typed(s.src.Head(), profile.Empty), ref.Status), now)
 	case prop != "" && s.writeRules.Forms.Annotated.V:
 		var d struct {
 			Error map[string]json.RawMessage `json:"error"`

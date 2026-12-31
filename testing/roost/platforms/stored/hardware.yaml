@@ -13,3 +13,5 @@ statechart:
     regions: [power, boot-progress]
     parentEvents: {ac-loss: propagate, ac-restore: propagate, standby: propagate, host-reset: propagate,
       dc-cycle: propagate, ac-cycle: propagate}
+alarms:
+  power-off: {when: {key: host.power, is: "off"}, log: [{in: system, entry: power-off}]}

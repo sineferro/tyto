@@ -355,3 +355,45 @@ func TestDerivedWith(t *testing.T) {
 		}
 	})
 }
+
+// A machine starts at the numbers that its capture shows of its limits, in the capture's text, and one that they contradict is
+// refused with the row at fault.
+func TestDeriveLimits(t *testing.T) {
+	const sensor, critical = "/redfish/v1/Chassis/1/Sensors/GPU1", statekey.Key("q:gpu1.temp0.upper-critical")
+	derive := func(body, limit string) (generate.Derived, error) {
+		number := platform.LimitNumber{Text: limit}
+		pl := hosted(nil, 0)
+		pl.Hardware.Components = map[string]platform.Component{"gpu1": {Kind: "gpu"}}
+		pl.Hardware.Signals = map[string]platform.Signal{"gpu1.temp0": {From: "60.5"}}
+		pl.Hardware.Limits = map[string]platform.LimitRule{"hot": {Of: "gpu{i}.temp0", UpperCritical: number}}
+		pl.Hardware.Alarms = map[string]platform.Alarm{"hot-part": {
+			When:   platform.AlarmCause{Past: "gpu{i}.temp0.upper-critical"},
+			Health: &platform.AlarmHealth{Of: "gpu{i}", Is: statekey.HealthCritical}}}
+		pl.Sets = map[string]*platform.Set{"bmc": {ID: "bmc", Stated: []platform.StatedRow{
+			stated(sensor+"#/Reading", "q:gpu1.temp0"), stated(sensor+"#/Status/Health", "gpu1.health"),
+			stated(sensor+"#/Thresholds/UpperCritical/Reading", critical.String())}}}
+		return generate.Derive(generate.Inputs{Platform: pl, Resources: resources(map[string]string{sensor: body}, nil),
+			Aliases: nums})
+	}
+	body := func(reading, number string) string {
+		return fmt.Sprintf(`{"Reading":%s,"Status":{"Health":"OK"},"Thresholds":{"UpperCritical":{"Reading":%s}}}`,
+			reading, number)
+	}
+	for _, limit := range []string{"90", platform.Captured} {
+		d, err := derive(body("60.5", "90.0"), limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := d.Values[critical].Text; got != "90.0" {
+			t.Errorf("a limit of %s that the capture shows as 90.0 starts at %q", limit, got)
+		}
+	}
+	// Hot too, as what the healths show is no reason to pass over a number.
+	for _, reading := range []string{"60.5", "95"} {
+		_, err := derive(body(reading, "80"), "90")
+		at, ok := errors.AsType[*quantity.StatedError](err)
+		if !ok || !errors.Is(err, quantity.ErrLimitNumber) || at.Set != "bmc" {
+			t.Errorf("another number at %s: %v, want %v at a row of the set", reading, err, quantity.ErrLimitNumber)
+		}
+	}
+}

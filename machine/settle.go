@@ -27,6 +27,7 @@ var maxSettleSteps = 1 << 12
 func Settle(cfg Config, acts []Command) (map[statekey.Key]Value, []statekey.Key, error) {
 	clk := &settleClock{now: time.Unix(0, 0).UTC()}
 	cfg.Clock, cfg.History = clk, 1<<16
+	cfg.Physics = nil // no time goes by in which anything could warm
 	given := cfg.State
 	cfg.State = make(map[statekey.Key]Value, len(given)+1)
 	for k, v := range given {
@@ -45,11 +46,11 @@ func Settle(cfg Config, acts []Command) (map[statekey.Key]Value, []statekey.Key,
 			return nil, nil, ErrSettle
 		}
 	}
-	for steps := 0; len(m.sched.due) > 0; steps++ {
+	for steps := 0; !m.idle(); steps++ {
 		if steps == maxSettleSteps {
 			return nil, nil, ErrSettle
 		}
-		clk.now = m.sched.due[0].Due
+		clk.now = m.sched.due[slices.IndexFunc(m.sched.due, pending.moves)].Due
 		m.drain(clk.now)
 	}
 	return m.settled()
@@ -156,19 +157,25 @@ type idle struct{}
 func (idle) C() <-chan time.Time { return nil }
 func (idle) Stop() bool          { return false }
 
-// Settled says whether the machine, as last published, has come to rest: no transition is scheduled, and no computer whose host
-// a backend runs is on, not halted, with its boot progress short of its end (boot complete, or the host's no-boot state). It
-// also gives a channel closed at the machine's next change, shown or of its rest alone, which a caller waits on for the state to
-// move; nil once the machine has stopped.
+// Settled says whether the machine, as last published, has come to rest: no transition is scheduled, though an alarm may
+// wait, and no computer whose host a backend runs is on, not halted, with its boot progress short of its end (boot complete,
+// or the host's no-boot state). It also gives a channel closed at the machine's next change, shown or of its rest alone,
+// which a caller waits on for the state to move; nil once the machine has stopped.
 func (m *Core) Settled() (settled bool, changed <-chan struct{}) {
 	m.pub.mu.Lock()
 	defer m.pub.mu.Unlock()
 	return m.pub.rest, m.pub.restMore
 }
 
+// moves says whether p is a transition of the machine, and no alarm that waits.
+func (p pending) moves() bool { return p.Event != evAlarm }
+
+// idle says whether no transition is scheduled.
+func (m *Core) idle() bool { return !slices.ContainsFunc(m.sched.due, pending.moves) }
+
 // atRest is the writer's own reading of the state it last published.
 func (m *Core) atRest() bool {
-	if len(m.sched.due) > 0 {
+	if !m.idle() {
 		return false
 	}
 	for c, h := range m.hosts {

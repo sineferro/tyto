@@ -9,6 +9,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -21,6 +22,14 @@ import (
 )
 
 func init() { playedProbes = probesPlayed }
+
+// heeded has the process no longer ignore a hangup, as it does where the tests run under nohup: a Notify undoes an Ignore for
+// good.
+func heeded() {
+	c := make(chan os.Signal, 1)
+	signal.Notify(c, syscall.SIGHUP)
+	signal.Stop(c)
+}
 
 func probesPlayed(t *testing.T, base []string) {
 	t.Run("a service root that answered exits 0, and one that did not, or an interrupted run, 1", func(t *testing.T) {
@@ -111,6 +120,7 @@ func probesPlayed(t *testing.T, base []string) {
 	t.Run("a signal to end or hang up stops the run as an interrupt does", func(t *testing.T) {
 		was := probeRun
 		t.Cleanup(func() { probeRun = was })
+		heeded()
 		for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGHUP} {
 			probeRun = func(ctx context.Context, _ probe.Config) (*probe.Report, error) {
 				if err := syscall.Kill(os.Getpid(), sig); err != nil {
@@ -128,6 +138,20 @@ func probesPlayed(t *testing.T, base []string) {
 			if code, _, stderr := fwRun(base...); code != 1 || !strings.Contains(stderr, "interrupted") {
 				t.Errorf("%v: exit %d: %s", sig, code, stderr)
 			}
+		}
+	})
+	t.Run("a hangup is left ignored where the run was started so, as nohup does", func(t *testing.T) {
+		signal.Ignore(syscall.SIGHUP)
+		t.Cleanup(heeded)
+		ran := false
+		fakeProbe(t, func(probe.Config) *probe.Report {
+			if ran = true; !signal.Ignored(syscall.SIGHUP) {
+				t.Error("the run asks for the hangup")
+			}
+			return answered
+		})
+		if code, _, stderr := fwRun(base...); code != 0 || !ran {
+			t.Errorf("exit %d, the probe ran: %v: %s", code, ran, stderr)
 		}
 	})
 	t.Run("a file of --out made during the run is kept, and the run exits 1 with the report printed", func(t *testing.T) {

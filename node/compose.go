@@ -11,6 +11,7 @@ import (
 	"github.com/sineferro/roost/start/admission"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/ingest/recorded"
+	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node/blueprint"
 	surf "github.com/sineferro/tyto/view/life"
 )
@@ -18,6 +19,13 @@ import (
 // sensorHook is the id that the sensors of IPMI follow the machine under. A machine tells its hooks in the order of their ids,
 // and what the sensors read is what the controller's own has it believe.
 const sensorHook = string(answerer.BMC) + ".sensors"
+
+// logHooks has the logs of sim, the controller id, follow m under an id that sorts after that of the controller's own hook.
+func logHooks(m *machine.Core, id answerer.ID, sim *controller.Sim) {
+	if h := sim.LogHook(); h != nil {
+		m.Hook(string(id)+".logs", h)
+	}
+}
 
 // compose builds the controllers of the node's life number, of the start res, from t, its capture as the node serves it, and on
 // the model mo, nil for a replay: the BMC, which answers on the listeners, and each controller that it relays to behind its own
@@ -62,6 +70,12 @@ func (n *Node) compose(res *admission.Resolved, t *recorded.Tree, mo *model, num
 	}
 	if h := l.ctl.IPMI().SensorHook(); h != nil {
 		mo.m.Hook(sensorHook, h)
+	}
+	if mo != nil {
+		logHooks(mo.m, answerer.BMC, l.ctl)
+		for id, r := range l.relays {
+			logHooks(mo.m, id, r.rc)
+		}
 	}
 	return l, c, nil
 }

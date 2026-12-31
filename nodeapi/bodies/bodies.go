@@ -11,11 +11,14 @@ import (
 )
 
 // Refused is the body of a refusal that gives a reason, and of one that is about a number of the hardware, where that is.
+// Of an alarm that was sent it is At, a JSON pointer in that, and Why in words.
 type Refused struct {
 	Reason   string `json:"reason"`
 	Part     string `json:"part,omitempty"`
 	Resource string `json:"resource,omitempty"`
 	Name     string `json:"name,omitempty"`
+	At       string `json:"at,omitempty"`
+	Why      string `json:"why,omitempty"`
 }
 
 // ReasonForm is what a reason is, as a regular expression: a short lower-case word, hyphenated.
@@ -33,6 +36,15 @@ type Origin struct {
 type Captured struct {
 	Name   string `json:"name"`
 	Digest string `json:"digest"`
+}
+
+// Emulated is a controller of the node that runs its firmware's own image in an emulator: the SHA-256 of the image, the level
+// that its emulation file is held to, and the version of the emulator.
+type Emulated struct {
+	Controller string `json:"controller"`
+	Image      string `json:"image"`
+	Level      string `json:"level"`
+	Emulator   string `json:"emulator"`
 }
 
 // MachineState is every key of the machine at an instant. Seq is the last event that it includes, from which its changes

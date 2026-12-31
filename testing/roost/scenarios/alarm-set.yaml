@@ -1,0 +1,23 @@
+# An alarm of the operator's own waits for the limit of any GPU, by the holes of its texts, which a scenario gives in values. It
+# stands once the limit has been passed for its time, and turned off it takes back what it gave.
+apiVersion: roost/v1
+kind: Scenario
+needs: [ipmi, sensors]
+require:
+  - {wait: {polls: 1, request: {method: GET, path: /redfish/v1/Chassis/1/Sensors/GPU1_Temp},
+      expect: {outcome: ok, at: {/Thresholds/UpperCritical/Reading: 90, /Thresholds/UpperFatal/Reading: 105}}}}
+with: {hot: gpu1.temp0, limit: "gpu{i}.temp0.upper-critical", gpu: "gpu{i}"}
+steps:
+  - operator: {act: alarms-enable, body: {all: true, enabled: false}}
+  - operator: {act: alarms-set, body: {name: long-hot, when: {past: "{limit}"}, for: 30s, health: {of: "{gpu}", is: warning},
+      log: [{in: own, entry: hot}]}}
+  - operator: {act: machine-hold, body: {signal: "{hot}", value: "95"}}
+  - operator: {act: clock-advance, body: {by: 29s}}
+  - {request: {login: admin, method: GET, path: /redfish/v1/Systems/1/Processors/GPU1, expect: {at: {/Status/Health: OK}}}}
+  - operator: {act: clock-advance, body: {by: 1s}}
+  - {request: {login: admin, method: GET, path: /redfish/v1/Systems/1/Processors/GPU1, expect: {at: {/Status/Health: Warning}}}}
+  - {request: {login: admin, method: GET, path: /redfish/v1/Managers/1/LogServices/Own/Entries/1,
+      expect: {at: {/Severity: Critical}}}}
+  - operator: {act: alarms-enable, body: {name: long-hot, enabled: false}}
+  - {request: {login: admin, method: GET, path: /redfish/v1/Systems/1/Processors/GPU1, expect: {at: {/Status/Health: OK}}}}
+  - operator: {act: alarms-set, body: {name: long-hot, when: {past: "{hot}.upper-none"}, log: []}, expect: {status: 400}}

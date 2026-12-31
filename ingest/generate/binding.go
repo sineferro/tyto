@@ -45,6 +45,7 @@ type Binding struct {
 	// place, that a node shows in place of the captured ones.
 	readings []reading
 	held     map[string]string
+	sensors  []sensor                      // limit.go
 	unstaged map[statekey.Key]statekey.Key // the active value of each choice, by its staged one
 	stated   map[string]platform.StatedRow // the stated row at each place
 }
@@ -442,6 +443,14 @@ func (b Binding) Bounds(p profile.Profile) map[string][]controller.BoundProperty
 			Words: b.stated[r.Place()].Words, While: b.stated[r.Place()].Guard, Else: b.stated[r.Place()].Else}
 		if part, ok := r.Source.Part(); ok {
 			x.Part = part
+		} else if id, ok := binding.LimitedSignal(string(r.Source)); ok {
+			x.LimitsOf, x.Words = id, map[string]string{}
+			if i := slices.IndexFunc(b.sensors, func(s sensor) bool { return s.place == r.Place() }); i >= 0 {
+				x.Least = b.sensors[i].least()
+			}
+			for _, health := range []string{statekey.HealthOK, statekey.HealthWarning, statekey.HealthCritical} {
+				x.Words[health] = b.stated[r.Place()].Text(health)
+			}
 		} else {
 			x.Key, _ = r.Source.Key()
 			x.Unheld = b.Unstaged(x.Key)

@@ -1,0 +1,35 @@
+apiVersion: roost/v1
+kind: ControllerSet
+captures: [{machine: gpu-node}]
+capabilities:
+  event-log:
+    logs:
+      # DMTF's messages stand in for the words of a firmware, and the sensors' events are the SEL's.
+      events: {service: /redfish/v1/Systems/1/LogServices/Events, capacity: 32, full: wrap}
+ipmi:
+  sel: {log: events}
+  sdr:
+    - id: 1
+      full: {owner: 0x20, number: 0x30, entity: {id: 11, instance: 1}, type: 1, eventType: 1, units: {base: 1}, m: 5,
+        resultExponent: -1, assertionMask: 0x0200, deassertionMask: 0x2200, readingMask: 0x10, maximum: 255,
+        capabilities: {thresholdAccess: 1, hysteresisSupport: 1}, idString: GPU5 Temp}
+      reading: {source: "q:gpu5.temp0"}
+    - id: 2
+      full: {owner: 0x20, number: 0x31, entity: {id: 29, instance: 1}, type: 4, eventType: 1, units: {base: 18}, m: 1,
+        resultExponent: 2, maximum: 255, idString: Fan1}
+      reading: {source: "q:fan1.speed"}
+stated:
+  - {at: "/redfish/v1/Systems/1#/PowerState", source: host.power}
+  - {at: "/redfish/v1/Systems/1#/Status/Health", source: host.health}
+  - {at: "/redfish/v1/Systems/1#/Status/HealthRollup", source: host.health-rollup}
+  - {at: "/redfish/v1/Chassis/1/Sensors/GPU1_Temp#/Reading", source: "q:gpu1.temp0"}
+  - {at: "/redfish/v1/Chassis/1/Sensors/GPU1_Temp#/Status/Health", source: "l:gpu1.temp0"}
+  - {at: "/redfish/v1/Chassis/1/Sensors/GPU1_Temp#/Thresholds/UpperCritical/Reading", source: "q:gpu1.temp0.upper-critical"}
+  - {at: "/redfish/v1/Systems/1/Processors/GPU1#/Status/Health", source: gpu1.health}
+  - {at: "/redfish/v1/Chassis/1/Sensors/GPU5_Temp#/Reading", source: "q:gpu5.temp0"}
+  - {at: "/redfish/v1/Chassis/1/Sensors/GPU5_Temp#/Status/Health", source: "l:gpu5.temp0"}
+  - {at: "/redfish/v1/Chassis/1/Sensors/GPU5_Temp#/Thresholds/UpperCritical/Reading", source: "q:gpu5.temp0.upper-critical"}
+  - {at: "/redfish/v1/Systems/1/Processors/GPU5#/Status/Health", source: gpu5.health}
+  - {at: "/redfish/v1/Chassis/1/Sensors/GPU5_Power#/Reading", source: "q:gpu5.power"}
+  - {at: "/redfish/v1/Chassis/1/Sensors/Fan1#/Reading", source: "q:fan1.speed"}
+  - {at: "/redfish/v1/Chassis/1/Sensors/Total_Power#/Reading", source: "q:chassis.draw"}

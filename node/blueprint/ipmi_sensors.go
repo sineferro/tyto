@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 
 	"github.com/sineferro/libhootl/ipmi/records"
@@ -16,6 +17,7 @@ import (
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/start/quantity"
 	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/machine"
 )
 
 // ReadingError is a record of the BMC's whose sensors are stated to read what the machine can never have: the set by its id, the
@@ -45,11 +47,57 @@ func (mo *Model) ipmiRecords() ([]platform.StoredRecord, error) {
 	if set == nil {
 		return nil, nil
 	}
-	sdr, err := set.Records()
+	sdr, err := set.RecordsAt(func(k statekey.Key) string { // as the metal has them, whatever was changed since
+		signal, limit, _ := statekey.CutLimit(k.Name())
+		if v, changed := mo.Machine.View().Value(statekey.MetalLimit(signal, limit)); changed {
+			number, _ := statekey.Metal(v.Text)
+			return number
+		}
+		v, _ := mo.Machine.View().Value(k)
+		return v.Text
+	})
 	if err != nil {
 		return nil, modelRefused(stepIPMI, err)
 	}
 	return sdr, nil
+}
+
+// rangesOf are from the lowest to the highest reading that the records of set have for each signal, and the widest hysteresis.
+func rangesOf(set *platform.IPMI) map[string]machine.Range {
+	if set == nil {
+		return nil
+	}
+	sdr, _ := set.Records() // whose error the composition of the node's controllers gives
+	out := map[string]machine.Range{}
+	for _, r := range sdr {
+		full, is := r.Record.(*records.Full)
+		if r.Reading == nil || !is || !full.HasThresholds() {
+			continue
+		}
+		k, ok := quantity.Source(r.Reading.Source).Key()
+		if !ok || k.Class() != statekey.QuantityKey {
+			continue
+		}
+		for raw := range 256 {
+			v, err := full.Reading(uint8(raw))
+			if err != nil {
+				continue
+			}
+			n := int64(math.Round(min(max(v*signal.Unit, -signal.Max), signal.Max)))
+			has, held := out[k.Name()]
+			if !held {
+				has = machine.Range{Low: n, High: n}
+			}
+			has.Low, has.High = min(has.Low, n), max(has.High, n)
+			out[k.Name()] = has
+		}
+		if text, ok := platform.HysteresisText(full, math.MaxUint8); ok && full.Capabilities.HysteresisSupport != 0 {
+			has, widest := out[k.Name()], platform.LimitNumber{Text: text}
+			has.Hysteresis = max(has.Hysteresis, widest.Value())
+			out[k.Name()] = has
+		}
+	}
+	return out
 }
 
 // ipmiSensors are the sensors of the records that have a reading.
@@ -97,6 +145,12 @@ func (mo *Model) bound(r platform.StoredRecord) (s controller.Sensor, key string
 			return s, "source", errFixed
 		}
 		s.Key, known = k, statekey.States(k)
+		if rule, ok := mo.pl.Hardware.LimitsOf(k.Name()); ok && k.Class() == statekey.QuantityKey &&
+			s.Full != nil && s.Full.HasThresholds() {
+			for _, l := range rule.Stated() {
+				s.Limits[platform.ThresholdBit(l.Limit)] = statekey.Limit(k.Name(), l.Limit)
+			}
+		}
 	}
 	for _, word := range slices.Sorted(maps.Keys(s.Words)) {
 		if known != nil && !slices.Contains(known, word) {

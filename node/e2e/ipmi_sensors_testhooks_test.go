@@ -22,6 +22,27 @@ func TestIPMIStatusCrash(t *testing.T) {
 	l.wantStatus("after a crash", l.In(replayAccount), cardTemp, inRange)
 }
 
+// The record of a limit whose number the capture has keeps that number where the node comes back with another threshold.
+func TestIPMIRecordAfterCrash(t *testing.T) {
+	r := modelServed(t, levelRig(t, "limits",
+		machines.Replace("platforms/limits/hardware.yaml", "upper-critical: 90", "upper-critical: captured")))
+	l := lanOf(t, r)
+	record := func() []byte {
+		t.Helper()
+		return l.Answers("the record", l.In(replayAccount), 0, storageFn, 0x23, 0, 0, 1, 0, 0, 0xff)
+	}
+	first := record()
+	adminWant(t, r.n, 204, "POST", "/admin/v1/limits/set", `{"signal":"gpu1.temp0","limit":"upper-critical","number":"85"}`)
+	nodeCrashed(t, r)
+	if got := record(); !bytes.Equal(got, first) {
+		t.Errorf("after a crash the record is % x, want it as it was, % x", got, first)
+	}
+	got := l.Answers("thresholds", l.In(replayAccount), 0, sensorFn, getThresholds, limitedSensor)
+	if len(got) != 7 || got[5] != 170 {
+		t.Errorf("after a crash the thresholds are % x, want the critical one at the raw value of 85", got)
+	}
+}
+
 // A sensor may read what the machine has only at times, and the node comes back from a crash while it does not.
 func TestIPMIReadingUnset(t *testing.T) {
 	const staged = 0x45

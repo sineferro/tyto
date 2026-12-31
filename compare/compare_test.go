@@ -19,11 +19,13 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -119,7 +121,7 @@ func (l *leaping) AfterFunc(d time.Duration, f func()) clock.Timer {
 func TestRunHeld(t *testing.T) {
 	t.Parallel()
 	var out strings.Builder
-	err := Run(context.Background(), machines.Own(t), []string{"relay/bmc/L1"}, &out, &leaping{Clock: clock.Real()})
+	err := Run(context.Background(), alone(t, "relay"), []string{"relay/bmc/L1"}, &out, &leaping{Clock: clock.Real()})
 	if err != nil || out.String() != "relay/bmc/L1: same\n" {
 		t.Errorf("Run = %v, out %q; want the set the same", err, out.String())
 	}
@@ -185,7 +187,7 @@ func TestHeldAt(t *testing.T) {
 // refresh.
 func TestRunHeldAtEntries(t *testing.T) {
 	t.Parallel()
-	dir := machines.Crafted(t, machines.Replace("machines/relay.yaml", `MetricValue: "24.500000"`, `MetricValue: "25.000000"`))
+	dir := alone(t, "relay", machines.Replace("machines/relay.yaml", `MetricValue: "24.500000"`, `MetricValue: "25.000000"`))
 	var out strings.Builder
 	if err := Run(context.Background(), dir, []string{"relay/bmc/L1"}, &out, clock.Real()); err != nil ||
 		out.String() != "relay/bmc/L1: same\n" {
@@ -197,7 +199,7 @@ func TestRunHeldAtEntries(t *testing.T) {
 // of the crawl, is no difference.
 func TestRunHeldApart(t *testing.T) {
 	t.Parallel()
-	dir := machines.Crafted(t, machines.Replace("machines/counted.yaml", "CardTemp, Reading: 40.0}", "CardTemp, Reading: 41.0}"))
+	dir := alone(t, "counted", machines.Replace("machines/counted.yaml", "CardTemp, Reading: 40.0}", "CardTemp, Reading: 41.0}"))
 	var out strings.Builder
 	if err := Run(context.Background(), dir, []string{"counted/bmc/L1"}, &out, clock.Real()); err != nil ||
 		out.String() != "counted/bmc/L1: same\n" {
@@ -209,7 +211,7 @@ func TestRunHeldApart(t *testing.T) {
 // are the node's own.
 func TestRunAccountsTagged(t *testing.T) {
 	t.Parallel()
-	dir := machines.Crafted(t, machines.Replace("machines/relay.yaml", "    etag: {digits: 16, quoted: true}\n",
+	dir := alone(t, "relay", machines.Replace("machines/relay.yaml", "    etag: {digits: 16, quoted: true}\n",
 		"    etag: {digits: 16, quoted: true, inBody: true}\n"))
 	var out strings.Builder
 	if err := Run(context.Background(), dir, []string{"relay/bmc/L1"}, &out, clock.Real()); err != nil ||
@@ -247,6 +249,28 @@ func TestRunInterrupted(t *testing.T) {
 	// Ended before, it ends in the check of the roost, and never comes to the set that the roost lacks.
 	if code := exit.Code(Run(ctx, dir, []string{"no/such/set"}, io.Discard, clock.Real())); code != int(ExitInterrupted) {
 		t.Errorf("a run that had ended exits %d, want %d", code, ExitInterrupted)
+	}
+}
+
+// hangingUp is an output that has the process sent a hangup at each write, and goes on once it came.
+type hangingUp struct{ came chan os.Signal }
+
+func (h hangingUp) Write(p []byte) (int, error) {
+	if err := syscall.Kill(os.Getpid(), syscall.SIGHUP); err != nil {
+		return 0, err
+	}
+	<-h.came
+	return len(p), nil
+}
+
+// A terminal that closes ends a run as an interrupt does, so that no capture is left behind.
+func TestRunHungUp(t *testing.T) {
+	came := make(chan os.Signal, 1)
+	signal.Notify(came, syscall.SIGHUP) // or a hangup that Run does not take would end the tests
+	defer signal.Stop(came)
+	err := Run(t.Context(), machines.Own(t), []string{"boot/bmc/L1", "stage/bmc/L1"}, hangingUp{came}, clock.Real())
+	if code := exit.Code(err); code != int(ExitInterrupted) {
+		t.Errorf("Run = %v (exit %d), want interrupted", err, code)
 	}
 }
 
@@ -298,6 +322,47 @@ func TestReport(t *testing.T) {
 	}
 }
 
+// alone is a copy of tyto's own test roost that holds the platform tree named, the machines of it, and no scenario or rack, with
+// the changes made, so that a case about one set neither checks nor starts the rest.
+func alone(t *testing.T, tree string, changes ...machines.Change) string {
+	t.Helper()
+	rest := func(dir string) error {
+		for _, d := range []string{"scenarios", "tools", "goldens", "racks", "halls"} {
+			if err := os.RemoveAll(filepath.Join(dir, d)); err != nil {
+				return err
+			}
+		}
+		trees, err := filepath.Glob(filepath.Join(dir, "platforms", "*"))
+		if err != nil {
+			return err
+		}
+		for _, d := range trees {
+			if filepath.Base(d) != tree {
+				if err := os.RemoveAll(d); err != nil {
+					return err
+				}
+			}
+		}
+		files, err := filepath.Glob(filepath.Join(dir, "machines", "*.yaml"))
+		if err != nil {
+			return err
+		}
+		for _, f := range files {
+			b, err := os.ReadFile(f)
+			if err != nil {
+				return err
+			}
+			if !strings.Contains("\n"+string(b), "\nplatform: "+tree+"\n") {
+				if err := os.Remove(f); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	return machines.Crafted(t, append([]machines.Change{rest}, changes...)...)
+}
+
 // stageEdited is tyto's own roost with the stage tree's primary capture a sanitized crawl of the stage machine, the machine
 // gone, and the capture's lines as edit leaves them, given the capture's directory.
 func stageEdited(t *testing.T, edit func(capture string, lines []capdir.Request) []capdir.Request) string {
@@ -310,7 +375,7 @@ func stageEdited(t *testing.T, edit func(capture string, lines []capdir.Request)
 func capturedEdited(t *testing.T, m, family, listed, held string,
 	edit func(capture string, lines []capdir.Request) []capdir.Request) string {
 	t.Helper()
-	dir := machines.Crafted(t, machines.Captured(m, m+"cap", family),
+	dir := alone(t, m, machines.Captured(m, m+"cap", family),
 		machines.Replace("platforms/"+m+"/controllers/bmc/L1.yaml", listed, held), machines.Remove("machines/"+m+".yaml"))
 	capture := filepath.Join(dir, "captures", "sanitized", m+"cap")
 	data, err := os.ReadFile(filepath.Join(capture, "requests.jsonl"))

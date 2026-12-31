@@ -160,7 +160,8 @@ func TestReleaseLinksNoTestCode(t *testing.T) {
 // it reads, so a variable no setting names is never read.
 func TestReleaseReadsNoEnvironment(t *testing.T) {
 	const org = "github.com/sineferro/"
-	allowed := []string{"roost/internal/atrest", "tyto/internal/command", "tyto/internal/qemu", "tyto/machine/software"}
+	allowed := []string{"roost/internal/atrest", "roost/internal/record", "tyto/internal/command",
+		"tyto/internal/qemu", "tyto/machine/software"}
 	reads := regexp.MustCompile(`\bos\.(Getenv|LookupEnv|Environ|ExpandEnv|Expand)\(|\bsyscall\.Getenv\(`)
 	list := func(pkg string) []string {
 		out, err := exec.CommandContext(t.Context(), "go", "list", "-deps", "-f", "{{.ImportPath}} {{.Dir}} {{.GoFiles}}",

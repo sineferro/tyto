@@ -992,10 +992,11 @@ cables and the links as they are.
 
 An image that a client inserts into a virtual media slot is fetched by the node from the address the client gave, so the node
 makes that request, from the machine that runs it: it follows the client's address, and reaches what the machine reaches. The
-node fetches `http` and `https` only, through no proxy, without checking a certificate, sending no login (an address with one,
-or a redirect to one, is refused), and following at most three redirects. An image is at most 16 GiB; a transfer that gets no
-byte for 30 seconds has stalled, and one is ended at 30 minutes in all. The image is kept in a file in the node's directory until it is ejected or the
-host is powered off, and a file that a run that died left is removed at the next start. A fetch never holds anything up:
+node fetches `http` and `https` only, through no proxy, without checking a certificate, sending no login, and following at most
+three redirects. An insert whose address holds a login is refused as one that cannot be read, and so nothing keeps or shows it; a
+redirect to such an address ends the fetch. An image is at most 16 GiB; a transfer that gets no byte for 30 seconds has stalled,
+and one is ended at 30 minutes in all. The image is kept in a file in the node's directory until it is ejected or the host is
+powered off, and a file that a run that died left is removed at the next start. A fetch never holds anything up:
 Redfish answers the insert as it does without a host, and the guest has the image once it is there.
 
 Each image is a read-only USB device on the guest's controller at PCI `0x1d.0`, a CD where it holds an ISO 9660 volume and a
@@ -1347,7 +1348,8 @@ the operator API, which answers plain HTTP unless it is given
 curl -s -H "Authorization: Bearer $TYTO_ADMIN_TOKEN" http://127.0.0.1:9443/admin/v1/status
 ```
 
-The answer is one object, `runValidity`. Its members:
+Beside it, `emulated` lists each controller that runs its own firmware in an emulator: its id, the SHA-256 of the `image`, the
+`level` of the recipe it runs by and the version of the `emulator`. The object `runValidity` has these members:
 
 | Member | Holds |
 |---|---|

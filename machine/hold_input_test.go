@@ -81,6 +81,25 @@ func TestSetInput(t *testing.T) {
 		mustDo(t, m, gives("310.5"), machine.Applied)
 		nothingPublished(t, m, seq, "the same value again")
 	})
+	t.Run("one taken back reads its constant again, and one that was given nothing stays so", func(t *testing.T) {
+		m, clk := inputRig(t)
+		seq := m.View().Seq()
+		mustDo(t, m, gives(""), machine.Applied)
+		nothingPublished(t, m, seq, "nothing to take back")
+		mustDo(t, m, gives("310.5"), machine.Applied)
+		clk.Advance(time.Second)
+		mustDo(t, m, gives(""), machine.Applied)
+		if v, ok := m.View().Value(gpuLoadInput); ok {
+			t.Errorf("an input taken back holds %+v", v)
+		}
+		clk.Advance(time.Second)
+		wantTexts(t, m, "taken back", map[statekey.Key]string{gpuLoad: "250.0", gpuTotal: "300.0"})
+	})
+	t.Run("one that an offset would drive past the range without its value is not taken back", func(t *testing.T) {
+		m, _ := inputRig(t)
+		applied(t, m, gives("0.5"), loadIs(machine.Offset{Quantity: "gpu1.load", By: "999999999"}))
+		refusedAll(t, m, machine.Invalid, gives(""))
+	})
 	t.Run("a hold wins over the value, and its release shows the value given meanwhile", func(t *testing.T) {
 		m, clk := inputRig(t)
 		applied(t, m, gives("310.5"), loadIs(machine.SetSignal{Quantity: "gpu1.load", Text: "99"}), gives("320.5"))
@@ -156,10 +175,44 @@ func TestSetInput(t *testing.T) {
 	t.Run("no input, no number, or another source is refused", func(t *testing.T) {
 		m, _ := inputRig(t)
 		refusedAll(t, m, machine.Invalid, cmd(operator, machine.SetInput{Quantity: "gpu9.load", Text: "1"}),
-			cmd(operator, machine.SetInput{Quantity: "psu1.rating", Text: "1"}), gives(""), gives("hot"), gives("2.5e-9"),
+			cmd(operator, machine.SetInput{Quantity: "psu1.rating", Text: "1"}),
+			cmd(operator, machine.SetInput{Quantity: "psu1.rating"}), gives("hot"), gives("2.5e-9"),
 			gives("1.1234567"), gives("1234567890"))
 		refusedAll(t, m, machine.Unreachable, cmd(bmc, machine.SetInput{Quantity: "gpu1.load", Text: "1"}))
 	})
+}
+
+// Many inputs change at one instant, in one batch, or none does.
+func TestSetInputs(t *testing.T) {
+	hw := inputHardware()
+	hw.Signals["psu1.load0"] = platform.Signal{From: "100", Input: true}
+	m, clk := driven(t, rigOpts{hw: hw, state: sigOn()})
+	of := func(all ...machine.SetInput) machine.Command { return cmd(operator, machine.SetInputs{Inputs: all}) }
+	gpu, psu := machine.SetInput{Quantity: "gpu1.load", Text: "310.5"}, machine.SetInput{Quantity: "psu1.load0", Text: "7"}
+	psuInput := statekey.Input("psu1.load0")
+
+	seq, both := m.View().Seq(), of(gpu, psu)
+	mustDo(t, m, both, machine.Applied)
+	wantBatches(t, since(t, m, seq), batch(both, clk.Now(), set(gpuLoadInput, "310.5"), set(psuInput, "7")))
+	both.Act.(machine.SetInputs).Inputs[0].Text = "9"
+	if got := since(t, m, seq)[0].Cause.Act.(machine.SetInputs).Inputs[0]; got.Text != "310.5" {
+		t.Errorf("a change of what was given shows in the history as %+v", got)
+	}
+	clk.Advance(time.Second)
+	wantTexts(t, m, "given both", map[statekey.Key]string{gpuLoad: "310.5", statekey.Quantity("psu1.load0"): "7"})
+
+	seq = m.View().Seq()
+	other := machine.SetInput{Quantity: "gpu1.load", Text: "1"}
+	refusedAll(t, m, machine.Invalid, of(), of(other, machine.SetInput{Quantity: "psu1.rating", Text: "1"}),
+		of(other, machine.SetInput{Quantity: "psu1.load0", Text: "hot"}), of(other, psu, other))
+	refusedAll(t, m, machine.Unreachable, cmd(bmc, machine.SetInputs{Inputs: []machine.SetInput{other}}))
+	nothingPublished(t, m, seq, "what is refused")
+
+	mustDo(t, m, of(other, machine.SetInput{Quantity: "psu1.load0"}), machine.Applied)
+	if v, ok := m.View().Value(psuInput); ok {
+		t.Errorf("an input taken back beside one that is given holds %+v", v)
+	}
+	wantTexts(t, m, "the other one", map[statekey.Key]string{gpuLoadInput: "1"})
 }
 
 func TestInputSnapshot(t *testing.T) {

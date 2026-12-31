@@ -172,7 +172,9 @@ func (m *machine) waitExit() {
 	}
 }
 
-func TestBoot(t *testing.T) {
+func TestBoot(t *testing.T) { t.Run("T-HOST-122", bootGuest) }
+
+func bootGuest(t *testing.T) {
 	qemu := os.Getenv("TYTO_TEST_QEMU")
 	if qemu == "" {
 		t.Skip("PENDING: TYTO_TEST_QEMU does not name a QEMU binary; the guest is not booted")

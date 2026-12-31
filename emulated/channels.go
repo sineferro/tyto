@@ -19,12 +19,12 @@ var ErrUntaken = fmt.Errorf("%w: the firmware took no byte of the request", ErrS
 // 0. The firmware gets rq at most once, and has as long as patience to start its answer. Either way ends within patience and the
 // bound of a message. It is the way to find which interface a firmware serves, where Ask keeps to the one the recipe gives the
 // host. Its errors are those of Ask, ErrUntaken among them, with ErrNoKCS for a channel the emulator has not.
-func (c *Controller) AskOver(ctx context.Context, channel int, patience time.Duration, rq Request) (Reply, error) {
+func (c *Controller) AskOver(ctx context.Context, channel int, patience time.Duration, rq ipmi.Request) (ipmi.Answer, error) {
 	if channel == 0 && c.cfg.Recipe.SSIF == nil {
-		return Reply{Code: CodeUnavailable}, ErrNoInband
+		return ipmi.Answer{Completion: CodeUnavailable}, ErrNoInband
 	}
-	return c.ask(ctx, rq, patience+messageBound(), func(ctx context.Context, r *run, q ipmi.Request) (ipmi.Answer, error) {
-		m := inband.Message{Request: q, Patience: patience, Once: true}
+	return c.ask(ctx, rq, patience+messageBound(), func(ctx context.Context, r *run) (ipmi.Answer, error) {
+		m := inband.Message{Request: rq, Patience: patience, Once: true}
 		if channel == 0 {
 			return c.overSSIF(ctx, r, m)
 		}

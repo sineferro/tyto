@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strings"
 
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller/pins"
@@ -35,10 +36,53 @@ const Withheld = "withheld"
 // given, and the address of an image can have one in it.
 func secretive(key string) bool {
 	switch statekey.Key(key).Class() {
-	case statekey.StagedKey, statekey.SettingKey, statekey.MediaKey:
+	case statekey.StagedKey, statekey.SettingKey, statekey.MediaKey,
+		statekey.AlarmSetKey: // an operator's alarm, with the value that a key has to have
 		return true
+	case statekey.AlarmKey: // which has the value of the key that the alarm waits for
+		return secretive(statekey.Key(key).Name())
 	}
 	return false
+}
+
+// causeSecretive is secretive of every key that one with holes may fit.
+func causeSecretive(pattern string) bool {
+	parts := strings.SplitN(pattern, ".", 3)
+	return len(parts) == 3 && (strings.Contains(parts[1], "{") || secretive("x."+parts[1]+".x"))
+}
+
+// AlarmsFor are all as the request of ctx may read them. It leaves all as they are.
+func AlarmsFor(ctx context.Context, all []bodies.Alarm) []bodies.Alarm {
+	all = some(slices.Clone(all))
+	for i := range all {
+		if !mayDoEverything(ctx) && all[i].When.Is != "" && causeSecretive(all[i].When.Key) {
+			all[i].When.Is = Withheld
+		}
+		all[i].Parts = some(AlarmPartsFor(ctx, all[i].Parts))
+	}
+	return all
+}
+
+// AlarmPartsFor is AlarmsFor of the parts of one.
+func AlarmPartsFor(ctx context.Context, parts []bodies.AlarmPart) []bodies.AlarmPart {
+	parts = slices.Clone(parts)
+	for i, p := range parts {
+		if !mayDoEverything(ctx) && secretive(p.Key) {
+			parts[i].Value = nil
+		}
+	}
+	return parts
+}
+
+// AlarmEntriesFor is AlarmsFor of the entries that tell of alarms, whose words can have the value of the key.
+func AlarmEntriesFor(ctx context.Context, entries []AlarmEntry) []AlarmEntry {
+	entries = slices.Clone(entries)
+	for i, e := range entries {
+		if !mayDoEverything(ctx) && secretive(e.Key) {
+			entries[i].Message = nil
+		}
+	}
+	return entries
 }
 
 // ValuesFor is state as the request of ctx may read it. It leaves state as it is.

@@ -49,7 +49,8 @@ func stacked(t *testing.T, text string, want int) {
 }
 
 // A stop ends although calls wait for a move, and that one for a request of the BMC's which only the node's clock ends, while
-// the clock stands still. Each call has an end before Serve returns.
+// the clock stands still, or, since a scheduled move ends such a wait, for one that takes until the stop. Each call has an end
+// before Serve returns.
 func TestAStopWhileCallsWait(t *testing.T) {
 	type call struct {
 		path, body string
@@ -60,15 +61,16 @@ func TestAStopWhileCallsWait(t *testing.T) {
 		before []call // each answered before the next
 		moves  call
 		wait   []call // while the move waits
+		held   bool   // the request takes until the stop
 	}{
 		"restores, the second for the body of the first": {moves: level,
 			wait: []call{{"restore", "{", 999}, {"restore", "{", 999}}},
 		"a second level": {moves: level, wait: []call{level}},
 		"a level that an entry of the schedule makes at once": {
-			moves: call{path: "schedule/add", body: `{"after":"0s","act":"level","body":{"bundle":"b2"}}`}},
+			moves: call{path: "schedule/add", body: `{"after":"0s","act":"level","body":{"bundle":"b2"}}`}, held: true},
 		"a level that an advance brings due": {
 			before: []call{{path: "schedule/add", body: `{"after":"1m","act":"level","body":{"bundle":"b2"}}`}},
-			moves:  call{path: "clock/advance", body: `{"by":"2m"}`}, wait: []call{level}},
+			moves:  call{path: "clock/advance", body: `{"by":"2m"}`}, wait: []call{level}, held: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			// Every query is answered an hour later on the node's clock.
@@ -79,13 +81,18 @@ func TestAStopWhileCallsWait(t *testing.T) {
 			testkit.Must(t, err)
 			drains := make(chan struct{})
 			drain := sync.OnceFunc(func() { close(drains) })
-			faulting(t, func(_ int, unit string) {
-				if unit == "drain" {
-					drain()
-				}
-			})
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
+			asked := make(chan struct{}, 1)
+			faulting(t, func(_ int, unit string) {
+				switch {
+				case unit == "drain":
+					drain()
+				case unit == "redfish" && c.held:
+					asked <- struct{}{}
+					<-ctx.Done()
+				}
+			})
 			served := make(chan error, 1)
 			go func() { served <- n.Serve(ctx) }()
 
@@ -116,7 +123,11 @@ func TestAStopWhileCallsWait(t *testing.T) {
 					resp.Body.Close()
 				}
 			}()
-			stacked(t, ".unreadQuery(", 1)
+			if c.held {
+				nodetest.Within(t, asked)
+			} else {
+				stacked(t, ".unreadQuery(", 1)
+			}
 			calls = append(calls, post(c.moves))
 			nodetest.Within(t, drains)
 			for _, c := range c.wait {

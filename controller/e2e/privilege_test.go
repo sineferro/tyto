@@ -194,6 +194,48 @@ func TestPrivilegeMap(t *testing.T) {
 				w.write("PATCH", otherAccount, `{"Password":"x"}`, basicFor(viewer)), f.rules.Forbidden)
 		}
 	})
+	t.Run("another's session is ended by what a role holds, whatever its name, and one's own by any role", func(t *testing.T) {
+		manager := []string{"Login", "ConfigureManager"}
+		session := func(sets ...privSet) []mapping {
+			return []mapping{{Entity: "Session", OperationMap: map[string][]privSet{"DELETE": sets}}}
+		}
+		base := session(privSet{Privilege: []string{"ConfigureManager"}}, privSet{Privilege: []string{"ConfigureSelf"}})
+		overridden := []mapping{{Entity: "Session", OperationMap: base[0].OperationMap, ResourceURIOverride: []uriOverride{
+			{OperationMap: map[string][]privSet{"DELETE": needs("ConfigureUsers")}, Targets: []string{sessionsPath + "/{id}"}}}}}
+		for _, c := range []struct {
+			what    string
+			maps    []mapping
+			role    string
+			held    []string
+			allowed bool
+		}{
+			{"no map, a role of ConfigureManager", nil, "Auditor", manager, true},
+			{"no map, an Administrator without it", nil, "Administrator", []string{"Login", "ConfigureUsers"}, false},
+			{"a map that holds no Session", splitMap, "Auditor", manager, true},
+			{"a map that asks no authentication, a role without ConfigureManager", session(needs("NoAuth")...), "Auditor",
+				[]string{"Login"}, false},
+			{"the base map, a role of ConfigureManager", base, "Auditor", manager, true},
+			{"the base map, an Administrator of ConfigureSelf", base, "Administrator", []string{"Login", "ConfigureSelf"}, false},
+			{"a map of its own privilege, a role that holds it", session(needs("ConfigureUsers")...), "Auditor",
+				[]string{"Login", "ConfigureUsers"}, true},
+			{"a map of its own privilege, a role that lacks it", session(needs("ConfigureUsers")...), "Auditor", manager, false},
+			{"a map that overrides the path, a role of the entity's own privilege", overridden, "Auditor", manager, false},
+		} {
+			w := writeRigOn(t, families[0], privilegeTree(c.maps, map[string][]string{c.role: c.held}))
+			who := map[string]controller.Account{"Auditor": auditor, "Administrator": admin}[c.role]
+			_, others := w.login(viewer)
+			got := w.do("DELETE", others, "", basicFor(who))
+			if c.allowed && !twoXX(got.Status) {
+				t.Errorf("%s = %d %q, want 2xx", c.what, got.Status, got.Body)
+			} else if !c.allowed {
+				w.wantForm(c.what, got, rulesA.Forbidden)
+			}
+			token, own := w.login(who)
+			if got := w.do("DELETE", own, "", bearing(token)); !twoXX(got.Status) {
+				t.Errorf("%s: its own session = %d %q, want 2xx", c.what, got.Status, got.Body)
+			}
+		}
+	})
 	t.Run("reads are not judged by the map", func(t *testing.T) {
 		w := writeRigOn(t, families[0], privilegeTree(splitMap, capturedRoles))
 		if got := w.do("GET", typedBios, "", basicFor(viewer)); got.Status != 200 {

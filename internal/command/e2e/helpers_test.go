@@ -5,6 +5,7 @@ package e2e_test
 import (
 	"context"
 
+	_ "github.com/sineferro/libhootl/redact/credential/credentialtest" // makes the keys of captures cheap
 	"github.com/sineferro/roost/characterize"
 	"github.com/sineferro/roost/testing/authortest"
 	"github.com/sineferro/tyto/internal/roostcheck"

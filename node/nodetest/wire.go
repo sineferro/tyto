@@ -38,7 +38,7 @@ func WireClient(t *testing.T, addr string) *wire.Client {
 	return c
 }
 
-// Head is a header list as name and value, Date and Content-Length left out.
+// Head is a header list as name and value, Date left out.
 func Head(hs []wire.Header) []string {
 	var out []string
 	for _, h := range hs {

@@ -107,11 +107,11 @@ func retagged(body []byte, captured, fresh string) []byte {
 	return repeated(body, fresh)
 }
 
-// accountsTag is the tag of body, the account listing served in place of was, captured with the tag captured: by the
-// family's rule where the controller has one, else a digest of its own.
-func (s *Sim) accountsTag(captured string, was, body []byte) string {
+// ownTag is the tag of body, what the controller itself holds at path, served in place of was, captured with the tag captured:
+// by the family's rule where the controller has one, else a digest of its own.
+func (s *Sim) ownTag(path, captured string, was, body []byte) string {
 	if s.binding != nil && s.binding.ETag != nil {
-		if tag := s.binding.ETag(s.accts).Tag(s.tagKey(), s.accts, captured, was, body); tag != "" {
+		if tag := s.binding.ETag(path).Tag(s.tagKey(), path, captured, was, body); tag != "" {
 			return tag
 		}
 	}
@@ -142,13 +142,35 @@ func (s *Sim) current(path, tags string, snap machine.Instant) bool {
 	}
 	res, _, _, _ = s.asServed(path, res, Live(snap))
 	tag, _ := header(res.Header, "ETag")
+	return names(tags, tag)
+}
+
+// names says whether tags, an If-Match's list, names tag, as any does the "" of what has none.
+func names(tags, tag string) bool {
 	if tag == "" {
 		return true
 	}
-	for t := range strings.SplitSeq(tags, ",") {
-		if t = strings.TrimSpace(t); t == "*" || strings.TrimPrefix(t, "W/") == strings.TrimPrefix(tag, "W/") {
+	for tags != "" {
+		var t string
+		if t, tags = nextTag(tags); t == "*" || t != "" && strings.TrimPrefix(t, "W/") == strings.TrimPrefix(tag, "W/") {
 			return true
 		}
 	}
 	return false
+}
+
+// nextTag parts the first member of a list of tags from the rest. A comma between the marks of a tag is of the tag.
+func nextTag(tags string) (tag, rest string) {
+	quoted := false
+	end := strings.IndexFunc(tags, func(r rune) bool {
+		quoted = quoted != (r == '"')
+		return r == ',' && !quoted
+	})
+	if quoted {
+		end = strings.IndexByte(tags, ',')
+	}
+	if end < 0 {
+		return strings.TrimSpace(tags), ""
+	}
+	return strings.TrimSpace(tags[:end]), tags[end+1:]
 }

@@ -20,10 +20,15 @@ import (
 // shared the same way. A commit copies only the chunks it changes, and the map only when it changes a key there.
 type view struct {
 	seq   uint64
-	vals  map[statekey.Key]Value // every key outside the slots
+	vals  map[statekey.Key]Value    // every key outside the slots
+	stand map[statekey.Key]struct{} // those of them that are held while an alarm stands; never changed in place
 	slots []*chunk
 	lay   *layout
 	cuts  map[string]uint64 // PowerCuts of each computer; never changed in place
+	// alarms are those that the state was judged by.
+	alarms *alarmTable
+	// crosses is that of the batch that left the state
+	crosses map[statekey.Key]string
 }
 
 const chunkSize = 32
@@ -35,6 +40,16 @@ type chunk [chunkSize]cell
 type layout struct {
 	ix   map[statekey.Key]int
 	keys []statekey.Key // by slot
+}
+
+func standingIn(vals map[statekey.Key]Value) map[statekey.Key]struct{} {
+	out := map[statekey.Key]struct{}{}
+	for k := range vals {
+		if k.Class() == statekey.AlarmKey {
+			out[k] = struct{}{}
+		}
+	}
+	return out
 }
 
 // view is vals as the view of seq; it keeps no reference to vals.
@@ -54,6 +69,7 @@ func (l *layout) view(seq uint64, vals map[statekey.Key]Value) *view {
 			v.vals[k] = val
 		}
 	}
+	v.stand = standingIn(v.vals)
 	return v
 }
 
@@ -66,6 +82,8 @@ func (v *view) Value(key statekey.Key) (Value, bool) {
 	val, ok := v.vals[key]
 	return val, ok
 }
+
+func (v *view) get(key statekey.Key) (Value, bool) { return v.Value(key) }
 
 func (v *view) text(key statekey.Key) string {
 	val, _ := v.Value(key)
@@ -95,8 +113,9 @@ func (v *view) all() iter.Seq2[statekey.Key, Value] {
 
 // next is v with changes made, as the view of seq; at gives each change's slot, or -1 for a key outside them.
 func (v *view) next(seq uint64, changes []Change, at []int) *view {
-	n := &view{seq: seq, vals: v.vals, slots: v.slots, lay: v.lay, cuts: v.cuts}
-	ownSlots, ownVals := false, false
+	n := &view{seq: seq, vals: v.vals, stand: v.stand, slots: v.slots, lay: v.lay, cuts: v.cuts, alarms: v.alarms,
+		crosses: v.crosses}
+	ownSlots, ownVals, ownStand := false, false, false
 	for i, c := range changes {
 		if s := at[i]; s >= 0 {
 			if !ownSlots {
@@ -106,7 +125,10 @@ func (v *view) next(seq uint64, changes []Change, at []int) *view {
 				fresh := *v.slots[s/chunkSize]
 				n.slots[s/chunkSize] = &fresh
 			}
-			n.slots[s/chunkSize][s%chunkSize] = cell{v: c.Value, gone: c.Gone}
+			at := &n.slots[s/chunkSize][s%chunkSize]
+			if *at = (cell{gone: true}); !c.Gone {
+				*at = cell{v: c.Value}
+			}
 			continue
 		}
 		if !ownVals {
@@ -117,6 +139,17 @@ func (v *view) next(seq uint64, changes []Change, at []int) *view {
 			delete(n.vals, c.Key)
 		} else {
 			n.vals[c.Key] = c.Value
+		}
+		if c.Key.Class() != statekey.AlarmKey {
+			continue
+		}
+		if !ownStand { // readers go over the one of v
+			n.stand, ownStand = maps.Clone(v.stand), true
+		}
+		if c.Gone {
+			delete(n.stand, c.Key)
+		} else {
+			n.stand[c.Key] = struct{}{}
 		}
 	}
 	return n

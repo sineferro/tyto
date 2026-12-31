@@ -188,14 +188,15 @@ type image struct {
 func (e *Controller) push(ctx context.Context, mo Machine) {
 	view := mo.View()
 	e.pushLines(mo, view)
+	e.pushVolts(view)
 	cycled := false
 	for i, x := range e.c.Parts() {
 		switch part := x.Device.(type) {
 		case *i2c.Sensor:
 			v, ok := view.Value(statekey.Quantity(x.Signal))
 			c, err := strconv.ParseFloat(v.Text, 64)
-			part.Set(c)
-			part.SetSilent(!ok || v.Validity != machine.Valid || err != nil || math.IsNaN(c))
+			dark := !ok || v.Validity != machine.Valid || err != nil || math.IsNaN(c)
+			show(part, dark, func() bool { part.Set(c); return true })
 		case *i2c.EEPROM:
 			e.pushFRU(ctx, mo, part, x.RecipeI2C, &e.given[i])
 		case *i2c.Registers:
@@ -203,12 +204,10 @@ func (e *Controller) push(ctx context.Context, mo Machine) {
 			for _, g := range x.Registers {
 				regs[g.At] = registerOf(g, view)
 			}
-			part.Set(regs)
-			part.SetSilent(x.Of != "" && e.silent(x.Of, view))
+			show(part, x.Of != "" && e.silent(x.Of, view), func() bool { part.Set(regs); return true })
 		case *i2c.PMBus:
 			state, present := powerOf(x.RecipeI2C, view)
-			part.Set(state)
-			part.SetSilent(!present)
+			show(part, !present, func() bool { part.Set(state); return true })
 		case *pldm.Device:
 			part.Changed()
 		case *cpld.Port:
@@ -219,6 +218,20 @@ func (e *Controller) push(ctx context.Context, mo Machine) {
 		e.report()
 	}
 	partsFed(view.Seq())
+}
+
+// show gives a part its values by set, and has it answer the firmware or be silent. The firmware reads at any moment, so a part
+// that is to be silent is so before set, and one that is to answer does so after it. One that cannot hold its values, for which
+// set gives false, is silent. It returns what set does.
+func show(part interface{ SetSilent(silent bool) }, silent bool, set func() bool) bool {
+	if silent {
+		part.SetSilent(true)
+	}
+	fits := set()
+	if !silent {
+		part.SetSilent(!fits)
+	}
+	return fits
 }
 
 // powerOf is what a PMBus part shows of the component it is, and whether it is there: present and powered as the registers of a
@@ -251,9 +264,7 @@ func (e *Controller) pushFRU(ctx context.Context, mo Machine, part *i2c.EEPROM, 
 		return
 	}
 	*was = image{bytes: got}
-	fits := part.Set(got)
-	part.SetSilent(got == nil || !fits)
-	if !fits {
+	if !show(part, got == nil, func() bool { return part.Set(got) }) {
 		e.node.Log("the FRU device %d of the BMC is of %d bytes, which its EEPROM of %d bytes cannot hold", *x.FRU, len(got),
 			x.Size)
 	}

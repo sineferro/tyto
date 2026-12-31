@@ -136,6 +136,8 @@ type Writes struct {
 	// Logs are the logs the controller grows, and Events the event service that sends what they append; nil for none.
 	Logs   []EventLog
 	Events *Events
+	// Alarms are what the entries of Logs need that are written from a change of the machine, zero where none is.
+	Alarms Alarms
 	// Certificates are the collections that clients post certificates to.
 	Certificates []CertificateCollection
 }

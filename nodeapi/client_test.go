@@ -24,6 +24,8 @@ import (
 
 	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/libhootl/testing/await"
+
+	"github.com/sineferro/tyto/nodeapi/bodies"
 )
 
 const testToken = "token-of-the-test"
@@ -71,6 +73,7 @@ var readCalls = map[string]func(context.Context, *Client) (any, error){
 	"clock":             func(ctx context.Context, c *Client) (any, error) { return c.Clock(ctx) },
 	"machine":           func(ctx context.Context, c *Client) (any, error) { return c.Machine(ctx) },
 	"machine-changes":   func(ctx context.Context, c *Client) (any, error) { return c.Changes(ctx, 41) },
+	"alarms":            func(ctx context.Context, c *Client) (any, error) { return c.Alarms(ctx) },
 	"controller-clocks": func(ctx context.Context, c *Client) (any, error) { return c.ControllerClocks(ctx) },
 	"schedule":          func(ctx context.Context, c *Client) (any, error) { return c.Entries(ctx) },
 	"schedule-add": func(ctx context.Context, c *Client) (any, error) {
@@ -95,6 +98,9 @@ func TestClientReads(t *testing.T) {
 			Status{Seed: "0a", Validity: json.RawMessage(`{"mode": "x"}`)}},
 		{"status", "GET /admin/v1/status", `{"runValidity":{},"roostDigest":"r","captures":[{"name":"a","digest":"b"}]}`,
 			Status{Validity: json.RawMessage(`{}`), Roost: "r", Captures: map[string]string{"a": "b"}}},
+		{"status", "GET /admin/v1/status", `{"runValidity":{},"emulated":[
+			{"controller":"bmc","image":"0a","level":"L1","emulator":"11.2.0"}]}`,
+			Status{Validity: json.RawMessage(`{}`), Emulated: map[string]Emulated{"bmc": {"0a", "L1", "11.2.0"}}}},
 		{"snapshot", "GET /admin/v1/snapshot", `{"format": 1, "of": "<a>"}` + "\n",
 			json.RawMessage(`{"format": 1, "of": "<a>"}`)},
 		{"taken", "GET /admin/v1/snapshot/taken?name=a+b", `{"format": 1}`, json.RawMessage(`{"format": 1}`)},
@@ -112,6 +118,12 @@ func TestClientReads(t *testing.T) {
 				{Seq: 42, At: fiveOn, Key: "a", Value: Value{Text: "off"}},
 				{Seq: 43, At: fiveOn, Key: "b", Value: Value{Validity: "unpowered"}},
 				{Seq: 44, At: fiveOn, Key: "c", Gone: true}}}},
+		{"alarms", "GET /admin/v1/alarms", `[{"name":"out","when":{"key":"f:psu1.absent"},"for":"30s","enabled":true,` +
+			`"of":"platform","new":1,"parts":[{"key":"f:psu1.absent","owner":"psu1","stands":true,` +
+			`"since":"2026-03-04T12:00:05.123456789Z"}]}]`,
+			[]bodies.Alarm{{Name: "out", Of: bodies.AlarmOfPlatform, AlarmRule: bodies.AlarmRule{For: "30s", Enabled: new(true),
+				When: bodies.AlarmCause{Key: "f:psu1.absent"}},
+				Parts: []bodies.AlarmPart{{Key: "f:psu1.absent", Owner: "psu1", Stands: true, Since: &fiveOn}}}}},
 		{"controller-clocks", "GET /admin/v1/controller/clocks", `[{"controller":"bmc",` + now + `,"new":1}]`,
 			[]ControllerClock{{Controller: "bmc", Now: noon}}},
 		{"controller-clocks", "GET /admin/v1/controller/clocks", `[{"controller":"bmc","reason":"absent"},` +
@@ -434,6 +446,7 @@ var wrongShapes = []struct{ call, body string }{
 	{"machine-changes", `{"now":"2026-03-04T12:00:00Z","life":0,"seq":1,"more":false,"changes":[]}`},
 	{"machine-changes", `{"now":"2026-03-04T12:00:00Z","life":0,"seq":1,"whole":true,"more":false,` +
 		`"changes":[{"seq":1,"key":"a"}]}`},
+	{"alarms", `{"alarms":[]}`},
 	{"controller-clocks", `[{"controller":"bmc"}]`},
 	{"schedule", `{"entries":[{"id":1,"act":"level","due":"2026-03-04T12:00:00Z"}]}`},
 	{"schedule-add", `{"id":1}`},
@@ -464,6 +477,7 @@ func TestClientNeedsEach(t *testing.T) {
 		"machine": `{"now":` + at + `,"life":1,"seq":1,"state":[{"key":"a"}]}`,
 		"machine-changes": `{"now":` + at + `,"life":1,"seq":1,"whole":true,"changes":[{"seq":1,"at":` + at +
 			`,"key":"a"}],"more":false,"seed":"s"}`,
+		"alarms":            `[{"name":"out","when":{},"of":"platform","parts":[]}]`,
 		"controller-clocks": `[{"controller":"bmc","now":` + at + `}]`,
 		"schedule":          `{"entries":[{"id":1,"act":"a","due":` + at + `,"state":"fired"}]}`,
 		"schedule-add":      `{"id":1,"due":` + at + `}`,

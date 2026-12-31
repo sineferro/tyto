@@ -48,7 +48,7 @@ func (l guestListener) Accept() (net.Conn, error) {
 		}
 		select {
 		case l.places <- struct{}{}:
-			return &guestConn{conn.(*net.UnixConn), l.stall, sync.OnceFunc(func() { <-l.places })}, nil
+			return &guestConn{conn.(stream), l.stall, sync.OnceFunc(func() { <-l.places })}, nil
 		default:
 			conn.Close()
 		}
@@ -56,19 +56,19 @@ func (l guestListener) Accept() (net.Conn, error) {
 }
 
 type guestConn struct {
-	*net.UnixConn
+	stream
 	stall time.Duration
 	leave func()
 }
 
 func (c *guestConn) Write(b []byte) (int, error) {
 	_ = c.SetWriteDeadline(time.Now().Add(c.stall))
-	return c.UnixConn.Write(b)
+	return c.stream.Write(b)
 }
 
 func (c *guestConn) Close() error {
 	c.leave()
-	return c.UnixConn.Close()
+	return c.stream.Close()
 }
 
 // answer has h answer the guest's requests at l until ctx ends. Nothing that a guest sends reaches a log.
@@ -106,12 +106,17 @@ type stream interface {
 }
 
 func passOne(ctx context.Context, guest stream, addr string, b guestBounds) {
-	defer guest.Close()
 	conn, err := (&net.Dialer{Timeout: b.dial}).DialContext(ctx, "tcp", addr)
 	if err != nil {
+		guest.Close()
 		return
 	}
-	service := conn.(*net.TCPConn)
+	join(ctx, guest, conn.(stream), b)
+}
+
+// join carries what each of guest and service sends to the other until both have ended or one breaks, and closes both.
+func join(ctx context.Context, guest, service stream, b guestBounds) {
+	defer guest.Close()
 	defer service.Close()
 	end := func() { guest.Close(); service.Close() }
 	defer context.AfterFunc(ctx, end)()

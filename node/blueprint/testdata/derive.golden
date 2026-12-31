@@ -31,6 +31,15 @@ default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryIni
 default "host OS response" = "honours after 1s" from provisional
 default "host power delay" = "2s" from provisional
 default "controller boot" = "30s" from provisional
+== cdu b1 on []
+row {Path:/redfish/v1/Systems/1 Pointer:/PowerState Controller:bmc Rule:stated Source:host.power Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+value host.power = "on"
+system /redfish/v1/Systems/1 = host
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete NoBoot: OS:honours Shutdown:1s Delay:0s SettingsPart: SettingsFirmware: KeepSettings:false Failures:[] FailureEmpties:false}
+default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
+default "host OS response" = "honours after 1s" from provisional
+default "host power delay" = "2s" from provisional
+default "controller boot" = "30s" from provisional
 == counted b1 on []
 row {Path:/redfish/v1/Chassis/1 Pointer:/SerialNumber Controller:bmc Rule:stated Source:q:chassis.serial Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
 row {Path:/redfish/v1/Chassis/1/Oem/Synthetic/Counters Pointer:/Energy Controller:bmc Rule:stated Source:q:chassis.energy0 Surface: Form:as-captured Transform: At: Held: Kind:counter Apart:false}
@@ -90,6 +99,64 @@ host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:M
 default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
 default "host OS response" = "honours after 1s" from provisional
 default "host power delay" = "2s" from provisional
+default "controller boot" = "30s" from provisional
+== gpu-node b1 on []
+row {Path:/redfish/v1/Chassis/1/Sensors Pointer:/Members/0 Controller:bmc Rule:membership Source:q:/redfish/v1/Chassis/1/Sensors/GPU1_Temp#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Chassis/1/Sensors Pointer:/Members/1 Controller:bmc Rule:membership Source:q:/redfish/v1/Chassis/1/Sensors/GPU5_Temp#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Chassis/1/Sensors Pointer:/Members/2 Controller:bmc Rule:membership Source:q:/redfish/v1/Chassis/1/Sensors/GPU5_Power#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Chassis/1/Sensors Pointer:/Members/3 Controller:bmc Rule:membership Source:q:/redfish/v1/Chassis/1/Sensors/Fan1#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Chassis/1/Sensors Pointer:/Members/4 Controller:bmc Rule:membership Source:q:/redfish/v1/Chassis/1/Sensors/Total_Power#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Chassis/1/Sensors/Fan1 Pointer:/Reading Controller:bmc Rule:stated Source:q:fan1.speed Surface:sensor-reading Form:surface Transform: At: Held: Kind:gauge Apart:false}
+row {Path:/redfish/v1/Chassis/1/Sensors/Fan1 Pointer:/Status/State Controller:bmc Rule:schema-state Source:q:/redfish/v1/Chassis/1/Sensors/Fan1#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Chassis/1/Sensors/GPU1_Temp Pointer:/Reading Controller:bmc Rule:stated Source:q:gpu1.temp0 Surface:sensor-reading Form:surface Transform: At: Held: Kind:gauge Apart:false}
+row {Path:/redfish/v1/Chassis/1/Sensors/GPU1_Temp Pointer:/Status/Health Controller:bmc Rule:stated Source:l:gpu1.temp0 Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Chassis/1/Sensors/GPU1_Temp Pointer:/Status/State Controller:bmc Rule:schema-state Source:q:/redfish/v1/Chassis/1/Sensors/GPU1_Temp#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Chassis/1/Sensors/GPU1_Temp Pointer:/Thresholds/UpperCritical/Reading Controller:bmc Rule:stated Source:q:gpu1.temp0.upper-critical Surface: Form:as-captured Transform: At: Held: Kind:gauge Apart:false}
+row {Path:/redfish/v1/Chassis/1/Sensors/GPU5_Power Pointer:/Reading Controller:bmc Rule:stated Source:q:gpu5.power Surface:sensor-reading Form:surface Transform: At: Held: Kind:gauge Apart:false}
+row {Path:/redfish/v1/Chassis/1/Sensors/GPU5_Power Pointer:/Status/State Controller:bmc Rule:schema-state Source:q:/redfish/v1/Chassis/1/Sensors/GPU5_Power#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Chassis/1/Sensors/GPU5_Temp Pointer:/Reading Controller:bmc Rule:stated Source:q:gpu5.temp0 Surface:sensor-reading Form:surface Transform: At: Held: Kind:gauge Apart:false}
+row {Path:/redfish/v1/Chassis/1/Sensors/GPU5_Temp Pointer:/Status/Health Controller:bmc Rule:stated Source:l:gpu5.temp0 Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Chassis/1/Sensors/GPU5_Temp Pointer:/Status/State Controller:bmc Rule:schema-state Source:q:/redfish/v1/Chassis/1/Sensors/GPU5_Temp#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Chassis/1/Sensors/GPU5_Temp Pointer:/Thresholds/UpperCritical/Reading Controller:bmc Rule:stated Source:q:gpu5.temp0.upper-critical Surface: Form:as-captured Transform: At: Held: Kind:gauge Apart:false}
+row {Path:/redfish/v1/Chassis/1/Sensors/Total_Power Pointer:/Reading Controller:bmc Rule:stated Source:q:chassis.draw Surface:sensor-reading Form:surface Transform: At: Held: Kind:gauge Apart:false}
+row {Path:/redfish/v1/Chassis/1/Sensors/Total_Power Pointer:/Status/State Controller:bmc Rule:schema-state Source:q:/redfish/v1/Chassis/1/Sensors/Total_Power#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems Pointer:/Members/0 Controller:bmc Rule:membership Source:q:/redfish/v1/Systems/1#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems/1 Pointer:/PowerState Controller:bmc Rule:stated Source:host.power Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems/1 Pointer:/Status/Health Controller:bmc Rule:stated Source:host.health Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems/1 Pointer:/Status/HealthRollup Controller:bmc Rule:stated Source:host.health-rollup Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems/1 Pointer:/Status/State Controller:bmc Rule:schema-state Source:q:/redfish/v1/Systems/1#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems/1/Processors Pointer:/Members/0 Controller:bmc Rule:membership Source:q:/redfish/v1/Systems/1/Processors/GPU1#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems/1/Processors Pointer:/Members/1 Controller:bmc Rule:membership Source:q:/redfish/v1/Systems/1/Processors/GPU5#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems/1/Processors/GPU1 Pointer:/Status/Health Controller:bmc Rule:stated Source:gpu1.health Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems/1/Processors/GPU1 Pointer:/Status/State Controller:bmc Rule:schema-state Source:q:/redfish/v1/Systems/1/Processors/GPU1#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems/1/Processors/GPU5 Pointer:/Status/Health Controller:bmc Rule:stated Source:gpu5.health Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems/1/Processors/GPU5 Pointer:/Status/State Controller:bmc Rule:schema-state Source:q:/redfish/v1/Systems/1/Processors/GPU5#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+value gpu1.health = "ok"
+value gpu5.health = "ok"
+value host.health = "ok"
+value host.health-rollup = "ok"
+value host.power = "on"
+value q:/redfish/v1/Chassis/1/Sensors/Fan1#/Status/State = "Enabled"
+value q:/redfish/v1/Chassis/1/Sensors/GPU1_Temp#/Status/State = "Enabled"
+value q:/redfish/v1/Chassis/1/Sensors/GPU5_Power#/Status/State = "Enabled"
+value q:/redfish/v1/Chassis/1/Sensors/GPU5_Temp#/Status/State = "Enabled"
+value q:/redfish/v1/Chassis/1/Sensors/Total_Power#/Status/State = "Enabled"
+value q:/redfish/v1/Systems/1#/Status/State = "Enabled"
+value q:/redfish/v1/Systems/1/Processors/GPU1#/Status/State = "Enabled"
+value q:/redfish/v1/Systems/1/Processors/GPU5#/Status/State = "Enabled"
+value q:chassis.draw = "1255.2"
+value q:fan1.speed = "3720"
+value q:gpu1.temp0 = "29.8"
+value q:gpu1.temp0.upper-critical = "90"
+value q:gpu5.power = "70.0"
+value q:gpu5.temp0 = "31.3"
+value q:gpu5.temp0.upper-critical = "90"
+system /redfish/v1/Systems/1 = host
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete NoBoot: OS:honours Shutdown:1s Delay:0s SettingsPart: SettingsFirmware: KeepSettings:false Failures:[] FailureEmpties:false}
+default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
+default "host OS response" = "honours after 1s" from provisional
+default "host power delay" = "2s" from provisional
+default "host-off readings" = "chassis.fans: the signal graph's values with the host off" from provisional
 default "controller boot" = "30s" from provisional
 == host b1 on []
 row {Path:/redfish/v1/Chassis/1 Pointer:/SerialNumber Controller:bmc Rule:identity Source:q:/redfish/v1/Chassis/1#/SerialNumber Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
@@ -223,6 +290,15 @@ default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryIni
 default "host OS response" = "honours after 1s" from provisional
 default "host power delay" = "2s" from provisional
 default "controller boot" = "30s" from provisional
+== leaf b1 on []
+row {Path:/redfish/v1/Systems/1 Pointer:/PowerState Controller:bmc Rule:stated Source:host.power Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+value host.power = "on"
+system /redfish/v1/Systems/1 = host
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete NoBoot: OS:honours Shutdown:1s Delay:0s SettingsPart: SettingsFirmware: KeepSettings:false Failures:[] FailureEmpties:false}
+default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
+default "host OS response" = "honours after 1s" from provisional
+default "host power delay" = "2s" from provisional
+default "controller boot" = "30s" from provisional
 == levels b1 on []
 row {Path:/redfish/v1/Systems/Self Pointer:/PowerState Controller:bmc Rule:stated Source:host.power Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
 value bmc.image.active = "IMG-ALPHA-STD-L1.bin"
@@ -248,6 +324,97 @@ row {Path:/redfish/v1/Systems/Self Pointer:/PowerState Controller:bmc Rule:state
 value bmc.image.active = "IMG-ALPHA-STD-L3.bin"
 value host.power = "on"
 system /redfish/v1/Systems/Self = host
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete NoBoot: OS:honours Shutdown:1s Delay:0s SettingsPart: SettingsFirmware: KeepSettings:false Failures:[] FailureEmpties:false}
+default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
+default "host OS response" = "honours after 1s" from provisional
+default "host power delay" = "2s" from provisional
+default "controller boot" = "30s" from provisional
+== limits b1 on []
+row {Path:/redfish/v1/Chassis/1/Sensors Pointer:/Members/0 Controller:bmc Rule:membership Source:q:/redfish/v1/Chassis/1/Sensors/GPU1_Temp#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Chassis/1/Sensors Pointer:/Members/1 Controller:bmc Rule:membership Source:q:/redfish/v1/Chassis/1/Sensors/GPU1_Power#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Chassis/1/Sensors Pointer:/Members/2 Controller:bmc Rule:membership Source:q:/redfish/v1/Chassis/1/Sensors/GPU2_Temp#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Chassis/1/Sensors Pointer:/Members/3 Controller:bmc Rule:membership Source:q:/redfish/v1/Chassis/1/Sensors/GPU2_Power#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Chassis/1/Sensors/GPU1_Power Pointer:/Reading Controller:bmc Rule:stated Source:q:gpu1.power Surface:sensor-reading Form:surface Transform: At: Held: Kind:gauge Apart:false}
+row {Path:/redfish/v1/Chassis/1/Sensors/GPU1_Power Pointer:/Status/State Controller:bmc Rule:schema-state Source:q:/redfish/v1/Chassis/1/Sensors/GPU1_Power#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Chassis/1/Sensors/GPU1_Temp Pointer:/Reading Controller:bmc Rule:stated Source:q:gpu1.temp0 Surface:sensor-reading Form:surface Transform: At: Held: Kind:gauge Apart:false}
+row {Path:/redfish/v1/Chassis/1/Sensors/GPU1_Temp Pointer:/Status/Health Controller:bmc Rule:stated Source:l:gpu1.temp0 Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Chassis/1/Sensors/GPU1_Temp Pointer:/Status/State Controller:bmc Rule:schema-state Source:q:/redfish/v1/Chassis/1/Sensors/GPU1_Temp#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Chassis/1/Sensors/GPU1_Temp Pointer:/Thresholds/UpperCritical/Reading Controller:bmc Rule:stated Source:q:gpu1.temp0.upper-critical Surface: Form:as-captured Transform: At: Held: Kind:gauge Apart:false}
+row {Path:/redfish/v1/Chassis/1/Sensors/GPU1_Temp Pointer:/Thresholds/UpperFatal/Reading Controller:bmc Rule:stated Source:q:gpu1.temp0.upper-fatal Surface: Form:as-captured Transform: At: Held: Kind:gauge Apart:false}
+row {Path:/redfish/v1/Chassis/1/Sensors/GPU2_Power Pointer:/Reading Controller:bmc Rule:stated Source:q:gpu2.power Surface:sensor-reading Form:surface Transform: At: Held: Kind:gauge Apart:false}
+row {Path:/redfish/v1/Chassis/1/Sensors/GPU2_Power Pointer:/Status/State Controller:bmc Rule:schema-state Source:q:/redfish/v1/Chassis/1/Sensors/GPU2_Power#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Chassis/1/Sensors/GPU2_Temp Pointer:/Reading Controller:bmc Rule:stated Source:q:gpu2.temp0 Surface:sensor-reading Form:surface Transform: At: Held: Kind:gauge Apart:false}
+row {Path:/redfish/v1/Chassis/1/Sensors/GPU2_Temp Pointer:/Status/Health Controller:bmc Rule:stated Source:l:gpu2.temp0 Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Chassis/1/Sensors/GPU2_Temp Pointer:/Status/State Controller:bmc Rule:schema-state Source:q:/redfish/v1/Chassis/1/Sensors/GPU2_Temp#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Chassis/1/Sensors/GPU2_Temp Pointer:/Thresholds/UpperCritical/Reading Controller:bmc Rule:stated Source:q:gpu2.temp0.upper-critical Surface: Form:as-captured Transform: At: Held: Kind:gauge Apart:false}
+row {Path:/redfish/v1/Chassis/1/Sensors/GPU2_Temp Pointer:/Thresholds/UpperFatal/Reading Controller:bmc Rule:stated Source:q:gpu2.temp0.upper-fatal Surface: Form:as-captured Transform: At: Held: Kind:gauge Apart:false}
+row {Path:/redfish/v1/Systems Pointer:/Members/0 Controller:bmc Rule:membership Source:q:/redfish/v1/Systems/1#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems/1 Pointer:/PowerState Controller:bmc Rule:stated Source:host.power Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems/1 Pointer:/Status/Health Controller:bmc Rule:stated Source:host.health Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems/1 Pointer:/Status/HealthRollup Controller:bmc Rule:stated Source:host.health-rollup Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems/1 Pointer:/Status/State Controller:bmc Rule:schema-state Source:q:/redfish/v1/Systems/1#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems/1/Processors Pointer:/Members/0 Controller:bmc Rule:membership Source:q:/redfish/v1/Systems/1/Processors/GPU1#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems/1/Processors Pointer:/Members/1 Controller:bmc Rule:membership Source:q:/redfish/v1/Systems/1/Processors/GPU2#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems/1/Processors/GPU1 Pointer:/Status/Health Controller:bmc Rule:stated Source:gpu1.health Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems/1/Processors/GPU1 Pointer:/Status/State Controller:bmc Rule:schema-state Source:q:/redfish/v1/Systems/1/Processors/GPU1#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems/1/Processors/GPU2 Pointer:/Status/Health Controller:bmc Rule:stated Source:gpu2.health Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems/1/Processors/GPU2 Pointer:/Status/State Controller:bmc Rule:schema-state Source:q:/redfish/v1/Systems/1/Processors/GPU2#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+value gpu1.health = "ok"
+value gpu2.health = "ok"
+value host.health = "ok"
+value host.health-rollup = "ok"
+value host.power = "on"
+value q:/redfish/v1/Chassis/1/Sensors/GPU1_Power#/Status/State = "Enabled"
+value q:/redfish/v1/Chassis/1/Sensors/GPU1_Temp#/Status/State = "Enabled"
+value q:/redfish/v1/Chassis/1/Sensors/GPU2_Power#/Status/State = "Enabled"
+value q:/redfish/v1/Chassis/1/Sensors/GPU2_Temp#/Status/State = "Enabled"
+value q:/redfish/v1/Systems/1#/Status/State = "Enabled"
+value q:/redfish/v1/Systems/1/Processors/GPU1#/Status/State = "Enabled"
+value q:/redfish/v1/Systems/1/Processors/GPU2#/Status/State = "Enabled"
+value q:gpu1.power = "700"
+value q:gpu1.temp0 = "60.5"
+value q:gpu1.temp0.upper-critical = "90"
+value q:gpu1.temp0.upper-fatal = "105"
+value q:gpu2.power = "700"
+value q:gpu2.temp0 = "61.0"
+value q:gpu2.temp0.upper-critical = "90"
+value q:gpu2.temp0.upper-fatal = "105"
+system /redfish/v1/Systems/1 = host
+host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete NoBoot: OS:honours Shutdown:1s Delay:0s SettingsPart: SettingsFirmware: KeepSettings:false Failures:[] FailureEmpties:false}
+default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
+default "host OS response" = "honours after 1s" from provisional
+default "host power delay" = "2s" from provisional
+default "controller boot" = "30s" from provisional
+== liquid-tray b1 on []
+row {Path:/redfish/v1/Chassis/1/Sensors Pointer:/Members/0 Controller:bmc Rule:membership Source:q:/redfish/v1/Chassis/1/Sensors/GPU1_Temp#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Chassis/1/Sensors Pointer:/Members/1 Controller:bmc Rule:membership Source:q:/redfish/v1/Chassis/1/Sensors/Return#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Chassis/1/Sensors Pointer:/Members/2 Controller:bmc Rule:membership Source:q:/redfish/v1/Chassis/1/Sensors/Total_Power#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Chassis/1/Sensors/GPU1_Temp Pointer:/Reading Controller:bmc Rule:stated Source:q:gpu1.temp0 Surface:sensor-reading Form:surface Transform: At: Held: Kind:gauge Apart:false}
+row {Path:/redfish/v1/Chassis/1/Sensors/GPU1_Temp Pointer:/Status/Health Controller:bmc Rule:stated Source:l:gpu1.temp0 Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Chassis/1/Sensors/GPU1_Temp Pointer:/Status/State Controller:bmc Rule:schema-state Source:q:/redfish/v1/Chassis/1/Sensors/GPU1_Temp#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Chassis/1/Sensors/GPU1_Temp Pointer:/Thresholds/UpperCritical/Reading Controller:bmc Rule:stated Source:q:gpu1.temp0.upper-critical Surface: Form:as-captured Transform: At: Held: Kind:gauge Apart:false}
+row {Path:/redfish/v1/Chassis/1/Sensors/Return Pointer:/Reading Controller:bmc Rule:stated Source:q:host.return Surface:sensor-reading Form:surface Transform: At: Held: Kind:gauge Apart:false}
+row {Path:/redfish/v1/Chassis/1/Sensors/Return Pointer:/Status/State Controller:bmc Rule:schema-state Source:q:/redfish/v1/Chassis/1/Sensors/Return#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Chassis/1/Sensors/Total_Power Pointer:/Reading Controller:bmc Rule:stated Source:q:host.draw Surface:sensor-reading Form:surface Transform: At: Held: Kind:gauge Apart:false}
+row {Path:/redfish/v1/Chassis/1/Sensors/Total_Power Pointer:/Status/State Controller:bmc Rule:schema-state Source:q:/redfish/v1/Chassis/1/Sensors/Total_Power#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems Pointer:/Members/0 Controller:bmc Rule:membership Source:q:/redfish/v1/Systems/1#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems/1 Pointer:/PowerState Controller:bmc Rule:stated Source:host.power Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems/1 Pointer:/Status/State Controller:bmc Rule:schema-state Source:q:/redfish/v1/Systems/1#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems/1/Processors Pointer:/Members/0 Controller:bmc Rule:membership Source:q:/redfish/v1/Systems/1/Processors/GPU1#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems/1/Processors/GPU1 Pointer:/Status/Health Controller:bmc Rule:stated Source:gpu1.health Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+row {Path:/redfish/v1/Systems/1/Processors/GPU1 Pointer:/Status/State Controller:bmc Rule:schema-state Source:q:/redfish/v1/Systems/1/Processors/GPU1#/Status/State Surface: Form:as-captured Transform: At: Held: Kind:enum Apart:false}
+value gpu1.health = "ok"
+value host.power = "on"
+value q:/redfish/v1/Chassis/1/Sensors/GPU1_Temp#/Status/State = "Enabled"
+value q:/redfish/v1/Chassis/1/Sensors/Return#/Status/State = "Enabled"
+value q:/redfish/v1/Chassis/1/Sensors/Total_Power#/Status/State = "Enabled"
+value q:/redfish/v1/Systems/1#/Status/State = "Enabled"
+value q:/redfish/v1/Systems/1/Processors/GPU1#/Status/State = "Enabled"
+value q:gpu1.temp0 = "37.8"
+value q:gpu1.temp0.upper-critical = "70"
+value q:host.draw = "690.0"
+value q:host.return = "36.3"
+system /redfish/v1/Systems/1 = host
 host host = {Post:[{State:PrimaryProcessorInitializationStarted For:1s} {State:MemoryInitializationStarted For:1s} {State:SystemHardwareInitializationComplete For:0s}] Complete:SystemHardwareInitializationComplete NoBoot: OS:honours Shutdown:1s Delay:0s SettingsPart: SettingsFirmware: KeepSettings:false Failures:[] FailureEmpties:false}
 default "host POST sequence" = "PrimaryProcessorInitializationStarted, MemoryInitializationStarted, boot complete, 1s each" from provisional
 default "host OS response" = "honours after 1s" from provisional

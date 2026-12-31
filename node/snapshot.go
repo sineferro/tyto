@@ -118,8 +118,8 @@ func (n *Node) restore(b []byte) error {
 		}
 		return err
 	}
-	open := l.door.close(func() { n.turn.draining(true) })
-	n.turn.draining(false)
+	open := l.door.close(n.turn.draining)
+	n.turn.drained()
 	defer open(false)
 	changed, err := func() (bool, error) {
 		n.opmu.Lock()

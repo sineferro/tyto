@@ -65,6 +65,8 @@ type Config struct {
 	blueprint func() (*blueprint.Blueprint, error)
 	// GraphQL has the operator API of a modelled node answer questions about its machine.
 	GraphQL bool
+	// AlarmsOff starts the machine of a modelled node with every alarm of its platform turned off.
+	AlarmsOff bool
 	// Undelayed answers a query at once where the family answers it after a delay: compare holds the node's time still,
 	// on which the delay would never pass.
 	Undelayed bool

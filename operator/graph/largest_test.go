@@ -14,7 +14,8 @@ import (
 )
 
 // largest is a machine larger than any platform so far: 3000 keys, 5000 places of Redfish, 500 sensors of IPMI, and
-// 400 PCI functions, and 2000 numbers of its hardware.
+// 400 PCI functions, 2000 numbers of its hardware, 256 alarms that wait for 40 keys each, with 2000 entries that tell of them,
+// and 200 limits.
 func largest() Machine {
 	m := all()
 	s := operator.Structure{Computers: m.Structure.Computers, Controllers: m.Structure.Controllers}
@@ -69,6 +70,41 @@ func largest() Machine {
 			Places: []operator.NumberPlace{{Path: at, Pointer: "/SerialNumber", Name: "serial"}}})
 	}
 	m.Numbers = func() []operator.MachineNumber { return numbers }
+	const limits = 200
+	alarms := make([]bodies.Alarm, 256)
+	for i := range alarms {
+		alarms[i] = bodies.Alarm{Name: fmt.Sprintf("alarm-%03d", i), Of: "platform", AlarmRule: bodies.AlarmRule{
+			When: bodies.AlarmCause{Past: "part{i}.temperature0.upper-critical"}, Log: []bodies.AlarmLog{{In: "sel"}}}}
+	}
+	for i := range limits {
+		name := s.Signals[i].Signal + ".upper-critical"
+		alarms = append(alarms, bodies.Alarm{Name: name, Of: "sensor", Limit: &bodies.AlarmLimit{Number: "90"},
+			AlarmRule: bodies.AlarmRule{When: bodies.AlarmCause{Past: name}}})
+	}
+	parts := make([]bodies.AlarmPart, 40)
+	for i := range parts {
+		of := fmt.Sprintf("part%03d", i)
+		parts[i] = bodies.AlarmPart{Key: "l:" + of + ".temperature0.upper-critical", Owner: of, Stands: i%2 == 0, Since: &m.Now,
+			Value: text("95.5")}
+	}
+	var log []operator.AlarmEntry
+	for i := range 2000 {
+		log = append(log, operator.AlarmEntry{Controller: "bmc", Path: fmt.Sprintf("/redfish/v1/Systems/1/LogServices/SEL/%d", i),
+			Alarm: alarms[i%256].Name, Key: parts[i%40].Key, At: m.Now, Severity: "Critical", Message: text("It is too hot.")})
+	}
+	m.Alarms = func() []bodies.Alarm { return alarms }
+	m.AlarmWorsens = func(int, string) string { return "" }
+	m.AlarmParts = func(alarm int) []bodies.AlarmPart {
+		if x := alarm - 256; x >= 0 {
+			return []bodies.AlarmPart{{Key: "l:" + alarms[alarm].Name, Owner: s.Signals[x].Owner, Stands: true, Since: &m.Now,
+				Value: text("95.5")}}
+		}
+		return parts
+	}
+	m.AlarmSets = func(int, string) []operator.AlarmPlace {
+		return []operator.AlarmPlace{{Path: "/redfish/v1/Chassis/1", Pointer: "/Oem/Synthetic/Hot", To: "true"}}
+	}
+	m.AlarmLog = func() []operator.AlarmEntry { return log }
 	return m
 }
 
@@ -92,6 +128,9 @@ var dearest = map[string]string{
 		"parent {__typename} firmware} links {component {component} width} power {source feeds {component}} " +
 		"signals {signal kind} state {key value validity} functions {address id component {component}} " +
 		"redfish {path pointer key} ipmi {sensor name key}}}",
+	"every alarm": "{machine {alarms {name past logs stands parts(standing: true) {key since value redfish {path} " +
+		"log {path at message}}}}}",
+	"alarms by part": "{machine {components {alarms {key stands value}}}}",
 	"round by round": "{machine {redfish {...T owner {...U} state {...V redfish {...T}}}}} fragment T on RedfishPlace {" +
 		"key} fragment V on StateValue {" + copies(6, "__typename") + "} fragment U on Component {" +
 		copies(5, "__typename") + "}",
@@ -111,8 +150,11 @@ func TestTheLargestMachineCanBeAsked(t *testing.T) {
 		}
 	}
 	for name, question := range map[string]string{
-		"more keys than may be visited": "{machine {" + copies(11, "state {validity}") + "}}",
-		"long texts by more names":      "{machine {redfish {" + copies(6, "path") + "}}}",
+		"more keys than may be visited":     "{machine {" + copies(11, "state {validity}") + "}}",
+		"the parts of alarms by more names": "{machine {alarms {" + copies(3, "parts {stands}") + "}}}",
+		"alarms by every part and signal": "{machine {components {alarms {stands}} signals {alarms {stands}} " +
+			"computers {alarms {stands}} again: components {alarms {stands}}}}",
+		"long texts by more names": "{machine {redfish {" + copies(6, "path") + "}}}",
 		"names of types by more names": strings.Replace(dearest["names of types"], "Place {",
 			"Place {a: __typename b: __typename ", 1),
 	} {

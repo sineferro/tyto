@@ -16,13 +16,16 @@ random() { od -An -v -tx1 -N "$1" /dev/urandom | tr -d ' \n'; }
 
 files() {
 	local flag secret token dir
-	# A secret often ends with a newline, which read leaves out.
-	read -r secret <<<"$PASSWORD"
+	# A secret often ends with a newline, which $() leaves out.
+	secret=$(printf %s "$PASSWORD")
+	# A line of the accounts and a command to the runner, as the mask below, end where it would break.
+	[[ $secret != *[$'\r\n']* ]] || fail 'password: it has a line break'
 	secret=${secret:-$(random 8)}
 	token=$(random 24)
 	echo "::add-mask::${secret//%/%25}"
 	echo "::add-mask::$token"
 
+	[[ $LOGIN != *:* ]] || fail "username: it has a colon, which ends the name in a file of accounts"
 	[[ $REDFISH_PORT =~ ^[0-9]{1,5}$ ]] || fail "redfish-port: '$REDFISH_PORT' is no port"
 	[[ $IPMI_PORT =~ ^[0-9]{1,5}$ ]] || fail "ipmi-port: '$IPMI_PORT' is no port"
 	while read -r flag; do

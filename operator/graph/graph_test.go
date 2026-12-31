@@ -82,6 +82,40 @@ func all() Machine {
 				{Name: "serial", Owner: "node", OwnerKind: "machine", Value: "N/A", Baseline: text(""),
 					Keys: []string{"q:/redfish/v1/Chassis/2#/SerialNumber"}}}
 		},
+		Alarms: func() []bodies.Alarm {
+			return []bodies.Alarm{
+				{Name: "hot", AlarmRule: bodies.AlarmRule{When: bodies.AlarmCause{Past: "card{i}.temp0.{limit*}"}, For: "30s",
+					Health: &bodies.AlarmHealth{Of: "card{i}", Is: "critical"}, Log: []bodies.AlarmLog{{In: "sel"}, {In: "own"}}},
+					Of: "platform", Changed: true},
+				{Name: "out", AlarmRule: bodies.AlarmRule{When: bodies.AlarmCause{Key: "{c*}.power", Is: "off"},
+					Enabled: new(false)}, Of: "operator"}}
+		},
+		AlarmParts: func(alarm int) []bodies.AlarmPart {
+			at := time.Date(2026, 3, 4, 11, 0, 0, 5e8, time.UTC)
+			return [][]bodies.AlarmPart{
+				{{Key: "l:card1.temp0.upper-critical", Owner: "card1", Stands: true, Since: &at, Value: text("95")},
+					{Key: "l:card1.temp0.upper-fatal", Owner: "card1", Due: &at}},
+				{{Key: "host.power", Owner: "host"}, {Key: "node.power", Owner: "node"}}}[alarm]
+		},
+		AlarmWorsens: func(alarm int, key string) string {
+			return map[string]string{"l:card1.temp0.upper-critical": "card1", "l:card1.temp0.upper-fatal": "host"}[key]
+		},
+		AlarmSets: func(alarm int, key string) []operator.AlarmPlace {
+			if alarm != 0 {
+				return nil
+			}
+			return []operator.AlarmPlace{{Path: "/redfish/v1/Chassis/1", Pointer: "/Hot", To: "true"},
+				{Path: "/redfish/v1/Chassis/1", Pointer: "/By", To: `"` + key + `"`}}
+		},
+		AlarmLog: func() []operator.AlarmEntry {
+			entry := func(id, alarm, key string, says *string) operator.AlarmEntry {
+				return operator.AlarmEntry{Controller: "bmc", Path: "/log/" + id, Alarm: alarm, Key: key,
+					At: time.Date(2026, 3, 4, 13, 0, 0, 0, time.UTC), Severity: "Critical", Message: says}
+			}
+			return []operator.AlarmEntry{entry("1", "hot", "l:card1.temp0.upper-critical", text("hot")),
+				entry("2", "gone", "host.power", text("of an alarm that is there no more")),
+				entry("3", "out", "host.power", nil), entry("4", "hot", "l:card1.temp0.upper-critical", text("hotter"))}
+		},
 		Presentation: func() operator.MachinePresentation {
 			return operator.MachinePresentation{
 				PCI: []operator.PCILayout{
@@ -135,14 +169,16 @@ var called = map[string]string{"Computer": "computer", "Component": "component",
 	"Choice": "choice component {component}", "Link": "component {component}", "Source": "source", "Signal": "signal",
 	"PCIFunction": "address computer {computer}", "StateValue": "key", "RedfishPlace": "path pointer key",
 	"IPMISensor": "sensor lun key", "Machine": "structureDigest", "HardwareNumber": "name value keys",
-	"NumberPlace": "path pointer number {keys}"}
+	"NumberPlace": "path pointer number {keys}", "Alarm": "name", "AlarmPart": "key alarm {name}",
+	"AlarmPlace": "path pointer part {key}", "AlarmEntry": "path"}
 
 var there = map[string]string{"Computer": "computers", "Component": "components", "Controller": "controllers",
 	"Choice": "components {choices", "Link": "links", "Source": "power", "Signal": "signals", "PCIFunction": "functions",
 	"StateValue": "state", "RedfishPlace": "redfish", "IPMISensor": "ipmi", "HardwareNumber": "numbers",
-	"NumberPlace": "numbers {places"}
+	"NumberPlace": "numbers {places", "Alarm": "alarms", "AlarmPart": "alarms {parts", "AlarmPlace": "alarms {parts {redfish",
+	"AlarmEntry": "alarms {parts {log"}
 
-// back has for each field that leads to another part the one that leads back.
+// back has for each field that leads to another part the one that leads back, or the two that do together.
 var back = [][2]string{
 	{"Computer.controllers", "Controller.computer"}, {"Computer.children", "Component.parent"},
 	{"Computer.signals", "Signal.owner"}, {"Computer.functions", "PCIFunction.computer"},
@@ -159,6 +195,9 @@ var back = [][2]string{
 	{"Signal.state", "StateValue.signal"}, {"Signal.redfish", "RedfishPlace.signal"}, {"Signal.ipmi", "IPMISensor.signal"},
 	{"PCIFunction.behind", "PCIFunction.parent"},
 	{"StateValue.redfish", "RedfishPlace.state"}, {"StateValue.ipmi", "IPMISensor.state"},
+	{"Component.alarms", "AlarmPart.owner or AlarmPart.worsens"}, {"Computer.alarms", "AlarmPart.owner or AlarmPart.worsens"},
+	{"Signal.alarms", "AlarmPart.signal"},
+	{"Alarm.parts", "AlarmPart.alarm"}, {"AlarmPart.redfish", "AlarmPlace.part"}, {"AlarmPart.log", "AlarmEntry.part"},
 }
 
 // edges is every pair that a field joins, each part by its type and what it is called.
@@ -214,13 +253,16 @@ func TestEveryEdgeLeadsBack(t *testing.T) {
 			from = append(from, e[0]+" > "+e[1])
 		}
 		var to []string
-		for _, e := range edges(t, pair[1]) {
-			if strings.Contains(e[1], "__typename:"+of+" ") || strings.Contains(e[1], "__typename:"+of+"]") {
-				to = append(to, e[1]+" > "+e[0])
+		for field := range strings.SplitSeq(pair[1], " or ") {
+			for _, e := range edges(t, field) {
+				if strings.Contains(e[1], "__typename:"+of+" ") || strings.Contains(e[1], "__typename:"+of+"]") {
+					to = append(to, e[1]+" > "+e[0])
+				}
 			}
 		}
 		slices.Sort(from)
 		slices.Sort(to)
+		to = slices.Compact(to) // each once, also where both lead back
 		if len(from) == 0 || !slices.Equal(from, to) {
 			t.Errorf("%s leads to\n%s\nand %s from\n%s", pair[0], strings.Join(from, "\n"), pair[1], strings.Join(to, "\n"))
 		}
@@ -239,7 +281,9 @@ func TestEveryFieldThatLeadsOnIsTried(t *testing.T) {
 		}
 		for _, f := range object.Fields {
 			field := name + "." + f.Name
-			if !scalar(leads(f)) && !slices.ContainsFunc(back, func(p [2]string) bool { return slices.Contains(p[:], field) }) {
+			if !scalar(leads(f)) && !slices.ContainsFunc(back, func(p [2]string) bool {
+				return p[0] == field || slices.Contains(strings.Split(p[1], " or "), field)
+			}) {
 				t.Errorf("nothing leads back from %s", field)
 			}
 		}
@@ -310,7 +354,32 @@ func TestTheFieldsAreThoseOfTheRows(t *testing.T) {
 			{"replaced": true, "controllers": []}, {"replaced": false, "controllers": [{"controller": "bmc"}]},
 			{"replaced": false, "controllers": []}, {"replaced": false, "controllers": []}]}`,
 		`controllers {component {component}}`: `{"controllers": [{"component": {"component": "chip1"}}, {"component": null}]}`,
+		`alarms {name enabled of changed past key is for health worsens logs stands}`: `{"alarms": [
+			{"name": "hot", "enabled": true, "of": "platform", "changed": true, "past": "card{i}.temp0.{limit*}", "key": null,
+				"is": null, "for": "30s", "health": "critical", "worsens": "card{i}", "logs": ["sel", "own"], "stands": true},
+			{"name": "out", "enabled": false, "of": "operator", "changed": false, "past": null, "key": "{c*}.power",
+				"is": "off", "for": null, "health": null, "worsens": null, "logs": [], "stands": false}]}`,
+		`alarm(name: "hot") {parts {key stands since value due redfish {path pointer value}
+			log {controller path at severity message}}} none: alarm(name: "x") {name}`: `{"none": null, "alarm": {"parts": [
+			{"key": "l:card1.temp0.upper-critical", "stands": true, "since": "2026-03-04T11:00:00.5Z", "value": "95", "due": null,
+				"redfish": [{"path": "/redfish/v1/Chassis/1", "pointer": "/Hot", "value": "true"}, {"path":
+					"/redfish/v1/Chassis/1", "pointer": "/By", "value": "\"l:card1.temp0.upper-critical\""}],
+				"log": [{"controller": "bmc", "path": "/log/1", "at": "2026-03-04T13:00:00Z", "severity": "Critical",
+					"message": "hot"}, {"controller": "bmc", "path": "/log/4", "at": "2026-03-04T13:00:00Z",
+					"severity": "Critical", "message": "hotter"}]},
+			{"key": "l:card1.temp0.upper-fatal", "stands": false, "since": null, "value": null, "due": "2026-03-04T11:00:00.5Z",
+				"redfish": [{"path": "/redfish/v1/Chassis/1", "pointer": "/Hot", "value": "true"}, {"path":
+					"/redfish/v1/Chassis/1", "pointer": "/By", "value": "\"l:card1.temp0.upper-fatal\""}], "log": []}]}}`,
+		`alarm(name: "out") {parts {owner {__typename} signal {signal} log {path message}}}`: `{"alarm": {"parts": [
+			{"owner": {"__typename": "Computer"}, "signal": null, "log": [{"path": "/log/3", "message": null}]},
+			{"owner": {"__typename": "Machine"}, "signal": null, "log": []}]}}`,
 		// What is asked for by a kind, a path or keys.
+		`alarms(standing: true) {name} not: alarms(standing: false) {name parts(standing: true) {key}}`: `{
+			"alarms": [{"name": "hot"}], "not": [{"name": "out", "parts": []}]}`,
+		`component(name: "card1") {alarms(standing: true) {key}} computer(name: "host") {alarms(standing: true) {key}}
+			signal(name: "card1.temp0") {alarms(standing: false) {key}}`: `{"component": {"alarms": [
+			{"key": "l:card1.temp0.upper-critical"}]}, "computer": {"alarms": []},
+			"signal": {"alarms": [{"key": "l:card1.temp0.upper-fatal"}]}}`,
 		`numbers(changed: true) {value} same: numbers(changed: false) {value}`: `{"numbers": [{"value": "02:01"}, {"value": "S2"},
 			{"value": "N/A"}], "same": [{"value": "P"}, {"value": "u"}]}`,
 		`number(key: "q:/redfish/v1/Managers/1#/PermanentMACAddress") {value state {key}}
@@ -493,6 +562,15 @@ func TestVisitsAreCounted(t *testing.T) {
 		{"the numbers that changed", `{machine {numbers(changed: true) {name}}}`, 1 + 5},
 		{"what a number leads to", `{machine {number(key: "q:card1.serial") {keys places {number {name}} owner {__typename}}}}`,
 			2 + 1 + 1 + 1 + 1},
+		{"every alarm", `{machine {alarms {name of}}}`, 1 + 2},
+		{"whether each stands", `{machine {alarms {stands}}}`, 1 + 2 + 4},
+		{"those that stand", `{machine {alarms(standing: true) {name}}}`, 1 + 2 + 4},
+		{"an alarm's parts, and what they leave out", `{machine {alarm(name: "hot") {logs parts(standing: true) {key}}}}`,
+			2 + 2 + 2},
+		{"the alarms of a part, looked for among all", card(`alarms(standing: true) {key}`), 2 + 2 + 4 + 2},
+		{"those of others beside it", `{machine {signals {alarms {key}} computers {alarms {key}}}}`, 1 + 3 + 6 + 2 + 2 + 2},
+		{"what a part of an alarm leads to", `{machine {alarm(name: "hot") {parts(standing: true) {alarm {name} owner {__typename}
+			signal {kind} redfish {part {key}} log {part {key}}}}}}`, 2 + 2 + 1 + 1 + 1 + 4 + 4},
 		{"where a key is shown", `{machine {state(keys: ["host.power"]) {redfish {key} ipmi {key}}}}`, 1 + 1 + 1 + 1},
 		{"what is shown", `{machine {ipmi {controller {controller} state {key} signal {kind}}}}`, 1 + 3 + 3 + 3 + 1},
 		{"as many names as are free", `{machine {state {` + numbered(15, "a%d:key ") + `}}}`, 12},
@@ -518,7 +596,7 @@ func TestVisitsAreCounted(t *testing.T) {
 
 // The presentation and the digests are made for a question that asks for them, once, and nothing is kept of any question.
 func TestOnlyWhatIsAskedForIsMade(t *testing.T) {
-	made, digested, numbered := 0, 0, 0
+	made, digested, numbered, alarmed := 0, 0, 0, 0
 	var parts weak.Pointer[operator.StructureComponent]
 	var places weak.Pointer[operator.RedfishPlace]
 	of := func() Machine {
@@ -533,24 +611,32 @@ func TestOnlyWhatIsAskedForIsMade(t *testing.T) {
 		m.Digests = func() (string, string) { digested++; return "ab", "cd" }
 		has := m.Numbers
 		m.Numbers = func() []operator.MachineNumber { numbered++; return has() }
+		alarms, sets, log := m.AlarmParts, m.AlarmSets, m.AlarmLog
+		m.AlarmParts = func(i int) []bodies.AlarmPart { alarmed++; return alarms(i) }
+		m.AlarmSets = func(i int, key string) []operator.AlarmPlace { alarmed += 10; return sets(i, key) }
+		m.AlarmLog = func() []operator.AlarmEntry { alarmed += 100; return log() }
 		parts = weak.Make(&m.Structure.Components[0])
 		return m
 	}
 	for _, c := range []struct {
-		question                        string
-		presented, digesting, numbering int
+		question                                  string
+		presented, digesting, numbering, alarming int
 	}{
 		{`{machine {components {` + everything("Component", 1) + ` board {kind} fedBy {source}}
-			state {key owner {__typename}}}}`, 0, 0, 0},
-		{`{machine {structureDigest}}`, 0, 1, 0},
-		{`{machine {functions {id} redfish {key} ipmi {key} state {redfish {key}}}}`, 1, 0, 0},
-		{`{machine {numbers {value owner {__typename}} state {number {value}}}}`, 0, 0, 1},
+			state {key owner {__typename}} alarms {name}}}`, 0, 0, 0, 0},
+		{`{machine {structureDigest}}`, 0, 1, 0, 0},
+		{`{machine {functions {id} redfish {key} ipmi {key} state {redfish {key}}}}`, 1, 0, 0, 0},
+		{`{machine {numbers {value owner {__typename}} state {number {value}}}}`, 0, 0, 1, 0},
+		{`{machine {alarm(name: "hot") {stands parts {key}}}}`, 0, 0, 0, 1},
+		{`{machine {alarm(name: "hot") {stands parts(standing: true) {redfish {path} log {path}}}}}`, 0, 0, 0, 111},
+		{`{machine {components {alarms {key}} signals {alarms {log {path}}}}}`, 0, 0, 0, 102},
 	} {
-		made, digested, numbered = 0, 0, 0
+		made, digested, numbered, alarmed = 0, 0, 0, 0
 		ask(t, of(), c.question)
-		if made != c.presented || digested != c.digesting || numbered != c.numbering {
-			t.Errorf("%s makes %d presentations, %d digests and %d lists of numbers, want %d, %d and %d", c.question, made,
-				digested, numbered, c.presented, c.digesting, c.numbering)
+		if made != c.presented || digested != c.digesting || numbered != c.numbering ||
+			alarmed != c.alarming {
+			t.Errorf("%s makes %d presentations, %d digests and %d lists of numbers, want %d, %d and %d; of the alarms "+
+				"%d, want %d", c.question, made, digested, numbered, c.presented, c.digesting, c.numbering, alarmed, c.alarming)
 		}
 		runtime.GC()
 		if parts.Value() != nil || places.Value() != nil {

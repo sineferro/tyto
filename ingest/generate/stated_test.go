@@ -96,6 +96,23 @@ func TestStatedWords(t *testing.T) {
 			}
 		}
 	})
+	t.Run("a row of the health that the limits of a signal give is bound to them, in its own words, and gives no key a value",
+		func(t *testing.T) {
+			const sensor = "/redfish/v1/Chassis/1/Sensors/GPU1"
+			row := stated(sensor+"#/Status/Health", "l:gpu1.temp0")
+			row.Words = map[string]string{"critical": "Failing"}
+			b, err := generate.Generate(resources(map[string]string{sensor: `{"Status":{"Health":"OK"}}`}, nil),
+				[]platform.StatedRow{row}, nums)
+			if err != nil || len(b.State) != 0 {
+				t.Fatalf("Generate = %v, %v; want no state", b.State, err)
+			}
+			at := b.Bounds(profile.Profile{})[sensor]
+			want := map[string]string{"ok": "OK", "warning": "Warning", "critical": "Failing"}
+			if len(at) != 1 || at[0].LimitsOf != "gpu1.temp0" || at[0].Key != "" || at[0].Kind != controller.Text ||
+				!maps.Equal(at[0].Words, want) {
+				t.Errorf("it is bound as %+v, want the limits of gpu1.temp0 as text in the words %v", at, want)
+			}
+		})
 	t.Run("a node of its own identity reads its own bodies by the row's words", func(t *testing.T) {
 		const sys = "/redfish/v1/Systems/1"
 		pl := hosted(nil, 0)
@@ -115,7 +132,7 @@ func TestStatedWords(t *testing.T) {
 		}
 	})
 	t.Run("a setting named from two holes is refused as a quantity apart from its places", func(t *testing.T) {
-		_, err := generate.Generate(rs, []platform.StatedRow{stated(thermal+"#/Temperatures/{a}/{b}", "a.setting.{a}")}, nums)
+		_, err := generate.Generate(rs, []platform.StatedRow{stated(thermal+"#/Temperatures/{a}/{b*}", "a.setting.{a}")}, nums)
 		if !errors.Is(err, quantity.ErrQuantity) {
 			t.Errorf("%v, want %v", err, quantity.ErrQuantity)
 		}
@@ -127,10 +144,12 @@ func TestStatedWords(t *testing.T) {
 func overrideHolds(t *testing.T, rs []quantity.Resource) {
 	t.Helper()
 	plain, err := generate.Generate(rs, nil, nums)
-	if err != nil || len(plain.Rows) == 0 {
+	// The place of a member is the member whole, which no row can state.
+	first := slices.IndexFunc(plain.Rows, func(r quantity.Row) bool { return r.Rule != quantity.MemberRule })
+	if err != nil || first < 0 {
 		t.Fatalf("%d rows: %v", len(plain.Rows), err)
 	}
-	inferred := plain.Rows[0]
+	inferred := plain.Rows[first]
 	unbound := inferred.Path + "#/@odata.type"
 	b, err := generate.Generate(rs, []platform.StatedRow{
 		{At: inferred.Place(), Stated: true, Source: "q:stated.one", Transform: "floor", Form: "int-string"},
@@ -158,8 +177,8 @@ func overrideHolds(t *testing.T, rs []quantity.Resource) {
 		t.Errorf("%d rows, want %d: the generated ones with one in place of the other, and one more", len(b.Rows),
 			len(plain.Rows)+1)
 	}
-	for _, r := range plain.Rows[1:] {
-		if at[r.Place()] != r {
+	for i, r := range plain.Rows {
+		if i != first && at[r.Place()] != r {
 			t.Errorf("%s: %+v, want the generated %+v", r.Place(), at[r.Place()], r)
 		}
 	}

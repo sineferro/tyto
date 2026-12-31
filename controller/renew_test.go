@@ -31,16 +31,17 @@ var fieldsOf = []struct {
 	goes, stays string
 }{
 	{Sim{}, "table updates carried ipmi clock reports apart locked downUntil store served book presented",
-		"src captured errs m route relays reads binding tagSeed lives checks sessions uploads crashed priv accts roles pins " +
-			"first pinWrites shows running ntpAt writer writeRules wmu holding cycling cycle acCycle asOwn boot id own part " +
-			"out rebooted guard clk unmod unlisted made"},
-	{IPMI{}, "users channel serial sensors lan chassis boot params", "log devices oem revision"},
+		"src captured errs m route relays reads binding tagSeed lives checks sessions uploads crashed priv accts acctTags " +
+			"roles pins first pinWrites shows running ntpAt writer writeRules wmu holding cycling cycle acCycle asOwn boot id " +
+			"own part out rebooted guard clk unmod unlisted made"},
+	{IPMI{}, "users channel serial sensors lan chassis boot params", "log devices oem revision elsewhere"},
 	{table{}, "accounts nextID live byKey", "seed captured kept unknown rules ipmi levels unauthorized now mu override made " +
 		"lost log logBytes dropped arrivals"},
 	{chassis{}, "until held lit lostAC byIPMI", "Chassis stores"},
 	{bootOptions{}, "held resets more aside count timer", "system"},
 	{lanParameters{}, "levels setting resets", "list locks tells suites"},
-	{logbook{}, "seq logs sent restoring booting", "m clk clock mu rtc stop held crashed unlit out absent until asked event"},
+	{logbook{}, "seq logs sent restoring booting seen",
+		"m clk clock mu rtc stop ctx held crashed unlit out absent until asked event"},
 	{grown{}, "kept added next history", "EventLog head shell dated captured whole restated first sel"},
 	{sender{}, "captured gone subs streams", "svc clk guard shell listed renewed client ctx nextSub nextID"},
 	{update.Runner{}, "flying flights claimed claimedIn tasks asked waits stops", "c cfg crashed mu epoch nextStop"},
@@ -120,7 +121,8 @@ func use(t *testing.T, s *Sim, m *machinetest.Machine, clk *clock.Driven) {
 	s.clock.now.Store(&reading{ahead: time.Hour, dated: []Dating{{Key: "k", At: clk.Now(), Shown: clk.Now()}}})
 	s.ipmi.channel.change(0, func(_, kept *ipmitable.ChannelAccess) bool { kept.Mode = ipmitable.ModeDisabled; return true })
 	s.ipmi.serial.set = true
-	s.ipmi.sensors = &sensors{m: m, list: []sensor{{Sensor: Sensor{IDs: []ipmi.SensorID{{Number: 1}}}, status: 1}}}
+	one := converted{Sensor: Sensor{IDs: []ipmi.SensorID{{Number: 1}}}}
+	s.ipmi.sensors = &sensors{m: m, list: []sensor{{converted: one, status: 1}}}
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
 	s.locked = true
@@ -225,11 +227,11 @@ func TestDurableRenewed(t *testing.T) {
 func TestPartOut(t *testing.T) {
 	s, m, clk := usable(t)
 	absent := statekey.Faulted("bmc", statekey.FaultAbsent)
-	s.book.logs[0].Model.Entries["heated"] = platform.LogEntry{EntryType: "Oem", Severity: "OK",
-		On: []platform.LogTrigger{{Key: string(statekey.Quantity("heat"))}}}
+	model := platform.LogModel{Entries: map[string]platform.LogEntry{"heated": {EntryType: "Oem", Severity: "OK"}}}
+	s.book.seen = seenIn("log", model)
 	heats := func(text string) {
 		m.Publish(machine.Command{}, machine.Change{Key: statekey.Quantity("heat"),
-			Value: machine.Value{Text: text, Validity: machine.Valid}})
+			Value: machine.Value{Text: text, Validity: machine.Valid}}, stood("heated", "q:heat", text))
 		clk.Advance(time.Second)
 	}
 	state := func() (read string, logged int) {

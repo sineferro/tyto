@@ -10,6 +10,7 @@ import (
 	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/ipmi/records"
 	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/binding"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/start/quantity"
 	"github.com/sineferro/tyto/controller"
@@ -47,11 +48,19 @@ func (bp *Blueprint) Places() []Place {
 	return slices.Compact(out)
 }
 
-// keysAt are the keys that the place of r shows: that of the row, the active value beside a staged one, and what takes away a
-// part whose presence it shows.
+// keysAt are the keys that the place of r shows: that of the row, the active value beside a staged one, what takes away a part
+// whose presence it shows, and the limits that give a sensor its health.
 func (bp *Blueprint) keysAt(r quantity.Row) []statekey.Key {
 	if part, ok := r.Source.Part(); ok {
 		return presence(part)
+	}
+	if id, ok := binding.LimitedSignal(string(r.Source)); ok {
+		rule, _ := bp.pl.Hardware.LimitsOf(id)
+		var out []statekey.Key
+		for _, l := range rule.Stated() {
+			out = append(out, statekey.Limit(id, l.Limit))
+		}
+		return out
 	}
 	k, ok := r.Source.Key()
 	if !ok {

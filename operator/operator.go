@@ -95,10 +95,18 @@ type Fixture struct {
 // answer it.
 const ExpandBounds = "expand-bounds"
 
+// OutOfRange is the divergence of a machine whose physics came to temperatures for which their equations are not meant: how many
+// seconds of the node's clock ended so.
+const OutOfRange = "physics-out-of-range"
+
 // SettingsEmptied is the divergence of the settings staged for a host, Where, emptied by an image change of the part
 // What that holds them, as the platform states it does, which no capture shows. It is machine state: a restore
 // carries the record its snapshot holds, and drops one it does not.
 const SettingsEmptied = "settings-emptied"
+
+// CapturedHealth is the divergence of a health that a row of the controller set Where shows in the capture and that the rules of
+// the hardware do not give as the node starts: What names the row, both healths and the rule.
+const CapturedHealth = "captured-health"
 
 // NoIPMILogin is the divergence of an account, Where, that cannot log in over IPMI though the node serves it: its path, or its
 // user id where IPMI's users are a table of their own. What says whether IPMI cannot take its name or its password, or a
@@ -113,6 +121,13 @@ const IPMIOnly = "ipmi-only"
 // runs the computer, Where, says it in fixed words: a boot target or boot options with no device there, or variables that were
 // unusable.
 const HostBoot = "host-boot"
+
+// AlarmsOff is the divergence of a node that started with every alarm of its platform turned off.
+const AlarmsOff = "alarms-off"
+
+// AlarmGiven is the divergence of an alarm, Where, that is not as the node started with it, for an operator set, changed or
+// turned it on or off: What is set, changed or off.
+const AlarmGiven = "alarm"
 
 // Unvalidated is one controller running on no profile of its own: the key it has, or none, and what it runs on.
 type Unvalidated struct {
@@ -162,7 +177,12 @@ type Backend struct {
 	Act            func(machine.Act) machine.Result // a physical act on the node's machine, by the operator
 	// Replace puts a new part in the place of one, a physical act too. Resources are the numbers given for what the controller
 	// that it is shows, by the paths and names of Numbers. A part that is a controller may come without a serial number.
-	Replace     func(a machine.Replace, resources map[string]map[string]string) error
+	Replace func(a machine.Replace, resources map[string]map[string]string) error
+	// Alarms are the alarms of the machine by name, or that of one name alone. AlarmAct sets one, takes it back, or turns one or
+	// all on or off, and says of one that it refuses where in it and why, by AtAlarm. It gives a limit a number too, or the first
+	// ones back.
+	Alarms      func(name string) []bodies.Alarm
+	AlarmAct    func(machine.Act) error
 	Console     func(string) ([]byte, error)  // takes what was typed to a computer's console
 	Controller  func(id string, c Call) error // a call on the controller id names
 	Desync      Desyncs                       // what the controllers hold out of step with the machine
@@ -215,6 +235,8 @@ type Backend struct {
 	RoostDigest, RoostRevision string
 	// Captures are the roost's sanitized captures the node has served, which status reports; nil for none.
 	Captures func() []bodies.Captured
+	// Emulated are the controllers that run their own firmware in an emulator, which status reports; nil for none.
+	Emulated func() []bodies.Emulated
 }
 
 // ComputerPower is one computer of the machine and its power, in the words of its power region: on, off, or a change under way.

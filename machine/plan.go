@@ -302,6 +302,9 @@ func (m *Core) check(vals map[statekey.Key]Value, ends map[string]string, instal
 	pulled, down := map[string]int{}, map[string]int{}
 	for k, v := range vals {
 		p := k.Parts()
+		if p.Class == statekey.AlarmSetKey || p.Class == statekey.AlarmKey { // alarmsIn reads them
+			continue
+		}
 		_, computer := m.hw.Computers[p.Owner]
 		isSetting := computer && (p.Class == statekey.StagedKey || p.Class == statekey.SettingKey)
 		isMedia, isCable := computer && p.Class == statekey.MediaKey, computer && p.Class == statekey.CableKey
@@ -340,8 +343,7 @@ func (m *Core) check(vals map[statekey.Key]Value, ends map[string]string, instal
 			return false
 		}
 		region := p.Class == statekey.RegionKey
-		if region && slices.Contains([]string{statekey.BootEnabled, statekey.HealthRegion, statekey.KeptHealth}, p.Name) &&
-			!vocabulary(k, v.Text) ||
+		if region && (p.Name == statekey.BootEnabled || platform.IsHealth(k)) && !vocabulary(k, v.Text) ||
 			region && p.Name == statekey.OSResponse && v.Text != osText(respond(Host{}, v.Text)) ||
 			region && p.Name == statekey.Renewed && v.Text != "" ||
 			region && (p.Name == statekey.Resets || p.Name == statekey.Supplies) && !countText(v.Text) {

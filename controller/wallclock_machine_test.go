@@ -34,8 +34,11 @@ type rtcRig struct {
 
 // rtcLog has an entry for each change of the fan, and one for the controller's boot.
 var rtcLog = EventLog{"log", "/log", "/log/Entries", platform.LogModel{Capacity: 8, Full: "wrap",
-	Entries: map[string]platform.LogEntry{"fan": {On: []platform.LogTrigger{{Key: "fan.power"}}},
+	Entries: map[string]platform.LogEntry{"fan": {},
 		"up": {On: []platform.LogTrigger{{Event: "controller-reset"}}}}}}
+
+// fan has the fan come to text, which the log tells of.
+func (r *rtcRig) fan(text string) { r.m.Publish(machine.Command{}, stood("fan", "fan.power", text)) }
 
 func newRTCRig(t *testing.T) *rtcRig {
 	t.Helper()
@@ -63,7 +66,8 @@ func newRTCRig(t *testing.T) *rtcRig {
 			}
 			return nil
 		}}),
-		WithWrites(Writes{Forms: writeForms(), Systems: map[string]string{"/a": "host"}, Logs: []EventLog{rtcLog}}))
+		WithWrites(Writes{Forms: writeForms(), Systems: map[string]string{"/a": "host"}, Logs: []EventLog{rtcLog},
+			Alarms: toldIn("log", rtcLog.Model)}))
 	testkit.Must(t, err)
 	return r
 }
@@ -88,6 +92,7 @@ func (r *rtcRig) withNTP(on string, stored bool) *Sim {
 		WithSessions(Sessions{Seed: []byte("log"), Profile: logRules}),
 		WithIPMI(IPMISettings{SEL: SEL{Log: "log", NTPAt: Place{"/ntp", "/On"}}}),
 		WithWrites(Writes{Forms: writeForms(), Systems: map[string]string{"/a": "host"}, Logs: []EventLog{rtcLog},
+			Alarms:     toldIn("log", rtcLog.Model),
 			Properties: rules}))
 	testkit.Must(r.t, err)
 	return s
@@ -179,7 +184,7 @@ func TestClockMachine(t *testing.T) {
 		made := func(on string) *Sim { return r.withNTP(on, true) }
 		r.s = made("false")
 		r.wantTime("a new controller", 5600)
-		r.publishes("fan.power", "off")
+		r.fan("off")
 		r.wantLog("a new controller", 5600)
 		if got := made("true").Time(Live(r.m.View())).Unix(); got != 2000 {
 			t.Errorf("a new controller under NTP has its clock at %d, want 2000", got)
@@ -234,7 +239,6 @@ func TestClockMachine(t *testing.T) {
 // machine has dropped: nothing here reads the clock between a set of the RTC and what is checked.
 func TestClockUnread(t *testing.T) {
 	t.Parallel()
-	const fan = statekey.Key("fan.power")
 	t.Run("the machine's dates", func(t *testing.T) {
 		r := newRTCRig(t)
 		r.holds("3600")
@@ -291,15 +295,15 @@ func TestClockUnread(t *testing.T) {
 	})
 	t.Run("the entries of a log", func(t *testing.T) {
 		r := newRTCRig(t)
-		r.publishes(fan, "off")
+		r.fan("off")
 		r.holds("3600")
-		r.publishes(fan, "on")
+		r.fan("on")
 		r.clk.Advance(time.Second)
-		r.publishes(fan, "off")
+		r.fan("off")
 		r.holds("7200")
 		r.holds("60")
 		r.wantLog("at the instants of the sets", 2000, 5600, 5601)
-		r.publishes(fan, "on")
+		r.fan("on")
 		r.wantLog("after them", 2000, 5600, 5601, 2061)
 	})
 	t.Run("the entries of a log after a restore that changes the RTC", func(t *testing.T) {
@@ -309,7 +313,7 @@ func TestClockUnread(t *testing.T) {
 		r.s.Restoring()
 		r.holds("3600")
 		r.s.Commit(kept)
-		r.publishes(fan, "off")
+		r.fan("off")
 		r.wantLog("restored", 5600)
 	})
 	t.Run("the entry of the controller's boot, which ends between two sets", func(t *testing.T) {
@@ -323,7 +327,7 @@ func TestClockUnread(t *testing.T) {
 			between(r)
 			r.s.book.release()
 			r.wantLog(what, 2010+3600)
-			r.publishes(fan, "off")
+			r.fan("off")
 			r.wantLog(what+", and the next", 2010+3600, 2020+7200)
 		}
 	})
@@ -362,7 +366,7 @@ func TestClockReadAcrossSets(t *testing.T) {
 		t.Errorf("a view and an instant of before the sets tell %d and %d, want 2060", view, at)
 	}
 	late := newRTCRig(t)
-	late.publishes("fan.power", "off")
+	late.fan("off")
 	late.clk.Advance(time.Second)
 	late.holds("3600")
 	late.s.clock.turn(time.Minute-time.Hour, false, late.m.View(), nil) // as the logs have yet to take what came before

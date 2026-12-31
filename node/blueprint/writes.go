@@ -7,7 +7,9 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/start/quantity"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/capability"
@@ -40,9 +42,12 @@ func (c *Composition) writes(own controller.Recorded) (controller.Option, error)
 	if live != "" && slices.ContainsFunc(mo.Binding.Rows, func(r quantity.Row) bool { return r.Path == live }) {
 		return nil, modelRefused(stepShown, errShownTwice)
 	}
-	c.sourced = append(c.sourced, set.Sourced()...)
+	c.sourced = append(c.sourced, slices.Concat(set.Sourced(),
+		mo.pl.Hardware.StandIns(&mo.pl.Sets[string(answerer.BMC)].ControllerSet))...)
 	c.PostCodes = set.PostCodes()
-	return controller.WithWrites(set.Writes(w)), nil
+	w = set.Writes(w)
+	w.Alarms = mo.alarms(answerer.BMC, w.Logs)
+	return controller.WithWrites(w), nil
 }
 
 // relayWrites is the write path of the relayed controller id over its capture src: the classes and code of the capabilities
@@ -52,12 +57,32 @@ func (c *Composition) relayWrites(id answerer.ID, src controller.Recorded) ([]co
 	if set == nil || err != nil {
 		return nil, err
 	}
-	rows := set.Sourced()
+	rows := slices.Concat(set.Sourced(), c.mo.pl.Hardware.StandIns(&c.mo.pl.Sets[string(id)].ControllerSet))
 	for i := range rows {
 		rows[i].Controller = string(id)
 	}
 	c.sourced = append(c.sourced, rows...)
-	return []controller.Option{controller.WithWrites(set.Writes(controller.Writes{Forms: c.p.Writes}))}, nil
+	w := set.Writes(controller.Writes{Forms: c.p.Writes})
+	w.Alarms = c.mo.alarms(id, w.Logs)
+	return []controller.Option{controller.WithWrites(w)}, nil
+}
+
+// thresholdsOf are the places where the controller id shows the number of a limit.
+func (mo *Model) thresholdsOf(id answerer.ID) []capability.ThresholdPlace {
+	var out []capability.ThresholdPlace
+	for _, r := range mo.Binding.Rows {
+		k, ok := r.Source.Key()
+		if !ok || r.Controller != string(id) || k.Class() != statekey.QuantityKey {
+			continue
+		}
+		signal, limit, is := statekey.CutLimit(k.Name())
+		if rule, limited := mo.pl.Hardware.LimitsOf(signal); is && limited && slices.ContainsFunc(rule.Stated(),
+			func(l platform.StatedLimit) bool { return l.Limit == limit }) {
+			out = append(out, capability.ThresholdPlace{Place: controller.Place{Path: r.Path, Pointer: r.Pointer}, Signal: signal,
+				Limit: limit})
+		}
+	}
+	return out
 }
 
 // capabilities are the capabilities the set of controller id names, built over ctx with what it holds for each; nil where it
@@ -75,7 +100,7 @@ func (c *Composition) capabilities(id answerer.ID, ctx capability.Context) (*cap
 	}
 	ctx.Hardware, ctx.Images, ctx.Ledger = &mo.pl.Hardware, mo.pl.Images.Entries, mo.ledger
 	ctx.Steps, ctx.Bundles, ctx.Bundle = mo.pl.Steps, mo.pl.Bundles, mo.bundle
-	ctx.Attesting = &mo.Attesting
+	ctx.Attesting, ctx.Thresholds = &mo.Attesting, mo.thresholdsOf(id)
 	set, err := capability.New(ctx, s.Capabilities)
 	if err != nil {
 		return nil, modelRefused(stepCapabilities, err)

@@ -16,6 +16,9 @@ type Instant interface {
 	Seq() uint64
 	// Value reads one key of machine state; false when the machine holds nothing under it.
 	Value(key statekey.Key) (Value, bool)
+	// Alarms are the alarms that the machine has, by name, and Standing the keys that it holds for those that stand, sorted.
+	Alarms() []Alarm
+	Standing() []statekey.Key
 }
 
 // Machine is one node's machine. Do applies one command whole before it returns; it never blocks on the
@@ -59,7 +62,8 @@ const (
 // Validities are every validity a value may have.
 var Validities = []Validity{Valid, Unpowered, Absent, Failed, NotSampled}
 
-// Change is one key's new value, or its removal when Gone.
+// Change is one key's new value, or its removal when Gone. The key of a limit goes with the reading that is back from it as the
+// Value, a zero one where the signal reads nothing any more or a restore took the key away; any other goes with none.
 type Change struct {
 	Key   statekey.Key
 	Value Value
@@ -78,6 +82,10 @@ type Batch struct {
 	Cause  Command
 	At     time.Time
 	Events []Event
+	// Crosses is, by its key, what each signal that tells what crosses the edge of the machine would tell once the batch is done,
+	// where it has no power. It is for what is around the machine: no controller can read it. Nobody may change it. It is beside
+	// the values and not in them, as there are few of it and a long advance has millions of those.
+	Crosses map[statekey.Key]string `json:",omitempty"`
 }
 
 // Last is the sequence number of the batch's last event.

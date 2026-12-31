@@ -80,8 +80,8 @@ func actsAgree(t *testing.T) {
 		d := servedDocument(t)
 		want := d.writes()
 		got := operator.Acts()
-		if len(got) != 59 || len(want) != 59 {
-			t.Fatalf("%d acts, %d writes in the document; want 59 of each", len(got), len(want))
+		if len(got) != 65 || len(want) != 65 {
+			t.Fatalf("%d acts, %d writes in the document; want 65 of each", len(got), len(want))
 		}
 		wide := []string{"clock-advance", "clock-scale", "protocol-faults-add", "desync-arm", "update-expect", "update-refuse",
 			"update-stall", "machine-console", "machine-identity", "schedule-add"}

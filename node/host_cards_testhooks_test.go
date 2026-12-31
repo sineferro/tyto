@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -242,21 +243,42 @@ func TestHostSlotParts(t *testing.T) {
 	}
 }
 
-// What another program has of the guest goes to the VM with the node's number in its paths.
+// Every name of the settings goes to the VM of each node with that node's number, and the settings are left alone.
 func TestHostOfAnotherProgram(t *testing.T) {
+	settings := func(n string) HostVM {
+		return HostVM{Console: "/r/" + n + ".console", Orders: "/r/" + n + ".orders",
+			Cards: map[string]vm.Network{"a": {Socket: "/r/" + n + ".a", Peer: "/r/" + n + ".b",
+				Metadata: "unix:/r/" + n + ".m"}},
+			Unlisted: []vm.Card{{MAC: mac(9), Network: &vm.Network{Socket: "/r/" + n + ".net", Peer: "/r/" + n + ".far"}}},
+			Ports:    []vm.Port{{Name: "a", Socket: "/r/" + n + ".port"}},
+			Slots: vm.Slots{2: {Socket: "/r/" + n + ".slot", Control: "/r/" + n + ".control",
+				Functions: vm.Functions{Count: 2, Socket: "/r/" + n + ".%f"}}}}
+	}
 	cfg := cardedRig(t, nic{"a", `, MACAddress: "02:00:5e:00:10:01"`})
-	cfg.Host.Console, cfg.Host.Orders = "/r/%n.console", "/r/%n.orders"
-	cfg.Host.Unlisted = []vm.Card{{MAC: mac(9), Network: &vm.Network{Socket: "/r/%n.net", Peer: "/r/%n.far"}}}
-	cfg.Host.Ports = []vm.Port{{Name: "a", Socket: "/r/%n.a"}}
-	got := openedWith(t, cfg)
-	if got.Console != "/r/1.console" || got.Orders != "/r/1.orders" {
-		t.Errorf("the console is at %q and the orders at %q", got.Console, got.Orders)
+	given := settings("%n")
+	given.Settings, given.Directory = cfg.Host.Settings, cfg.Host.Directory
+	cfg.Host = &given
+	fs := hostsFaked(t)
+	replicasOf(t, cfg, "lab")
+	got := fs.opened()
+	if len(got) != 2 {
+		t.Fatalf("opened %d hosts", len(got))
 	}
-	if len(got.Ports) != 1 || got.Ports[0] != (vm.Port{Name: "a", Socket: "/r/1.a"}) {
-		t.Errorf("the ports are %+v", got.Ports)
+	same := func(who string, c, want HostVM) {
+		t.Helper()
+		if c.Console != want.Console || c.Orders != want.Orders || !reflect.DeepEqual(c.Cards, want.Cards) ||
+			!reflect.DeepEqual(c.Unlisted, want.Unlisted) || !reflect.DeepEqual(c.Ports, want.Ports) ||
+			!reflect.DeepEqual(c.Slots, want.Slots) {
+			t.Errorf("%s: %+v, want %+v", who, c, want)
+		}
 	}
-	if len(got.Cards) != 1 || len(got.Unlisted) != 1 || got.Unlisted[0].MAC != mac(9) ||
-		*got.Unlisted[0].Network != (vm.Network{Socket: "/r/1.net", Peer: "/r/1.far"}) {
-		t.Errorf("the cards are %+v, and the unlisted ones %+v", got.Cards, got.Unlisted)
+	for i, f := range got {
+		c := f.cfg
+		if len(c.Cards) != 1 || c.Cards[0].Network == nil {
+			t.Fatalf("node %d: the cards are %+v", i+1, c.Cards)
+		}
+		same("node "+strconv.Itoa(i+1), HostVM{Console: c.Console, Orders: c.Orders, Unlisted: c.Unlisted, Ports: c.Ports,
+			Slots: c.Slots, Cards: map[string]vm.Network{"a": *c.Cards[0].Network}}, settings(strconv.Itoa(i+1)))
 	}
+	same("the settings", given, settings("%n"))
 }

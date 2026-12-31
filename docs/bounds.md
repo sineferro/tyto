@@ -50,6 +50,12 @@ Each surface has a log of its requests, whose oldest entries give way, and the s
 
 A flood over one surface takes nothing from the log of the other.
 
+The machine of a node keeps the last 256 changes of its computers' clocks (`machine.maxClockSets`), to stamp what is told late by
+the clock as it was. What is of before them is stamped by the clock as the oldest of them found it.
+
+A machine comes to the state it starts in through at most 4096 instants at which a transition falls due
+(`machine.maxSettleSteps`). One that has not settled by then is refused.
+
 ## Binding a capture
 
 A node started on a tree, and `tyto roost check` for each start it models, binds the capture's places under [the bounds of
@@ -91,8 +97,12 @@ A snapshot comes from the node, and a restore takes one back through the operato
 - Virtual media slots per computer: 16 (`machine.maxMedia`).
 - Network cables pulled out, per computer: 64 (`machine.maxCables`).
 - Network ports whose link is down, per computer: 64 (`machine.maxLinksDown`).
-- The event history: 262144 events and 16 MiB (`machine.maxHistEvents`, `machine.maxHistBytes`).
+- The event history: 4096 instants, 262144 events and 16 MiB (`blueprint.maxHistory`, `machine.maxHistEvents`,
+  `machine.maxHistBytes`). Past any, the oldest go. The logs of the controllers have taken each before it goes, so an advance of the
+  clock loses no entry of them, however far it goes.
 - The sensors of IPMI past a threshold, of each controller: as many as a set may have records (`platform.MaxSDRs`).
+- The physics of a machine's snapshot: a temperature for each part and supply and a text for each signal told, all by name and
+  none more or fewer; each counts as a state entry, and a temperature is at most 1e12 C from 0.
 - The controllers' durable state beside the machine's snapshot: 16 MiB (`node.maxDurable`), checked entry by entry.
 - A controller's id: 8 KiB (`node.maxID`). The snapshot's format number: 32 bytes (`node.maxFormat`).
 
@@ -163,11 +173,15 @@ that wait are one. Each call has its answer at once, and what is left does what 
 
 Where `serve --vm` runs a computer's host, the program's monitor and console are held to these bounds:
 
-- A line of the monitor: 1 MiB (`qmp.maxLine`). An event's data: 4 KiB (`qmp.maxData`). Events waiting to be handled:
-  1024 (`qmp.maxEvents`). Past any of them the stream breaks and the host is lost, as it is when a command
-  takes more than 10 seconds or the greeting more than a minute (the defaults of `qmp.Options`).
+- A line of the monitor: 2 MiB (`qmp.maxLine`). An event's data: 4 KiB (`qmp.maxData`). Events waiting to be handled:
+  1024 (`qmp.maxQueue`). Past any of them the stream breaks and the host is lost, as it is when a command
+  takes more than 10 seconds or the greeting more than a minute (the defaults of `qmp.Options`). A computer that loses its power
+  meanwhile ends the wait for the greeting, and the program, at once.
 - Words of the guest waiting to be told to the machine: 64 (`vm.maxTold`). Past it a guest's resets are dropped, and the
   oldest word of a firmware's boot gives way to a newer one.
+- Orders of the machine that wait for what runs the host, the program of `--host-program` too: 1024 (`machine.maxOrders`). Past
+  it a press, an NMI or typed text is dropped, a pause or a resume takes the place of those before it, and a kill or a reset that
+  of the orders it makes moot. Any other order still waits.
 - Console text held for the machine: the last 64 KiB (`vm.maxText`), told at most 4 KiB at once (`vm.maxWrote`), and 1 MiB
   taken ahead of an event (`vm.maxSettle`). Text typed that the guest has not read: 4 KiB (`vm.maxTyped`). A line the
   console is watched for: 2 KiB (`vm.maxLine`); a longer one is dropped whole.
@@ -259,8 +273,14 @@ The operator is trusted: these bounds keep a mistake from exhausting the node.
 - A request body, for an act, a pin or a clock advance: 4 KiB (`operator.maxActBytes`). Past it, 413.
 - The links one `machine-links` sets: 256 (`nodeapi.MaxLinks`), past which it is a 400, in a body of 16 KiB
   (`nodeapi.MaxLinksBody`, 64 bytes a link). Past it, 413.
+- The inputs one `machine-inputs` sets: 256 (`nodeapi.MaxInputs`), past which it is a 400, in a body of
+  16 KiB (`nodeapi.MaxInputsBody`). Past it, 413.
+- An alarm that `alarms-set` sets: a body of 16 KiB (`nodeapi.MaxAlarmBody`), past which it is a 413, with 8 logs, 16 properties,
+  texts of 512 bytes and a `for` of 24 hours at most, 4096 bytes in all as JSON and at most 1024 keys that it waits for, past which it is a 400. A machine has
+  256 alarms (`platform.MaxAlarms`), and those that were set wait for 16384 keys together (`machine.maxAlarmFits`), past which it
+  is a 409.
 - The numbers of a `PATCH` of `machine/identity`: 1 MiB (`operator.maxNumbersBytes`), as the file of `--identity`. Past it, 413.
-- A `schedule-add`: 20 KiB (`operator.maxEntryBytes`, the body of `machine-links` and 4 KiB for the rest). Past it, 413. The body
+- A `schedule-add`: 20 KiB (`operator.maxEntryBytes`, the body of `machine-links` or `machine-inputs` and 4 KiB for the rest). Past it, 413. The body
   of the entry's act is held to that act's own bound, past which it is a 400. A longer `machine-identity` is not to be scheduled.
 - Schedule entries: 256 pending (`node.maxPending`), past which an add is a 409, and the 256 finished last (`node.maxKept`). So a
   schedule holds 8 MiB of bodies at most, and a read of `schedule` answers no more than that and what describes each entry.
@@ -268,8 +288,8 @@ The operator is trusted: these bounds keep a mistake from exhausting the node.
   400: 16 operations and fragments in all, fields within fields 16 deep, 1000 fields with the fragments written out, 30000
   visits of parts, keys, places and texts of lists, and some 2 MiB of answer (`gqlguard.MaxDefinitions`,
   `gqlguard.MaxDepth`, `gqlguard.MaxFields`, `gqlguard.MaxVisits` and `graph.maxAnswer`). A visit counts for
-  one more with each 16 colons of the question outside its texts, and with each 64 bytes of names longer than 20. On a made-up machine of 3000 keys, 5000 places and 2000
-  numbers the dearest questions known that are answered took a tenth of a second and some 20 MB each, and nothing stays once
+  one more with each 16 colons of the question outside its texts, and with each 64 bytes of names longer than 20. On a made-up machine of 3000 keys, 5000 places, 2000
+  numbers, 256 alarms with 40 parts each and 200 limits the dearest questions known that are answered took a tenth of a second and allocated 11 to 72 MB each, and nothing stays once
   they are answered.
   The GraphQL library checks a question against the schema before most of these limits count, and goes on when the client leaves.
   So `gqlguard` refuses before, as `too-much`, one with a name of over 255 bytes, one whose uses of variables,
@@ -303,11 +323,17 @@ hour over 2000 signals, nearly all of them noise, takes about 0.85 s, some 0.24 
 20 s; the sensors that IPMI reads from them come on top. That is `BenchmarkAdvanceLong` of the `machine` package on a desktop
 processor of 2025, which was busy with other work.
 
+A machine with physics steps them at each of those seconds as well. For the test roost's server of 8 GPUs an hour takes about 11 ms
+of a processor's time without them, some 30 ms at rest and 60 ms while its air never stays the same, so an advance of 24 h takes
+1.5 s at the most, and at the speed of the wall clock a node spends less than 20 us a second on it (`BenchmarkPhysics`, on the same
+processor). That is some 2 ms an hour for each part and supply. A hardware file may have far more of them: an hour of 1000 GPUs takes
+about 2 s, and so an advance of 24 h most of a minute, in one call.
+
 ## Firmware updates
 
 - An image, pushed or in a form: the set's `maxImage`, 256 MiB by default and at most 4 GiB. It is hashed as it streams and
   never held; one declared over it is refused unread, and the connection closes. A body of no declared length is answered
-  411 unread.
+  411 unread, and so is any other write that is chunked.
 - After an answer to a body that was not read whole, the connection takes what the client still sends and drops it, so that the
   client can read the answer: for 1 second at most (`https.maxLinger`), or one guard where that is shorter. It counts as open
   until then.
@@ -358,14 +384,14 @@ processor of 2025, which was busy with other work.
 - Subscriptions: the set's `subscriptions`, at most 64. Past it, the family's limit refusal.
 - A subscription's body: 4 KiB (`controller.maxSubscribe`), its destination 1 KiB (`controller.maxDestination`) and its
   context 256 bytes (`controller.maxContext`). Past any, the family's refusal, which never quotes the body.
-- Events waiting for one destination: 16 (`controller.maxQueued`). Past it, that destination misses the event; no
+- Events waiting for one destination: 128 (`controller.maxQueued`). Past it, that destination misses the event; no
   other waits on it.
 - A push: the captured service's `DeliveryRetryAttempts` tries after the first, at most 10, started its
   `DeliveryRetryIntervalSeconds` apart, at most an hour; each waits the set's `timeout` of node time, at most 5 min, and
   at most 5 min of the wall where the node's clock stands still, for an answer, follows no redirect, and reads at most
   4 KiB of it (`controller.maxPushAnswer`). The node stopping ends it; a move to another level carries it, and what waits,
   to the controller at the new level.
-- Streams at once: the set's `streams`, at most 16. Past it, 503. Events waiting for one stream's client: 16; a client
+- Streams at once: the set's `streams`, at most 16. Past it, 503. Events waiting for one stream's client: 128; a client
   that falls behind further is cut off. A controller reset, a restore, a move or the node stopping ends every stream.
 - A controller that is down (booting, without AC, or crashed) logs and sends nothing: what the machine does meanwhile
   is lost to it, its pushes stop and drop what waits for them, and its streams end. One held across an act is down only

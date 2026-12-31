@@ -779,16 +779,19 @@ func TestIPMISensorsSaved(t *testing.T) {
 	w := with(controller.Sensor{IDs: []ipmi.SensorID{first}, Full: full, Raw: 88},
 		controller.Sensor{IDs: []ipmi.SensorID{second}, Full: full, Raw: 88},
 		controller.Sensor{IDs: []ipmi.SensorID{plain}, States: 8})
-	none, d := snapshotted(t, w.sim.Save())
+	none, d := snapshotted(t, w.sim.Snapshot())
 	if strings.Contains(none, "ipmiSensors") {
 		t.Errorf("with no sensor past a threshold the state is %s", none)
 	}
 	const one = `"ipmiSensors":[{"lun":1,"number":7,"status":8}]`
 	d.Sensors = []controller.SensorStatus{{ID: first, Status: 8}}
 	testkit.Must(t, w.sim.Restore(d))
-	text, again := snapshotted(t, w.sim.Save())
+	text, again := snapshotted(t, w.sim.Snapshot())
 	if !strings.Contains(text, one) || !slices.Equal(again.Sensors, d.Sensors) {
 		t.Errorf("the state is %s, read as %+v, want %s in it", text, again.Sensors, one)
+	}
+	if left := w.sim.Save().Sensors; left != nil {
+		t.Errorf("a crash leaves %+v of the sensors, which only memory holds", left)
 	}
 	reads := w.table().Readings()
 	if reads[first].States != 8 || reads[second].States != 0 {
