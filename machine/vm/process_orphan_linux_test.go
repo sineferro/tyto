@@ -12,10 +12,6 @@ import (
 	"strings"
 	"syscall"
 	"testing"
-
-	"golang.org/x/sys/unix"
-
-	"github.com/sineferro/tyto/machine/backend"
 )
 
 // A parent that is killed leaves no program behind: the tree is this test, the parent, and the fake that the parent runs.
@@ -53,56 +49,26 @@ func TestParentKilled(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+	pids := []int{pid}
+	if underReaper { // it leads the group of the program, and is left to us too
+		reaper, err := syscall.Getpgid(pid)
+		if err != nil || reaper == pid {
+			t.Fatalf("the program %d is in the group %d, %v", pid, reaper, err)
+		}
+		pids = append(pids, reaper)
+	}
 	_ = cmd.Process.Kill()
 	_ = cmd.Wait()
-	var status syscall.WaitStatus
-	if _, err := syscall.Wait4(pid, &status, 0, nil); err != nil {
-		t.Fatal(err)
-	}
-	// Under a reaper, the process is the reaper, which ends with the status of the program it killed.
-	if underReaper && status.ExitStatus() != 128+int(syscall.SIGKILL) ||
-		!underReaper && (!status.Signaled() || status.Signal() != syscall.SIGKILL) {
-		t.Errorf("the process ended with %v, not by a kill", status)
-	}
-}
-
-// A program's process that has ended is not waited for while the rest of its group runs: its number, by which the group is
-// killed, could be another's by then.
-func TestGroupKeepsItsNumber(t *testing.T) {
-	r := newRig(t)
-	r.wrapped(`"$fake" "$@" & exit 0`)
-	v, err := Open(r.settings(), r.config())
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	t.Cleanup(v.Close)
-	<-r.next().Gone
-	f := r.start(v, 1)
-	v.mu.Lock()
-	pid := v.cur.Pid
-	v.mu.Unlock()
-	fd, err := unix.PidfdOpen(pid, 0)
-	if err != nil {
-		t.Fatalf("the script's process: %v", err)
-	}
-	defer unix.Close(fd)
-	for {
-		n, err := unix.Poll([]unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}, int(failsafe.Milliseconds()))
-		if err == unix.EINTR {
-			continue
+	for _, ours := range pids {
+		var status syscall.WaitStatus
+		if _, err := syscall.Wait4(ours, &status, 0, nil); err != nil {
+			t.Fatal(err)
 		}
-		if err != nil || n == 0 {
-			t.Fatalf("the script did not end: %v", err)
+		if !status.Signaled() || status.Signal() != syscall.SIGKILL {
+			t.Errorf("the process %d ended with %v, not by a kill", ours, status)
 		}
-		break
 	}
-	for range 100 {
-		v.Do(order(backend.NMI, 1))
-	}
-	if len(f.Sync()) != 100 {
-		t.Error("the program does not run")
-	}
-	if err := syscall.Kill(pid, 0); err != nil {
-		t.Errorf("the number of the script's process is free: %v", err)
+	if err := syscall.Kill(pid, 0); err != syscall.ESRCH {
+		t.Errorf("the program is still there: %v", err)
 	}
 }

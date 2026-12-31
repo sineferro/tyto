@@ -6,7 +6,6 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -16,20 +15,21 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/sineferro/libhootl/pcie/pci"
+	"github.com/sineferro/libhootl/qemu/child"
 	"github.com/sineferro/libhootl/qemu/qmp"
-	"github.com/sineferro/roost/pci"
 	"github.com/sineferro/tyto/internal/qemu"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/backend"
 )
 
 // maxStderr bounds what is kept of a program's standard error: it is for finding why one did not start.
-const maxStderr = qemu.MaxStderr
+const maxStderr = child.MaxStderr
 
 // proc is one run of the program. The fields below the line belong to the VM's lock.
 type proc struct {
-	*qemu.Process
-	start uint64
+	*child.Process // nil where the program was not started
+	start          uint64
 
 	boot     backend.Boot
 	identity []string // the arguments that it was given for the identity of the machine
@@ -70,19 +70,40 @@ type proc struct {
 
 	down map[int]bool // the cards whose link it was given down, which the device lock holds
 
-	rc      syscall.RawConn // our end of the console, for reading; nil where the streams could not be made
+	rc      syscall.RawConn // our end of the console, for reading; nil where the program was not started
 	reading sync.Mutex      // held while a read of the console is taken, so that reads are taken in order
 	typed   *typing         // what is typed at its console
 }
 
-// newProc is a run of path that is yet to be started. One whose streams cannot be made fails as it is run.
-func newProc(path string, args []string, stderr io.Writer, start uint64, more ...*os.File) *proc {
-	p := &proc{Process: qemu.New(path, args, stderr, more...), start: start,
-		stir: make(chan struct{}, 1)}
-	if p.Err == nil {
-		p.rc, p.Err = p.Console.(syscall.Conn).SyscallConn()
+// run starts the program of p, and reads its console from then on.
+func (v *VM) run(p *proc, c child.Command) error {
+	ready, drained := make(chan struct{}), make(chan struct{})
+	c.Drain = func(*child.Process) {
+		defer close(drained)
+		<-ready
+		if p.rc != nil {
+			v.read(p)
+		}
 	}
-	return p
+	proc, err := qemu.Start(c)
+	if err != nil {
+		return err
+	}
+	p.Process = proc
+	if p.start != proofStart {
+		p.typed = newTyping(p.Theirs, v.tapTyped)
+	}
+	p.rc, err = p.Console.(syscall.Conn).SyscallConn()
+	close(ready)
+	v.goroutine(func() { <-drained })
+	if port := p.report; port != nil {
+		v.goroutine(func() { <-p.Done(); port.close() })
+		if p.start != proofStart {
+			v.goroutine(func() { port.tell(v.cfg.State, p.Done()) })
+			v.goroutine(port.drop)
+		}
+	}
+	return err
 }
 
 // launch runs a process for start, let go once it has greeted unless it is to stay stopped, from d where that is given.
@@ -114,8 +135,8 @@ func (v *VM) launch(start, resets uint64, b backend.Boot, d *directBoot, stopped
 var errShut = errors.New("vm: closed")
 
 // spawn runs the program with the full command line and returns it once its monitor has greeted. A process that is to run
-// the host, rather than prove the settings, is the VM's current one from the moment it is made, so that Close reaches it,
-// and is lost, and no longer current, if it fails to start.
+// the host, rather than prove the settings, is the VM's current one from the moment it runs, so that Close reaches it, and is
+// lost, and no longer current, if it does not greet. A Close that comes before it runs finds none, so it is ended here.
 func (v *VM) spawn(start, resets uint64, b backend.Boot, d *directBoot) (*proc, error) {
 	host := start != proofStart
 	if b.Nothing {
@@ -214,13 +235,9 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot, d *directBoot) (*proc, 
 		port, inherited, err = newReport()
 		unmade = errors.Join(unmade, err)
 	}
-	few := &fewWarnings{to: qemu.Capped(&v.logMu, v.cfg.Log, maxStderr)}
-	p := newProc(v.set.QEMU, args, few, start, inherited...)
-	p.report, p.few, p.fittings = port, few, fits
-	if unmade != nil {
-		p.Err = unmade
-	}
-	p.offset, p.identity = offset, identity
+	few := &fewWarnings{to: child.Capped(&v.logMu, v.cfg.Log, maxStderr)}
+	p := &proc{start: start, stir: make(chan struct{}, 1), report: port, few: few, fittings: fits, offset: offset,
+		identity: identity}
 	if !b.Nothing {
 		v.mu.Lock()
 		p.cards = addresses(v.cards)
@@ -233,26 +250,30 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot, d *directBoot) (*proc, 
 	if host {
 		p.look.kernel = p.direct
 		p.look.arm()
-		p.typed = newTyping(p.Theirs, v.tapTyped)
 	}
-	v.mu.Lock()
-	if v.closed {
-		v.mu.Unlock()
-		p.HangUp()
+	failed, closed := unmade, v.isClosed()
+	if failed == nil && !closed {
+		failed = v.run(p, child.Command{Path: v.set.QEMU, Args: args, Stderr: few, Files: inherited})
+	} else {
+		for _, f := range inherited {
+			f.Close()
+		}
+	}
+	if p.Process == nil {
 		port.close()
+	}
+	if closed {
 		return nil, errShut
 	}
-	if host {
+	v.mu.Lock()
+	closed = v.closed
+	if host && failed == nil && !closed {
 		v.cur = p
 	}
 	v.mu.Unlock()
-	v.goroutine(func() { p.Run() })
-	if port != nil {
-		v.goroutine(func() { <-p.Exited; port.close() })
-		if host {
-			v.goroutine(func() { port.tell(v.cfg.State, p.Exited) })
-			v.goroutine(port.drop)
-		}
+	if closed {
+		v.end(p)
+		return nil, errShut
 	}
 	fail := func(err error, cause string) (*proc, error) {
 		if host {
@@ -276,13 +297,12 @@ func (v *VM) spawn(start, resets uint64, b backend.Boot, d *directBoot) (*proc, 
 		}
 		return nil, err
 	}
-	if <-p.Started; p.Err != nil {
+	if failed != nil {
 		return fail(ErrNoQEMU, notRun)
 	}
 	if host {
 		v.goroutine(func() { v.typeTo(p) })
 	}
-	v.goroutine(func() { p.Drain(func() { v.read(p) }) })
 	c, err := qmp.New(v.base, v.tapConn(p), qmp.Options{Clock: v.cfg.Clock, Handler: func(e qmp.Event) { v.event(p, e) }})
 	if errors.Is(err, qmp.ErrLate) {
 		return fail(ErrLate, ungreeted)
@@ -385,12 +405,14 @@ func (v *VM) end(p *proc) {
 	}
 }
 
-// finish ends a process, and returns once the log has the last that it wrote.
+// finish ends a process, if there is one, and returns once the log has the last that it wrote.
 func (v *VM) finish(p *proc) {
 	v.mu.Lock()
 	c := p.client
 	v.mu.Unlock()
-	p.Finish(v.cfg.Clock, c)
+	if p.Process != nil {
+		p.Finish(v.cfg.Clock, c)
+	}
 	p.few.flush()
 }
 

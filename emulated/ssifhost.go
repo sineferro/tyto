@@ -8,7 +8,8 @@ import (
 	"net"
 	"path/filepath"
 
-	"github.com/sineferro/libhootl/qemu/devices/ipmi"
+	"github.com/sineferro/libhootl/ipmi"
+	"github.com/sineferro/libhootl/qemu/devices/inband"
 )
 
 const ssifSocket = "ssif.sock"
@@ -16,12 +17,12 @@ const ssifSocket = "ssif.sock"
 // ssifLink is the host's end of the SSIF for a run.
 type ssifLink struct {
 	run  *run
-	host *ipmi.SSIF
+	host *inband.SSIF
 }
 
 // newSSIFHost is a host whose connection to the bus ends with the run at the latest.
-func (c *Controller) newSSIFHost(r *run) *ipmi.SSIF {
-	return &ipmi.SSIF{
+func (c *Controller) newSSIFHost(r *run) *inband.SSIF {
+	return &inband.SSIF{
 		Address: byte(c.cfg.Recipe.SSIF.Address), //nolint:gosec // 0x08 to 0x77, as the file is checked
 		Clock:   c.cfg.Clock,
 		Monitor: r.client,
@@ -36,15 +37,15 @@ func (c *Controller) newSSIFHost(r *run) *ipmi.SSIF {
 }
 
 // overSSIF sends m over the SSIF and reads the answer. It is called in the in-band turn.
-func (c *Controller) overSSIF(ctx context.Context, r *run, m ipmi.Message) ([]byte, error) {
+func (c *Controller) overSSIF(ctx context.Context, r *run, m inband.Message) (ipmi.Answer, error) {
 	if c.ssif == nil || c.ssif.run != r {
 		c.ssif = &ssifLink{r, c.newSSIFHost(r)}
 	}
 	restarts := r.client.Seen(resetName)
-	raw, err := c.ssif.host.Exchange(ctx, m)
-	if errors.Is(err, ipmi.ErrNoRead) && (!r.noSSIF || r.noSSIFIn != restarts) {
+	answer, err := c.ssif.host.Exchange(ctx, m)
+	if errors.Is(err, inband.ErrNoRead) && (!r.noSSIF || r.noSSIFIn != restarts) {
 		r.noSSIF, r.noSSIFIn = true, restarts
 		c.logLine("the firmware refuses IPMI over SMBus: no request is sent to it")
 	}
-	return raw, c.inbandError(r, err)
+	return answer, c.inbandError(r, err)
 }

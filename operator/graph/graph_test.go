@@ -19,6 +19,7 @@ import (
 	"github.com/graph-gophers/graphql-go/ast"
 	"github.com/sineferro/libhootl/api/gqlguard"
 	"github.com/sineferro/libhootl/testing/update"
+	"github.com/sineferro/tyto/nodeapi/bodies"
 	"github.com/sineferro/tyto/operator"
 )
 
@@ -47,7 +48,7 @@ func all() Machine {
 				{Signal: "card1.temp0", Owner: "card1", Kind: "temperature"},
 				{Signal: "host.draw0", Owner: "host", Kind: "power"}},
 		},
-		State: []operator.MachineValue{{Key: "card1.link-width", Value: text("16")}, {Key: "f:chip1.absent", Value: text("")},
+		State: []bodies.MachineValue{{Key: "card1.link-width", Value: text("16")}, {Key: "f:chip1.absent", Value: text("")},
 			{Key: "host.power", Value: text("on")}, {Key: "i:card1.load0", Value: text("7")},
 			{Key: "node.power", Value: text("main")},
 			{Key: "q:/a/place", Value: text("1")}, {Key: "q:/redfish/v1/Managers/1#/MACAddress", Value: text("02:01")},

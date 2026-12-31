@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/sineferro/libhootl/clock"
-	"github.com/sineferro/roost/pci"
+	"github.com/sineferro/libhootl/pcie/pci"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"

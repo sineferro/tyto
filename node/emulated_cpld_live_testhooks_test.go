@@ -6,6 +6,7 @@ package node
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
@@ -33,7 +34,6 @@ import (
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/emulated/cpld"
 	"github.com/sineferro/tyto/emulated/emutest"
-	"github.com/sineferro/tyto/emulated/pldm"
 	"github.com/sineferro/tyto/machine"
 )
 
@@ -156,15 +156,10 @@ func TestCPLDFuseFile(t *testing.T) {
 	})
 }
 
-// updaterRecords lists the records that entity-manager exposes of each updater, a line for each configuration object with
-// firmware information: its bus, its address, the compatible hardware and the vendor's IANA number, each property as busctl
-// gives it.
-const updaterRecords = "s=xyz.openbmc_project.EntityManager; busctl --list tree $s | while read -r p; do " +
-	"busctl introspect $s \"$p\" | grep -o '^xyz\\.openbmc_project\\.Configuration\\.[A-Za-z0-9_.]*\\.FirmwareInfo ' | " +
-	"while read -r i; do c=${i%.FirmwareInfo}; " +
-	"echo \"$(busctl get-property $s \"$p\" $c Bus) | $(busctl get-property $s \"$p\" $c Address) | " +
-	"$(busctl get-property $s \"$p\" $i CompatibleHardware) | $(busctl get-property $s \"$p\" $i VendorIANA)\"; " +
-	"done; done"
+// updaterRecords has entity-manager give all that it exposes at once, as JSON. A program for each of its hundred objects takes
+// the emulated processor half a minute, and more on a busy computer.
+const updaterRecords = "busctl --json=short call xyz.openbmc_project.EntityManager /xyz/openbmc_project/inventory " +
+	"org.freedesktop.DBus.ObjectManager GetManagedObjects"
 
 // updater is what a package must name to reach a part's updater.
 type updater struct {
@@ -172,40 +167,51 @@ type updater struct {
 	iana       uint32
 }
 
-// busNumber is the number a property's value holds, as busctl gives it: a number of any integer type, or a string of one.
-func busNumber(value string) (uint64, bool) {
-	typ, v, _ := strings.Cut(strings.TrimSpace(value), " ")
-	if typ == "s" {
-		var err error
-		if v, err = strconv.Unquote(v); err != nil {
-			return 0, false
-		}
+// busNumber is the number that a property's value holds, as busctl gives it in JSON: a number, or a string of one.
+func busNumber(value json.RawMessage) (uint64, bool) {
+	text := string(value)
+	if s, err := strconv.Unquote(text); err == nil {
+		text = s
 	}
-	n, err := strconv.ParseUint(v, 0, 64)
+	n, err := strconv.ParseUint(text, 0, 64)
 	return n, err == nil
 }
 
-// updatersAt are the distinct records of the listing that are of the part at bus and address.
-func updatersAt(listing []byte, bus, address uint64) []updater {
+// updatersAt are the distinct records of updaterRecords' answer that are of the part at bus and address. The firmware
+// information of a part is an interface beside that of its configuration, with the same name and one word more.
+func updatersAt(answer []byte, bus, address uint64) []updater {
+	var objects struct {
+		Data []map[string]map[string]map[string]struct{ Data json.RawMessage }
+	}
+	if json.Unmarshal(answer, &objects) != nil {
+		return nil
+	}
 	var out []updater
-	for line := range strings.Lines(string(listing)) {
-		f := strings.Split(strings.TrimSpace(line), " | ")
-		if len(f) != 4 {
-			continue
-		}
-		b, okBus := busNumber(f[0])
-		a, okAddress := busNumber(f[1])
-		iana, okIANA := busNumber(f[3])
-		typ, quoted, _ := strings.Cut(strings.TrimSpace(f[2]), " ")
-		compatible, err := strconv.Unquote(quoted)
-		if !okBus || !okAddress || !okIANA || b != bus || a != address || typ != "s" || err != nil || compatible == "" ||
-			len(compatible) > 255 || iana == 0 || iana > math.MaxUint32 {
-			continue
-		}
-		if u := (updater{compatible, uint32(iana)}); !slices.Contains(out, u) {
-			out = append(out, u)
+	for _, paths := range objects.Data {
+		for _, interfaces := range paths {
+			for name, info := range interfaces {
+				part, is := strings.CutSuffix(name, ".FirmwareInfo")
+				if !is {
+					continue
+				}
+				b, okBus := busNumber(interfaces[part]["Bus"].Data)
+				a, okAddress := busNumber(interfaces[part]["Address"].Data)
+				iana, okIANA := busNumber(info["VendorIANA"].Data)
+				var compatible string
+				err := json.Unmarshal(info["CompatibleHardware"].Data, &compatible)
+				if err != nil || !okBus || !okAddress || !okIANA ||
+					b != bus || a != address || compatible == "" || len(compatible) > 255 || iana == 0 || iana > math.MaxUint32 {
+					continue
+				}
+				if u := (updater{compatible, uint32(iana)}); !slices.Contains(out, u) {
+					out = append(out, u)
+				}
+			}
 		}
 	}
+	slices.SortFunc(out, func(a, b updater) int {
+		return cmp.Or(strings.Compare(a.compatible, b.compatible), cmp.Compare(a.iana, b.iana))
+	})
 	return out
 }
 
@@ -355,8 +361,8 @@ func TestLiveCPLD(t *testing.T) {
 			return target != ""
 		})
 		u := configured(t, f)
-		device := []pldmDescriptor{{pldm.DescriptorIANA, binary.LittleEndian.AppendUint32(nil, u.iana)},
-			{vendorDescriptor, append(append([]byte{pldm.StringASCII, byte(len(u.compatible))}, u.compatible...), 0)}}
+		device := []pldmDescriptor{{ianaDescriptor, binary.LittleEndian.AppendUint32(nil, u.iana)},
+			{vendorDescriptor, append(append([]byte{asciiString, byte(len(u.compatible))}, u.compatible...), 0)}}
 		update := func(usercode uint32, pages int) string {
 			version := fmt.Sprintf("%08x", usercode)
 			fill := sha256.Sum256([]byte(version))[0]

@@ -3,7 +3,9 @@
 #
 # Runs the tests with real nodes of the parliament whose source is at DIR on the tyto this script lies in and its test roost,
 # so that a change here that breaks parliament shows here. parliament starts tyto as a program, and reads its API and what it
-# prints; it takes roost by its own go.mod. Most of these tests need Linux.
+# prints. The packages of tyto and of roost that it compiles against are those of the releases that its own go.mod names, so
+# this holds the program at hand to the client of a release, by all that nodeapi/nodetest of that release says of a node. Most of
+# these tests need Linux.
 set -euo pipefail
 shopt -s inherit_errexit
 if [ $# -ne 1 ]; then

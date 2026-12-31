@@ -8,6 +8,7 @@ import (
 
 	"github.com/sineferro/libhootl/api/gqlguard"
 	"github.com/sineferro/roost/platform/statekey"
+	"github.com/sineferro/tyto/nodeapi/bodies"
 	"github.com/sineferro/tyto/operator"
 )
 
@@ -52,7 +53,7 @@ type (
 	}
 	value struct {
 		q  *question
-		is *operator.MachineValue
+		is *bodies.MachineValue
 	}
 	keyed struct { // what shows a key
 		q              *question

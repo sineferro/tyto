@@ -3,9 +3,7 @@
 package main_test
 
 import (
-	"bufio"
 	"context"
-	"debug/buildinfo"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -34,7 +32,7 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// releaseBin builds the binary as the build workflow does, once. A cold build takes minutes on a loaded runner, where it
+// releaseBin builds the binary as make dist does, once. A cold build takes minutes on a loaded runner, where it
 // competes with every other test process, so it is bounded by the test binary's own deadline rather than a fixed bound,
 // and not by the first caller's context, whose end would cancel it for the next.
 func releaseBin(t *testing.T) string {
@@ -58,61 +56,56 @@ func releaseBin(t *testing.T) string {
 	return release.bin
 }
 
-// buildCmd is the build of the binary into bin, as the build workflow builds it, with tags added.
+// stamp is the version that the binary is built with.
+const stamp = "v0.0.0-0a1b2c3"
+
+// buildCmd is the build of the binary into bin, as make dist builds it, with tags added.
 func buildCmd(ctx context.Context, bin string, tags ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, "go", append(append([]string{"build", "-trimpath"}, tags...), "-o", bin, ".")...)
+	args := append([]string{"build", "-trimpath", "-ldflags", "-X main.stamped=" + stamp, "-o", bin}, tags...)
+	cmd := exec.CommandContext(ctx, "go", append(args, ".")...)
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOFLAGS=-mod=readonly", "GOWORK=off")
 	return cmd
 }
 
-// allowedModules reads the release binary's module allowlist: one path per line, # for comments.
-func allowedModules(t *testing.T) []string {
+const moduleList = "scripts/release-modules.txt"
+
+// checked is what the check of a program to ship says of bin, which has to be of version and link the modules of list.
+func checked(t *testing.T, list, bin, version string) (string, error) {
 	t.Helper()
-	f, err := os.Open(filepath.Join("scripts", "release-modules.txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	var out []string
-	s := bufio.NewScanner(f)
-	for s.Scan() {
-		if l := strings.TrimSpace(s.Text()); l != "" && !strings.HasPrefix(l, "#") {
-			out = append(out, l)
-		}
-	}
-	if err := s.Err(); err != nil {
-		t.Fatal(err)
-	}
-	return out
+	out, err := exec.CommandContext(t.Context(), "go", "tool", "release", "check", "--modules", list, bin, version).
+		CombinedOutput()
+	return string(out), err
 }
 
-// offList are the modules the build information of bin names that allow does not.
-func offList(t *testing.T, bin string, allow []string) []string {
-	t.Helper()
-	info, err := buildinfo.ReadFile(bin)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var out []string
-	for _, m := range info.Deps {
-		if !slices.Contains(allow, m.Path) {
-			out = append(out, m.Path)
-		}
-		if m.Replace != nil {
-			out = append(out, m.Path+" (replaced)")
-		}
-	}
-	return out
-}
-
-func TestReleaseModules(t *testing.T) {
+// The binary to ship passes the check that its build makes: it links the modules of the list, no more and no fewer, and says
+// its version. What the capture tools write names the roost in it.
+func TestReleaseBinary(t *testing.T) {
 	bin := releaseBin(t)
-	allow := allowedModules(t)
-	if off := offList(t, bin, allow); len(off) != 0 {
-		t.Errorf("the release binary links modules off the allowlist: %v", off)
+	has, err := os.ReadFile(moduleList)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if off := offList(t, bin, allow[1:]); len(off) != 1 || off[0] != allow[0] {
-		t.Errorf("a module struck from the allowlist not caught: %v", off)
+	other := func(text string) string {
+		file := filepath.Join(t.TempDir(), "modules.txt")
+		if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return file
+	}
+	const struck = "github.com/graph-gophers/graphql-go"
+	short := strings.Replace(string(has), struck+"\n", "", 1)
+	for _, c := range []struct{ name, list, version, says string }{
+		{"as it is", moduleList, stamp, ""},
+		{"another version", moduleList, "v0.0.0-3c2b1a0", "does not hold the version"},
+		{"a module struck from the list", other(short), stamp, "links " + struck + ", which"},
+		{"a line that is stale", other(string(has) + "example.org/gone\n"), stamp, "lists example.org/gone, which"},
+	} {
+		if out, err := checked(t, c.list, bin, c.version); (err == nil) != (c.says == "") || !strings.Contains(out, c.says) {
+			t.Errorf("%s: %v\n%s", c.name, err, out)
+		}
+	}
+	if out, err := exec.CommandContext(t.Context(), "scripts/check-mark.sh", bin).CombinedOutput(); err != nil {
+		t.Errorf("%v\n%s", err, out)
 	}
 }
 
@@ -218,8 +211,7 @@ func TestReleaseHasNoHook(t *testing.T) {
 	if out, err := buildCmd(t.Context(), bin, "-tags", "testhooks").CombinedOutput(); err != nil {
 		t.Fatalf("go build -tags testhooks: %v\n%s", err, out)
 	}
-	if out, err := exec.CommandContext(t.Context(), "scripts/check-release-binary.sh", bin).CombinedOutput(); err == nil ||
-		!strings.Contains(string(out), "built with the tags testhooks") {
+	if out, err := checked(t, moduleList, bin, stamp); err == nil || !strings.Contains(out, "built with the tags testhooks") {
 		t.Errorf("the check of a binary to ship lets the hooks build pass: %v\n%s", err, out)
 	}
 	released, hooked := nm(releaseBin(t)), nm(bin)

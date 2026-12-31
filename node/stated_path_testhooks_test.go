@@ -13,10 +13,10 @@ import (
 
 	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/roost/platform"
+	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/admitted"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
-	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node/nodetest"
 )
 
@@ -119,10 +119,10 @@ func TestStatedByPathRefused(t *testing.T) {
 			`node 1, "/redfish/v1/Nope", "mac": `},
 		"a name that is none":            {one(bmcNIC, "address", secret), ErrNoText, `node 1, "` + bmcNIC + `", "address": `},
 		"a number that it does not show": {one(bmcNIC, "serial", "PLANTED"), ErrNoText, `node 1, "` + bmcNIC + `", "serial": `},
-		"a text that is no address": {one(bmcNIC, "mac", "PLANTED"), machine.ErrNumber,
+		"a text that is no address": {one(bmcNIC, "mac", "PLANTED"), statekey.ErrNumber,
 			`node 1, "` + bmcNIC + `", "mac": `},
-		"a group's address": {one(bmcNIC, "mac", "3d:6d:66:00:40:08"), machine.ErrGroup, `node 1, "` + bmcNIC + `", "mac": `},
-		"a part's number that is none": {one(cardAt, "serial", "PLANTED\n"), machine.ErrControl,
+		"a group's address": {one(bmcNIC, "mac", "3d:6d:66:00:40:08"), statekey.ErrGroup, `node 1, "` + bmcNIC + `", "mac": `},
+		"a part's number that is none": {one(cardAt, "serial", "PLANTED\n"), statekey.ErrControl,
 			`node 1, "` + cardAt + `", "serial": `},
 		"one address of two nodes": {given{1: {bmcNIC: {"mac": secret}}, 2: {boardNICs + "/1": {"mac": secret}}}, ErrTwice,
 			`node 2, "` + boardNICs + `/1", "mac": `},

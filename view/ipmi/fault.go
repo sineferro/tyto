@@ -5,7 +5,7 @@ package ipmi
 import (
 	"time"
 
-	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/tyto/view/fault"
 )
 
@@ -68,7 +68,7 @@ func (f Fault) Valid() bool {
 }
 
 // Matches says whether f matches a request of the command, which came in a session or in none.
-func (f Fault) Matches(c Command, inSession bool) bool {
+func (f Fault) Matches(c ipmi.Command, inSession bool) bool {
 	return (inSession || f.Kind != FaultExpire) &&
 		(f.NetFn == nil || *f.NetFn == c.NetFn) && (f.Command == nil || *f.Command == c.Number)
 }

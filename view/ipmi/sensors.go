@@ -5,9 +5,8 @@ package ipmi
 import (
 	"encoding/binary"
 
-	"github.com/sineferro/libhootl/net/rmcp"
-	"github.com/sineferro/roost/ipmi"
-	"github.com/sineferro/roost/ipmi/records"
+	"github.com/sineferro/libhootl/ipmi"
+	"github.com/sineferro/libhootl/ipmi/records"
 	"github.com/sineferro/tyto/controller/ipmitable"
 )
 
@@ -25,8 +24,8 @@ type InvalidSensor struct {
 }
 
 const (
-	netFnSensor  = 0x04
-	netFnStorage = 0x0a
+	netFnSensor  = ipmi.NetFnSensor
+	netFnStorage = ipmi.NetFnStorage
 )
 
 // The completion codes that IPMI fixes for the record and sensor commands.
@@ -37,14 +36,14 @@ const (
 	notOfSensor   = 0xcd
 )
 
-var sensorCommands = map[Command]entry{
-	{netFnStorage, 0x20}: {rmcp.PrivilegeUser, (*call).repositoryInfo},
-	{netFnStorage, 0x22}: {rmcp.PrivilegeUser, (*call).reserveRepository},
-	{netFnStorage, 0x23}: {rmcp.PrivilegeUser, (*call).record},
-	{netFnSensor, 0x23}:  {rmcp.PrivilegeUser, (*call).sensorFactors},
-	{netFnSensor, 0x25}:  {rmcp.PrivilegeUser, (*call).sensorHysteresis},
-	{netFnSensor, 0x27}:  {rmcp.PrivilegeUser, (*call).sensorThresholds},
-	{netFnSensor, 0x2d}:  {rmcp.PrivilegeUser, (*call).sensorReading},
+var sensorCommands = map[ipmi.Command]entry{
+	{NetFn: netFnStorage, Number: 0x20}: {ipmi.PrivilegeUser, (*call).repositoryInfo},
+	{NetFn: netFnStorage, Number: 0x22}: {ipmi.PrivilegeUser, (*call).reserveRepository},
+	{NetFn: netFnStorage, Number: 0x23}: {ipmi.PrivilegeUser, (*call).record},
+	{NetFn: netFnSensor, Number: 0x23}:  {ipmi.PrivilegeUser, (*call).sensorFactors},
+	{NetFn: netFnSensor, Number: 0x25}:  {ipmi.PrivilegeUser, (*call).sensorHysteresis},
+	{NetFn: netFnSensor, Number: 0x27}:  {ipmi.PrivilegeUser, (*call).sensorThresholds},
+	{NetFn: netFnSensor, Number: 0x2d}:  {ipmi.PrivilegeUser, (*call).sensorReading},
 }
 
 // repository is the sensor data record repository, which nothing changes.

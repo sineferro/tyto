@@ -7,7 +7,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/sineferro/libhootl/qemu/devices/ipmi"
+	"github.com/sineferro/libhootl/ipmi"
+	"github.com/sineferro/libhootl/qemu/devices/inband"
 )
 
 // ErrUntaken is a request over a KCS channel or the SSIF whose first byte the firmware never took: nothing on its side reads
@@ -22,8 +23,8 @@ func (c *Controller) AskOver(ctx context.Context, channel int, patience time.Dur
 	if channel == 0 && c.cfg.Recipe.SSIF == nil {
 		return Reply{Code: CodeUnavailable}, ErrNoInband
 	}
-	return c.ask(ctx, rq, patience+messageBound(), func(ctx context.Context, r *run, body []byte) ([]byte, error) {
-		m := ipmi.Message{Bytes: body, Patience: patience, Once: true}
+	return c.ask(ctx, rq, patience+messageBound(), func(ctx context.Context, r *run, q ipmi.Request) (ipmi.Answer, error) {
+		m := inband.Message{Request: q, Patience: patience, Once: true}
 		if channel == 0 {
 			return c.overSSIF(ctx, r, m)
 		}

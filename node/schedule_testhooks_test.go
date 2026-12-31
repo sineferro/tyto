@@ -18,7 +18,7 @@ import (
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/operator"
+	"github.com/sineferro/tyto/nodeapi"
 )
 
 func TestScheduleLevelBarrier(t *testing.T) {
@@ -338,7 +338,7 @@ func TestScheduleAtOnceJoins(t *testing.T) {
 				if got := nodetest.Within(t, under); got != 200 {
 					t.Errorf("the request under way = %d, want it answered", got)
 				}
-				if e := scheduleOf(t, r.n).Entries; len(e) != 1 || e[0].State != operator.StateFired || e[0].Status != 204 {
+				if e := scheduleOf(t, r.n).Entries; len(e) != 1 || e[0].State != nodeapi.Fired || e[0].Status != 204 {
 					t.Errorf("the schedule is %+v, want the level fired, answered 204", e)
 				}
 				if got := imageOf(t, r); got != "IMG-ALPHA-STD-L2.bin" {

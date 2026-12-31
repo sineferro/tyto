@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/qemu/devices/espi/espitest"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
@@ -207,7 +208,7 @@ func TestEmulatedESPI(t *testing.T) {
 			guest := make(chan struct{})
 			go func() { // a guest's, which no close of the node's ends by itself
 				defer close(guest)
-				e.n.bmc.HostIPMI().Ask(context.Background(), 6, 0, 1, nil)
+				e.n.bmc.HostIPMI().Ask(context.Background(), ipmi.Request{NetFn: 6, Command: 1})
 			}()
 			e.clk.AwaitArms(t, busWait, waits+2)
 			e.stop()

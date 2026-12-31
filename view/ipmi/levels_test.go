@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/net/rmcp"
 	view "github.com/sineferro/tyto/view/ipmi"
 )
@@ -15,7 +16,7 @@ import (
 var leveled = []struct {
 	netFn, command uint8
 	data           []byte
-	level          rmcp.Privilege
+	level          ipmi.Privilege
 	code           uint8
 }{
 	{app, getDeviceID, nil, user, 0},
@@ -68,8 +69,8 @@ func TestLevels(t *testing.T) {
 			d.lan = laid().lan
 			d.devices = map[uint8][]byte{0: counting(10)}
 			r := chassisDesk(t, d, view.Config{SEL: true, Records: repositoryOf(t),
-				Levels: map[view.Command]rmcp.Privilege{{NetFn: app, Number: setLevel}: callback}})
-			for _, level := range []rmcp.Privilege{c.level - 1, c.level} {
+				Levels: map[ipmi.Command]ipmi.Privilege{{NetFn: app, Number: setLevel}: callback}})
+			for _, level := range []ipmi.Privilege{c.level - 1, c.level} {
 				s := r.raised(r.console(uint16(level)), asking(rmcp.Role(0x10|level), as("root")), level)
 				d.asked = nil
 				_, err := s.Command(r.ctx, c.netFn, c.command, c.data...)

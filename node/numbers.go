@@ -7,23 +7,24 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sineferro/libhootl/files/jsondoc"
+	"github.com/sineferro/libhootl/encoding/jsondoc"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node/blueprint"
+	"github.com/sineferro/tyto/nodeapi"
 	"github.com/sineferro/tyto/operator"
 )
 
 // numbers are the numbers of the node's hardware as they are now: those of its parts, and those that its controllers' resources
 // show and no part has, but for those that the firmware of an emulated controller has of its own.
-func (n *Node) numbers() operator.Numbers {
+func (n *Node) numbers() nodeapi.Numbers {
 	n.modelNow().made.LookForNumbers()
 	defer n.operated()()
 	mo := n.model
-	out := operator.Numbers{Parts: map[string]map[string]string{}, Resources: map[string]map[string]string{}}
+	out := nodeapi.Numbers{Parts: map[string]map[string]string{}, Resources: map[string]map[string]string{}}
 	for k, text := range mo.m.Numbered().All() {
 		part, name, _ := strings.Cut(k.Name(), ".")
 		put(out.Parts, part, name, text)
@@ -75,7 +76,7 @@ func (n *Node) numbersAt(path string, unowned bool) map[string]string {
 
 // renumber gives the node's hardware the numbers given, all of them or none, and is those of the parts and the resources named
 // as they are then.
-func (n *Node) renumber(given operator.Numbers) (operator.Numbers, error) {
+func (n *Node) renumber(given nodeapi.Numbers) (nodeapi.Numbers, error) {
 	n.modelNow().made.LookForNumbers()
 	defer n.operated()()
 	mo := n.model
@@ -87,7 +88,7 @@ func (n *Node) renumber(given operator.Numbers) (operator.Numbers, error) {
 				err = s.part(k, given.Parts[part][name])
 			}
 			if err != nil {
-				return operator.Numbers{}, operator.At(operator.NumberAt{Part: part, Name: name}, err)
+				return nodeapi.Numbers{}, operator.At(operator.NumberAt{Part: part, Name: name}, err)
 			}
 		}
 	}
@@ -98,21 +99,21 @@ func (n *Node) renumber(given operator.Numbers) (operator.Numbers, error) {
 		for _, name := range slices.Sorted(maps.Keys(given.Resources[path])) {
 			at := operator.NumberAt{Resource: path, Name: name}
 			if n.own(mo, kept, name) {
-				return operator.Numbers{}, operator.At(at, errOwnNumber)
+				return nodeapi.Numbers{}, operator.At(at, errOwnNumber)
 			}
 			was, has := shown[name]
 			if !has {
-				return operator.Numbers{}, operator.At(at, operator.Invalid("invalid", machine.ErrNoRow))
+				return nodeapi.Numbers{}, operator.At(at, operator.Invalid("invalid", machine.ErrNoRow))
 			}
 			if err := s.place(mo.made.Numbered(kept)[name], was, given.Resources[path][name]); err != nil {
-				return operator.Numbers{}, operator.At(at, err)
+				return nodeapi.Numbers{}, operator.At(at, err)
 			}
 		}
 	}
 	if len(s.changed) > 0 {
 		mo.made.Renumbered()
 		if err := operator.Carried(n.actHeld(machine.Renumber{Numbers: n.everywhere(s), Of: mo.made.Brought()})); err != nil {
-			return operator.Numbers{}, err
+			return nodeapi.Numbers{}, err
 		}
 		n.forget(s)
 	}
@@ -140,13 +141,13 @@ func (s statement) part(k statekey.Key, text string) error {
 
 // place takes text for the number x, which a resource shows as was. It may be what a client wrote there, over the number.
 func (s statement) place(x blueprint.Number, was, text string) error {
-	if machine.Same(x.Key, was, text) {
+	if machine.KindOf(x.Key).Same(was, text) {
 		if held, of := maps.Collect(s.held.All())[x.Of]; of {
 			s.still[x.Of] = held
 		}
 		return nil
 	}
-	if err := machine.Fits(x.Key, was, text); err != nil {
+	if err := machine.KindOf(x.Key).Fits(was, text); err != nil {
 		return operator.Invalid("invalid", err)
 	}
 	number := machine.Bare(x.Key, text)
@@ -159,7 +160,7 @@ func (s statement) place(x blueprint.Number, was, text string) error {
 }
 
 func (s statement) change(k statekey.Key, text string) error {
-	if said, twice := s.changed[k]; twice && !machine.Same(k, said, text) {
+	if said, twice := s.changed[k]; twice && !machine.KindOf(k).Same(said, text) {
 		return operator.Invalid("contradicted")
 	}
 	s.changed[k] = text
@@ -185,7 +186,7 @@ func (n *Node) everywhere(s statement) map[statekey.Key]string {
 		}
 		was, has := in.Value(k)
 		for _, c := range strays {
-			if has && machine.KindOf(c.Key) == machine.KindOf(k) && machine.Same(k, was.Text, c.Value.Text) {
+			if has && machine.KindOf(c.Key) == machine.KindOf(k) && machine.KindOf(k).Same(was.Text, c.Value.Text) {
 				out[c.Key] = text
 			}
 		}
@@ -215,8 +216,8 @@ func (n *Node) forget(s statement) {
 }
 
 // numbersOf are the numbers now of the parts and the resources that given names, and all that wait.
-func (n *Node) numbersOf(given operator.Numbers) operator.Numbers {
-	out := operator.Numbers{Parts: map[string]map[string]string{}, Resources: map[string]map[string]string{}}
+func (n *Node) numbersOf(given nodeapi.Numbers) nodeapi.Numbers {
+	out := nodeapi.Numbers{Parts: map[string]map[string]string{}, Resources: map[string]map[string]string{}}
 	for k, text := range n.model.m.Numbered().All() {
 		part, name, _ := strings.Cut(k.Name(), ".")
 		if _, named := given.Parts[part]; named {

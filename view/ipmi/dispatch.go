@@ -6,8 +6,8 @@ import (
 	"errors"
 	"slices"
 
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/net/rmcp"
-	"github.com/sineferro/tyto/controller/ipmitable"
 )
 
 const (
@@ -21,7 +21,7 @@ const (
 
 // entry is a command the engine serves, and the level it needs.
 type entry struct {
-	level rmcp.Privilege
+	level ipmi.Privilege
 	run   runner
 }
 
@@ -110,7 +110,7 @@ func (c *call) answer(s *session, m rmcp.Message, send func([]byte) []byte) []by
 	e := c.e
 	served, f := true, Fault{}
 	if came := e.cfg.came; came != nil {
-		c.outside(func() { f, served = came(Command{NetFn: m.NetFn, Number: m.Command}, s != nil) })
+		c.outside(func() { f, served = came(ipmi.Command{NetFn: m.NetFn, Number: m.Command}, s != nil) })
 	}
 	switch {
 	case !served:
@@ -162,7 +162,7 @@ func (c *call) lost(s *session, m rmcp.Message, kind FaultKind) []byte {
 
 // ranOf is what Config.Ran is told of a request as it is now, with no more than the fault that applied to it.
 func (c *call) ranOf(s *session, m rmcp.Message, kind FaultKind) Ran {
-	r := Ran{Channel: c.e.cfg.channel, Command: Command{NetFn: m.NetFn, Number: m.Command}, Length: len(m.Data), At: c.now,
+	r := Ran{Channel: c.e.cfg.channel, Command: ipmi.Command{NetFn: m.NetFn, Number: m.Command}, Length: len(m.Data), At: c.now,
 		Fault: kind}
 	if s != nil {
 		r.Session, r.Level = s.id, s.level
@@ -189,7 +189,7 @@ func (c *call) unanswered(s *session, m rmcp.Message, kind FaultKind) {
 // does, but for one to a request too short to name any.
 func (c *call) carry(s *session, m rmcp.Message, f Fault, send func([]byte) []byte) []byte {
 	ran := c.ranOf(s, m, f.Kind)
-	group, named := ipmitable.GroupOf(m.NetFn, m.Data)
+	group, named := ipmi.GroupOf(m.NetFn, m.Data)
 	code, out := f.Code, []byte(nil)
 	switch {
 	case f.Kind == FaultCode:
@@ -218,7 +218,7 @@ func (c *call) carry(s *session, m rmcp.Message, f Fault, send func([]byte) []by
 
 // run runs a command, the engine's own or else one of Config.OEM, and gives its answer but for the group.
 func (c *call) run(s *session, m rmcp.Message) (uint8, []byte) {
-	cmd, ok := c.e.cfg.commands[Command{NetFn: m.NetFn, Number: m.Command}]
+	cmd, ok := c.e.cfg.commands[ipmi.Command{NetFn: m.NetFn, Number: m.Command}]
 	if !ok {
 		cmd, ok = c.oem(m)
 	}

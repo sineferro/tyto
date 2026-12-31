@@ -12,13 +12,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/sineferro/libhootl/qemu/child"
 	"github.com/sineferro/roost/platform"
-	"github.com/sineferro/tyto/internal/qemu"
-)
-
-const (
-	monitorFD = 3
-	consoleFD = 4
 )
 
 // storageNames is, for each storage entry of r, its file name in the directory, numbered per kind in file order.
@@ -88,7 +83,7 @@ func commandLine(r *platform.Recipe, parts []Part, dir string, macs map[string][
 	args := []string{"-no-user-config", "-display", "none", "-audio", "none", "-S",
 		"-machine", r.Machine.Type + kv(r.Machine.Options)}
 	if sandboxed {
-		args = append([]string{"-sandbox", qemu.Sandbox}, args...)
+		args = append([]string{"-sandbox", child.Sandbox}, args...)
 	}
 	if r.Machine.Memory > 0 {
 		args = append(args, "-m", strconv.FormatInt(int64(r.Machine.Memory)>>20, 10))
@@ -98,7 +93,7 @@ func commandLine(r *platform.Recipe, parts []Part, dir string, macs map[string][
 	}
 	names := storageNames(r)
 	for i, s := range r.Storage {
-		file := "file=" + qemu.Quote(filepath.Join(dir, names[i])) + ",if="
+		file := "file=" + child.Quote(filepath.Join(dir, names[i])) + ",if="
 		if s.As == platform.StorageEMMC {
 			file += "sd"
 		} else {
@@ -122,7 +117,7 @@ func commandLine(r *platform.Recipe, parts []Part, dir string, macs map[string][
 		case len(path) > maxSocket:
 			return nil, ErrSocketPath
 		}
-		moreFwd += ",hostfwd=unix:" + qemu.Quote(path) + "-:" + strconv.Itoa(guest)
+		moreFwd += ",hostfwd=unix:" + child.Quote(path) + "-:" + strconv.Itoa(guest)
 	}
 	for k, p := range r.Network {
 		mac, ok := macs[p.Port]
@@ -132,7 +127,7 @@ func commandLine(r *platform.Recipe, parts []Part, dir string, macs map[string][
 		id := "n" + strconv.Itoa(k)
 		net := "user,id=" + id + ",restrict=on"
 		if p.Serves {
-			net += ",hostfwd=unix:" + qemu.Quote(https) + "-:443"
+			net += ",hostfwd=unix:" + child.Quote(https) + "-:443"
 			if packets != "" {
 				net += ",hostfwd=udp:" + phost + ":" + pport + "-:623"
 			}
@@ -161,7 +156,7 @@ func commandLine(r *platform.Recipe, parts []Part, dir string, macs map[string][
 		if len(path) > maxSocket {
 			return nil, ErrSocketPath
 		}
-		args = append(args, "-gdb", "unix:"+qemu.Quote(path)+",server=on,wait=off")
+		args = append(args, "-gdb", "unix:"+child.Quote(path)+",server=on,wait=off")
 	}
 	bus, err := espiArgs(r, dir)
 	if err != nil {
@@ -172,7 +167,7 @@ func commandLine(r *platform.Recipe, parts []Part, dir string, macs map[string][
 		return nil, err
 	}
 	args = append(append(append(append(args, played...), bus...), usb...),
-		"-chardev", "socket,id=qmp,fd="+strconv.Itoa(monitorFD), "-object", "monitor-qmp,id=mon0,chardev=qmp",
-		"-chardev", "socket,id=con,fd="+strconv.Itoa(consoleFD), "-serial", "chardev:con")
+		"-chardev", "socket,id=qmp,fd="+strconv.Itoa(child.MonitorFD), "-object", "monitor-qmp,id=mon0,chardev=qmp",
+		"-chardev", "socket,id=con,fd="+strconv.Itoa(child.ConsoleFD), "-serial", "chardev:con")
 	return uartArgs(r, dir, args)
 }

@@ -8,7 +8,8 @@ import (
 
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/operator"
+	"github.com/sineferro/tyto/nodeapi"
+	"github.com/sineferro/tyto/nodeapi/bodies"
 )
 
 // living is the node's model and the number of the life it is of.
@@ -19,21 +20,21 @@ func (n *Node) living() (*model, int) {
 }
 
 // machineState is the machine's state, for the operator.
-func (n *Node) machineState() operator.MachineState {
+func (n *Node) machineState() bodies.MachineState {
 	return n.stateOf(n.living())
 }
 
 // stateOf is the state of the machine of mo, which is of the life numbered so, at one instant.
-func (n *Node) stateOf(mo *model, life int) operator.MachineState {
+func (n *Node) stateOf(mo *model, life int) bodies.MachineState {
 	in := mo.m.Compared()
-	s := operator.MachineState{Now: in.Now(), Life: life, Seq: in.Seq(), State: toldOf(in)}
+	s := bodies.MachineState{Now: in.Now(), Life: life, Seq: in.Seq(), State: toldOf(in)}
 	s.StructureDigest, s.PresentationDigest = n.digestsOf(mo)
 	return s
 }
 
 // toldOf is all that the operator is told of what the machine held at an instant.
-func toldOf(in machine.Compared) []operator.MachineValue {
-	var state []operator.MachineValue
+func toldOf(in machine.Compared) []bodies.MachineValue {
+	var state []bodies.MachineValue
 	for _, c := range in.State() {
 		if !machine.IsMark(c.Key) {
 			state = append(state, valueOf(c))
@@ -43,7 +44,7 @@ func toldOf(in machine.Compared) []operator.MachineValue {
 }
 
 // machineChanges is what changed in the machine after the event after, for the operator.
-func (n *Node) machineChanges(after uint64) operator.MachineChanges {
+func (n *Node) machineChanges(after uint64) bodies.MachineChanges {
 	mo, life := n.living()
 	in := mo.m.View()
 	batches, _, kept := mo.m.Events(after)
@@ -55,15 +56,15 @@ func (n *Node) machineChanges(after uint64) operator.MachineChanges {
 
 // pageOf is as many whole instants of batches as an answer has room for. An instant may have several batches: one act can be
 // made of others, and a clock may stand.
-func pageOf(batches []machine.Batch, after uint64) operator.MachineChanges {
-	out := operator.MachineChanges{Seq: after, Whole: true}
+func pageOf(batches []machine.Batch, after uint64) bodies.MachineChanges {
+	out := bodies.MachineChanges{Seq: after, Whole: true}
 	for len(batches) > 0 {
 		n := 1
 		for n < len(batches) && batches[n].At.Equal(batches[0].At) {
 			n++
 		}
 		told := toldAfter(batches[:n], after)
-		if len(out.Changes)+len(told) > operator.MaxChanges {
+		if len(out.Changes)+len(told) > nodeapi.MaxChanges {
 			out.More, out.Whole = true, out.Seq > after
 			break
 		}
@@ -74,21 +75,21 @@ func pageOf(batches []machine.Batch, after uint64) operator.MachineChanges {
 }
 
 // toldAfter is all that the operator is told of the events after the event after.
-func toldAfter(batches []machine.Batch, after uint64) []operator.MachineChange {
-	var changes []operator.MachineChange
+func toldAfter(batches []machine.Batch, after uint64) []bodies.MachineChange {
+	var changes []bodies.MachineChange
 	for _, b := range batches {
 		for _, e := range b.Events {
 			if e.Seq > after && !machine.IsMark(e.Key) {
 				changes = append(changes,
-					operator.MachineChange{Seq: e.Seq, At: b.At, MachineValue: valueOf(e.Change), Gone: e.Gone})
+					bodies.MachineChange{Seq: e.Seq, At: b.At, MachineValue: valueOf(e.Change), Gone: e.Gone})
 			}
 		}
 	}
 	return changes
 }
 
-func valueOf(c machine.Change) operator.MachineValue {
-	v := operator.MachineValue{Key: c.Key.String()}
+func valueOf(c machine.Change) bodies.MachineValue {
+	v := bodies.MachineValue{Key: c.Key.String()}
 	switch {
 	case c.Gone:
 	case c.Value.Validity == machine.Valid:
@@ -101,15 +102,15 @@ func valueOf(c machine.Change) operator.MachineValue {
 
 // controllerClocks is the time on the clock of each controller the node simulates, by name, for the operator. One that is out
 // shows none, an emulated one too, whose clock its firmware keeps while it is in.
-func (n *Node) controllerClocks() []operator.ControllerClock {
+func (n *Node) controllerClocks() []nodeapi.ControllerClock {
 	sims, m := n.lifeNow().controllers(), n.modelNow().m
-	var rows []operator.ControllerClock
+	var rows []nodeapi.ControllerClock
 	for _, id := range slices.Sorted(maps.Keys(sims)) {
 		switch {
 		case m.Out(id):
-			rows = append(rows, operator.ControllerClock{Controller: id, Reason: operator.ClockAbsent})
+			rows = append(rows, nodeapi.ControllerClock{Controller: id, Reason: nodeapi.ClockAbsent})
 		case n.emulatedOf(answerer.ID(id)) == nil:
-			rows = append(rows, operator.ControllerClock{Controller: id, Now: sims[id].Clock()})
+			rows = append(rows, nodeapi.ControllerClock{Controller: id, Now: sims[id].Clock()})
 		}
 	}
 	return rows

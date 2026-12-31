@@ -21,14 +21,13 @@ import (
 	"time"
 
 	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/net/rmcp"
 	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
-	"github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/vm"
@@ -638,7 +637,7 @@ func (h *hosted) chassis(command uint8, data ...byte) []byte {
 	if _, err := s.Command(ctx, ipmi.NetFnApp, 0x3b, operator); err != nil {
 		h.t.Fatalf("the session's privilege: %v", err)
 	}
-	m, err := s.Command(ctx, ipmitable.NetFnChassis, command, data...)
+	m, err := s.Command(ctx, ipmi.NetFnChassis, command, data...)
 	if err != nil {
 		h.t.Fatalf("chassis command %#x: %v", command, err)
 	}

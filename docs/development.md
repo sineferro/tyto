@@ -18,6 +18,11 @@ Simulator:
 - `node/board`: an emulated controller wired to a node's machine and sockets, which knows its node by a few values and
   functions.
 - `operator`, `operator/graph`: the operator API, and what answers its questions in GraphQL.
+- `nodeapi`: a client of the operator API in Go. `nodeapi/bodies` has the bodies that it and the server share,
+  `nodeapi/fake` is a node in memory for the tests of a program that uses the client, `nodeapi/nodetest` is what the fake and a
+  real node are both held to, and `nodeapi/e2e` holds a real one to that.
+- `inventory`: the file of `tyto serve --inventory`, its type, its writer and its reader. As
+  `nodeapi`, it links nothing of a node.
 - `controller`, `machine`: the simulated management controller, and what every machine offers its observers.
 - `view/https`, `view/ipmi`: the Redfish and the IPMI over LAN listeners.
 - `controller/ipmitable`: what a controller and the IPMI listener say to each other of the users, the chassis and the rest.
@@ -31,10 +36,6 @@ Commands:
   node, run as this command runs them.
 - `internal/roostcheck`: holds a roost's starts to the start a node makes of each.
 - `internal/provenance`: how a roost's digest and the label of its revision are named together.
-
-Internal codecs:
-
-- `internal/bmcext`: an emulated controller's in-band channel.
 
 The guest's metadata address:
 
@@ -71,7 +72,8 @@ of its own, leave the workspace out: they judge the release of roost that `go.mo
 released, the first fail and the last fails or is skipped. The test in
 `testing/local` that compares the test roost judges that release too, and fails where it cannot be fetched.
 
-To take a release of libhootl, publish it, do step 2 below with its name, and step 4. To take a release of roost:
+To take a release of libhootl, publish it, do step 2 below with its name, and step 4. `action.yml` names one too, by
+its commit: `git ls-remote --tags https://github.com/sineferro/libhootl` has that. To take a release of roost:
 
 1. Publish it: a tag on roost's `main`.
 2. `go get github.com/sineferro/roost@<tag> && go mod tidy`, here and in `testing/clients/goipmi`.
@@ -101,8 +103,8 @@ release of roost: add it here, and to the list in `testing/local/local_test.go`.
   reported, and a run that failed anything else lists every test and package it failed (`gatecheck -failed`): a test
   with its errors, a package with its build's output, its first panic, or the last of its own output. A run cut short
   is no run that failed nothing: one that holds no package is refused with exit 1, and a package with no result is
-  listed. CI's unit
-  workflow judges `tools.txt`, `replay.txt`, `model.txt`, `telemetry.txt`, `ipmi.txt`, `host.txt` and
+  listed. CI
+  judges `tools.txt`, `replay.txt`, `model.txt`, `telemetry.txt`, `ipmi.txt`, `host.txt` and
   `emulated.txt` (the Makefile's `CIGATES`) with one `make gate-ci FROM=<file>`, which takes the Go cases from the tagged
   pass `make test COUNT=1 JSONDIR=<dir>` already made (`<dir>/test-hooks.json`) instead of running the tests again, and
   still runs the scenarios; it needs `python3` and the network for the scenarios that run a client tool. `make gate ROOST=<dir> GATES=<file>` runs only the case lines,
@@ -143,7 +145,7 @@ release of roost: add it here, and to the list in `testing/local/local_test.go`.
   too, so a journey run by `go test` alone, on a guest of the system's own kernel, differs from its recording by the
   guest: export the lines that `scripts/guest-kernel.sh <cache>` prints first. The cases that run without QEMU are in
   `testing/gates/host.txt`, judged with the other gates files; the cases only the journeys carry are in
-  `testing/gates/host-vm.txt`, which `make journeys` judges. The `emulation` workflow runs the journeys ([make targets
+  `testing/gates/host-vm.txt`, which `make journeys` judges. The workflow `ci` runs the journeys ([make targets
   and CI](#make-targets-and-ci)). [host-vm.md](guides/host-vm.md) is the guide to the host itself.
 - **Tests that boot a guest or a firmware are few**, and each is a whole journey on one node. What the emulator said is recorded
   and replayed in unit tests, which is where the negative cases go. A new journey replaces or extends one, or its change
@@ -194,49 +196,62 @@ its timer with `BlockUntil`; advancing first is the classic flake.
   `/e2e`, builds most of the module whatever its tests are about, so `make race` fails until one of the two lists names
   it: `RACEALSO` if its tests exercise concurrency, else `RACESKIP`. `RACEALSO` also names the packages whose tests
   exist for the detector though the module's code they build has no `go` statement; `make scenarios` runs the test
-  roost's scenarios; `make check` is `lint spdx test race scenarios`. `COUNT=1` bypasses Go's test cache.
+  roost's scenarios. `COUNT=1` bypasses Go's test cache.
   `make test` sets `GOGC=400` unless the environment sets it, so a test that measures a process's peak memory sets that
   process's own.
+- `make check` runs all that CI does but what needs a container, a virtual machine, firmware or another project, and names that at
+  its end: lint, the test of the action, `make test` and the gates judged from it, `make reaper`, `make race`,
+  `make cross`, the release binaries of `make dist` and their licenses, and `make scenarios`. No test result comes from the
+  cache. In a work tree with changes the binaries carry the version with `-dirty`, which `make dist` alone refuses. Its
+  parts may run side by side (`make check -j2`), but the test runs each fill the machine already.
 - The slow packages (`SHARDED` in the Makefile) run split across several processes, balanced by the times recorded in
   `internal/dev/shard/times.txt`, at most as many processes at once as the machine has CPUs, the longest first. A
   package also runs in no more processes than that: on a machine of two CPUs, a package split four ways runs in two,
   since a third would only wait and start its own test binary again. `testing/clients` runs in a process of its own so
   that its long build of a pinned client starts early. `make times` rewrites the times from a full run here;
-  `make times FROM=<file>` takes them from a run already made, such as `test-hooks.json` from a CI unit run's
-  `test-timings` artifact, which weighs the jobs as CI's runner runs them. `JSONDIR=<dir>` keeps a test or race run's
-  events, as `go test -json`, in that directory; CI keeps them for two weeks as each job's timings artifact, on a
-  pull request too. `PART=k/N` runs one of N balanced parts of the whole, so N jobs together run everything once.
-- CI runs the quick checks (`.github/workflows/check.yml`: one job lints with and without the tag and checks SPDX
-  headers, a second runs the simulator's short tests beside it) on every push and pull request. The slow runs go on
-  every push to `main` and every pull request, and may be dispatched by hand: the full tests and the gates (`unit.yml`,
-  one `make test COUNT=1`, then `make gate-ci FROM=` over every CI gates file, judged from that run), the race run
-  (`race.yml`, `make race PART=1/2` and `2/2`) and the build (`build.yml`). The build runs one job per target, in
-  parallel: Linux and macOS on amd64 and arm64, and FreeBSD, NetBSD and OpenBSD on amd64. Each builds the release binary
-  for its target (no tags, `CGO_ENABLED=0`, `-trimpath`), checks it with `scripts/check-release-binary.sh` (no test hook
-  linked, only the modules `scripts/release-modules.txt` allows, and the version it will report and write into markers),
-  and keeps it as an artifact for a week, except on a pull request. The amd64 job of each system but Linux also runs `make cross
-  CROSS_OS=<os> CROSSVET=testhooks`, which builds every package in both tag sets and vets the tagged set; one
-  architecture serves, since no file of tyto's own is constrained by architecture. Linux needs no such job: the unit run
-  builds every package's tests with the tag, and lint type-checks and vets every package in both tag sets. Built from
-  `main`, a binary carries no stamp and reports its commit's hash, from Go's build information. The unit and race jobs
-  print the CPUs they have, and keep Go's build and module caches keyed on `go.sum` and the pinned client's `go.sum`, so
-  that the client's build is kept too.
-- The `emulation` workflow (`emulation.yml`) runs what needs QEMU, on every push to `main` and every pull request but those
-  that change only documentation. Neither `full suite` nor a release waits on it. Its jobs run side by side: one runs
-  `make journeys`, and nine `make emulation JOURNEY=<journey>`, each on one public firmware image: `sdk-emulated`,
-  `sdk-power`, `sdk-flash`, `sdk-espi` and `sdk-scenarios`, the parts of the longest journey, then `catalina`, `romulus`,
-  `gb200nvl` and `cpld`.
-  `make emulation` boots that image in an emulated board, runs the live tests of the journey's packages, judges them
-  against its suite of `testing/gates/emulated-live.txt`, and for the SDK image runs the scenarios on the emulated BMC;
-  `make help` names the variables it needs. The QEMU, a release of the project's build, and the images are pinned in the
-  workflow by URL and sha256. A job that fails keeps its recordings, or the consoles of its live tests, as an
-  artifact for two weeks.
+  `make times FROM=<file>` takes them from a run already made, such as `test-hooks.json` from the
+  `test-timings` artifact of a CI run, which weighs the shards as CI's runner runs them. `JSONDIR=<dir>` keeps a test or race
+  run's events, as `go test -json`, in that directory; CI keeps them for two weeks as each job's timings artifact, on a
+  pull request too. `PART=k/N` runs one of N balanced parts of the whole.
+- CI has two workflows, whose steps are make targets, but for setup and the checks with other projects. Both run on a pull
+  request, at each push to it, and once for each commit that `main` gets. A push to a branch without a pull request runs
+  nothing. A newer push to a pull request ends the run before it, and nothing ends a run on `main`.
+- `ci.yml` is all that shows a change to be sound. Its last job, `ci`, fails unless every other job passed (`make verdict`). It is
+  the one check that branch protection needs, and a release asks for it. A job is a machine, and there are as few as keep the
+  run no longer than its longest test. The name of each other begins with its group: `lint` runs no program of the project,
+  `unit` has the Go tests, and `functional` runs what is built:
+  - `lint`: lint, the tests of two scripts, and `make cross` for each system but Linux.
+  - `unit / tests`: `make test COUNT=1`, `make gate-ci FROM=` judged from it, and `make reaper`.
+  - `unit / race`: `make race`.
+  - `functional / e2e, release (amd64)`: `make dist` with the licenses, the container image, `make journeys`, and the action.
+  - `functional / release (arm64)`: the binary, the image and the action on a machine of that kind.
+  - `functional / emulation: flash`, `cpld`, `sdk` and `boards`, a machine each: the journeys of `make emulation`, by a target
+    `emulation-<journey>` for each one, two at a time but for `cpld`, which is alone. An emulated board has two processors and
+    the machine four. `make` names each journey that failed.
+- `integration.yml` runs the released neighbours on this tyto, all on one machine: on a pull request, and once a day on `main`.
+  It may be red for good reason, so nothing requires it.
+- On a pull request that changes documentation alone (`scripts/docs-alone.sh`: files in `docs/`, or named `*.md`), the race run,
+  the journeys and the neighbours are left out within their jobs, which then pass. On `main` everything runs.
+- `make dist` builds each release binary (no tags, `CGO_ENABLED=0`, `-trimpath`) and checks it with
+  `go tool release check`, a tool of [libhootl](https://github.com/sineferro/libhootl/blob/main/docs/guides/release.md) (no
+  build tag, so no test hook, no cgo, exactly the modules of `scripts/release-modules.txt`, and the version it will report)
+  and with `scripts/check-mark.sh` (the version of roost it writes into markers). Built from `main`, a binary reports its
+  commit's hash alone. `make cross CROSS_OS=<os> CROSSVET=testhooks` builds every package for a system in both tag sets and vets
+  the tagged set; one architecture serves, since no file of tyto's own is constrained by architecture. Linux needs none of it:
+  the tests build every package with the tag, and lint type-checks and vets every package in both tag sets.
+- `make emulation JOURNEY=<journey>` boots a public firmware image in an emulated board, runs the live tests of the journey's
+  packages, and judges them against its suite of `testing/gates/emulated-live.txt`; `JOURNEY=sdk-scenarios` runs the scenarios on
+  the emulated BMC. `make help` names the variables it needs. `scripts/fetch-emulation.sh DIR qemu sdk` fetches the QEMU and an
+  image, which it pins by URL and sha256, and prints those variables. A run of CI that fails keeps the recordings of the host's
+  journeys, and the consoles of the live tests, as artifacts for two weeks.
 - A release starts with a pushed tag, `vX.Y.Z`. `release.yml` then re-runs no test, but refuses unless the tagged
-  commit is on `main` and already passed all four, and unless the version stamp (`scripts/version.sh`) is the tag and
-  its commit. It calls the build with that stamp, makes an SBOM for each binary, attests them, and puts the seven
-  binaries, `tyto-<os>-<arch>`, their SBOMs, the licenses of what they hold (`scripts/licenses.sh`) and the checksums on
-  a draft release, which is then published by hand. A run that failed can be run again: it replaces the draft it left.
-  A tag such as `vX.Y.Z-rc.1` rehearses all of it on a draft marked as a pre-release.
+  commit is on `main` and `ci` passed on it there, and unless the version stamp (`scripts/version.sh`) is the tag and
+  its commit. That script runs one of libhootl, in the version that `go.mod` names: the first seven characters of the
+  commit, after the tag only if the commit itself has one, and with `-dirty` after it if a file was changed or added. It
+  builds the binaries once, with that stamp, runs the image of them, makes an SBOM for each binary, attests them, and puts
+  the seven binaries, `tyto-<os>-<arch>`, their SBOMs, the licenses of what they hold (`go tool release licenses`) and the
+  checksums on a draft release, which is then published by hand. A run that failed can be run again: it replaces the draft it
+  left. A tag such as `vX.Y.Z-rc.1` rehearses all of it on a draft marked as a pre-release.
   Push the tag once `main` has passed: Go's module proxy keeps a version from the first time it is asked for.
 - When the release is published, `container.yml` puts its Linux binaries into an image on that of qemu-build and pushes it to
   `ghcr.io/sineferro/tyto` under the release's tag, with a build provenance attestation, which GitHub keeps. Then it puts
@@ -245,20 +260,27 @@ its timer with `BlockUntil`; advancing first is the classic flake.
   on `main`, for a release that has none, or whose run failed: an image that is there is left as it is, and only what is missing
   is done. `scripts/image-names.sh` decides that, and `scripts/test-image-names.sh` tests it.
 - Nothing else pushes an image, and the registry holds the releases' tags and `latest` alone, with an entry without a tag for
-  each of a release's two architectures. `build.yml` builds the same image from every change's binary, for both, and runs it by
-  `scripts/check-container.sh`, a host in a virtual machine included; a release runs that before its draft.
-- What tyto changes can break parliament, which runs it as a program. So on every pull request and every push to `main`
-  `parliament.yml` runs the tests with real nodes of [parliament](https://github.com/sineferro/parliament)'s latest release on
-  this tyto, by `scripts/check-parliament.sh DIR`, where DIR has parliament's source. A change may break it on purpose, so the
-  job stands alone: branch protection need not require it, and a release does not wait on it. Where it is red, say in the pull
-  request what parliament must change.
-- `owlet.yml` and `cuckoo.yml` do the same for [owlet](https://github.com/sineferro/owlet), which reads the state port in a guest,
+  each of a release's two architectures. `ci` builds the same image from every change's binary, for both, and runs it by
+  `scripts/check-container.sh`, a host in a virtual machine included. A release runs that before its draft, so the publishing
+  only pushes the image, unless it was started by hand.
+- `action.yml` is [an action for the workflows of others](guides/github-action.md). It is a composite one:
+  `scripts/action.sh` makes tyto's files and the outputs, and
+  [run-release](https://github.com/sineferro/libhootl/blob/main/docs/guides/run-release.md) of libhootl fetches the
+  release that `action.yml` names as its `version`, runs it and ends it. `action.yml` names that by the commit of a release of
+  libhootl, which need not be the one in `go.mod`. `make test-action` plays GitHub's runner for it, and releases of
+  its own, and fails if that commit is of no release. It needs Linux, node, curl and jq, and `LIBHOOTL=DIR` has it
+  take a work tree of libhootl. `ci` uses it on GitHub too, on amd64 and arm64, with this commit's tyto as its
+  `program`, and `.github/actions/nothing-left` fails that job if the action leaves anything.
+- What tyto changes can break parliament, which runs it as a program, and compiles the client of the operator API and the reader
+  of the inventory from the release of tyto that its own `go.mod` names. So `integration.yml` runs the tests with real nodes
+  of [parliament](https://github.com/sineferro/parliament)'s latest release on this tyto, by `scripts/check-parliament.sh
+  DIR`, where DIR has parliament's source. That holds the program at hand to the client of a release, and says nothing of
+  what a change to the packages breaks. A change may break it on purpose, so branch protection does not require it, and a
+  release does not wait on it. Where it is red, say in the pull request what parliament must change.
+- It does the same for [owlet](https://github.com/sineferro/owlet), which reads the state port in a guest,
   and [cuckoo](https://github.com/sineferro/cuckoo), whose card is in a slot of the virtual machine. Each takes the other's latest
   release and its main branch, and `scripts/check-owlet.sh DIR` and `scripts/check-cuckoo.sh DIR` run the test that the project at
   DIR has for its own side. The scripts' headers list what they need.
-- On a pull request, `full.yml` runs the slow three, again on each push to it; its `full suite` job passes only when all
-  three passed, so branch protection requires that job and `check`. A run a newer event supersedes ends cancelled, not
-  failed. It runs no lint or short tests: `check` ran those on the commit already.
 - `make cross` builds and vets every package, in both tag sets, for each unix tyto targets; `CROSS_OS=<os>` narrows
   it to one, and `CROSSVET=testhooks` vets the tagged set alone.
 

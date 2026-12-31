@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/sineferro/libhootl/clock"
-	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/tyto/controller/ipmitable"
 )
 
@@ -64,7 +64,7 @@ type call struct {
 	datagram []byte
 	now      time.Time // as the lock was last taken
 	access   ipmitable.ChannelAccess
-	needs    rmcp.Privilege // the level of the command under way
+	needs    ipmi.Privilege // the level of the command under way
 	lun      uint8          // the logical unit that it is for
 	silent   bool           // which is not answered, as its session ended before it was carried out
 	by       *session       // whose command it is, nil for none
@@ -99,7 +99,7 @@ func (c *call) review() {
 		return
 	}
 	open := slices.Clone(e.sessions)
-	now := make([]rmcp.Privilege, len(open))
+	now := make([]ipmi.Privilege, len(open))
 	c.outside(func() {
 		for i, s := range open {
 			now[i] = s.standing()

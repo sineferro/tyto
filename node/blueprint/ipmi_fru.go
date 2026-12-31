@@ -10,8 +10,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sineferro/libhootl/files/jsondoc"
-	"github.com/sineferro/roost/ipmi/records"
+	"github.com/sineferro/libhootl/encoding/jsondoc"
+	"github.com/sineferro/libhootl/ipmi/records"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"

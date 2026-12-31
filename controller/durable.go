@@ -12,6 +12,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/net/rmcp"
 	"github.com/sineferro/libhootl/redfish"
 	"github.com/sineferro/roost/platform/statekey"
@@ -85,7 +86,7 @@ type SavedAccount struct {
 	Size   uint8
 	Access *uint8 // the bits of its access over IPMI, nil for those an account is made with
 	// Level is the highest level of a user made over IPMI where IPMI's users are a table of their own. It has no role.
-	Level rmcp.Privilege
+	Level ipmi.Privilege
 	NoSOL bool // it may not activate serial over LAN
 }
 

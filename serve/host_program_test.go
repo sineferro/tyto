@@ -13,6 +13,7 @@ import (
 
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
+	"github.com/sineferro/tyto/inventory"
 	"github.com/sineferro/tyto/node/nodetest"
 )
 
@@ -44,7 +45,7 @@ func TestServeHostProgram(t *testing.T) {
 			"--host-program", path, "--count", "2", "--inventory", file)...)
 		b, err := os.ReadFile(file)
 		testkit.Must(t, err)
-		var records []record
+		var records []inventory.Record
 		testkit.Must(t, json.Unmarshal(b, &records))
 		for i, r := range records {
 			told := make(chan []byte, 1)

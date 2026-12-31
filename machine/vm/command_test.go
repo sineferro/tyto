@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/tyto/internal/qemu/qemutest"
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/tyto/machine/backend"
 )
 
@@ -103,12 +103,6 @@ func TestCommandLine(t *testing.T) {
 			t.Errorf("unsandboxed: %q", got)
 		}
 	})
-	t.Run("the fake program finds the streams where the command line puts them", func(t *testing.T) {
-		if qemutest.MonitorFD != qmpFD || qemutest.ConsoleFD != consoleFD {
-			t.Errorf("the fake reads descriptors %d and %d, the command line gives %d and %d", qemutest.MonitorFD,
-				qemutest.ConsoleFD, qmpFD, consoleFD)
-		}
-	})
 }
 
 // The whole command line of a guest that has every device there is, as each of its processes is given it: what the settings
@@ -121,7 +115,7 @@ func TestWholeCommandLine(t *testing.T) {
 	c := r.disked("S-1", "S-2")
 	c.Cards, c.Network, c.Redirects = cards(MaxCards), &Network{TFTP: r.root, Bootfile: "boot.efi"}, []string{"/e/usb1.sock"}
 	c.SecondPort, c.Identity = true, shows(Identity{Product: "Box 1", ChassisSerial: "CH-1"})
-	c.IPMI = &IPMI{Address: 0x10, Ask: func(context.Context, uint8, uint8, uint8, []byte) (uint8, []byte) { return 0, nil }}
+	c.IPMI = &IPMI{Address: 0x10, Ask: func(context.Context, ipmi.Request) ipmi.Answer { return ipmi.Answer{} }}
 	c.RTC = func() (time.Time, time.Duration) { return time.Date(2031, 2, 3, 4, 5, 6, 0, time.UTC), time.Hour }
 	v, err := Open(s, c)
 	must(t, err)
@@ -409,7 +403,7 @@ func TestArmNetworkBoot(t *testing.T) {
 }
 
 func TestArmIPMI(t *testing.T) {
-	ask := func(context.Context, uint8, uint8, uint8, []byte) (uint8, []byte) { return 0, nil }
+	ask := func(context.Context, ipmi.Request) ipmi.Answer { return ipmi.Answer{} }
 	run := func(t *testing.T, i *IPMI) (args []string, warned []string) {
 		r := newRig(t)
 		s, c := r.settings(), r.config()

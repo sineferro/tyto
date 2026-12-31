@@ -164,7 +164,7 @@ func (r *rig) drained(v *VM) {
 	})
 }
 
-// settled waits until n goroutines of the VM run and the teller is out of Tell: the teller, and a process's four if it runs.
+// settled waits until n goroutines of the VM run and the teller is out of Tell: the teller, and a process's three if it runs.
 func (v *VM) settled(n int) {
 	v.mu.Lock()
 	for v.active != n || v.telling {
@@ -212,6 +212,6 @@ func orphanMain() {
 		os.Exit(9)
 	}
 	v.Do(order(backend.Start, 1))
-	fmt.Println(v.cur.Cmd.Process.Pid)
+	fmt.Println(v.cur.Pid)
 	select {}
 }

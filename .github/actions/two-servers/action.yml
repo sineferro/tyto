@@ -1,0 +1,34 @@
+name: two servers
+description: Uses the action of this repository twice, with the tyto that make test-action has built, and has both servers answer
+runs:
+  using: composite
+  steps:
+    - uses: ./
+      id: first
+      with:
+        program: tyto
+    - uses: ./
+      id: second
+      with:
+        program: tyto
+        roost: testing/roost
+        platform: desync
+        args: --seed=01
+    - name: both answer, and an act changes the one alone
+      shell: bash
+      env:
+        FIRST: ${{ steps.first.outputs.redfish }}/redfish/v1/Systems/1
+        FIRST_LOGIN: ${{ steps.first.outputs.username }}:${{ steps.first.outputs.password }}
+        ACT: ${{ steps.first.outputs.act }}
+        SECOND: ${{ steps.second.outputs.redfish }}/redfish/v1/Systems/1
+        SECOND_LOGIN: ${{ steps.second.outputs.username }}:${{ steps.second.outputs.password }}
+        SECOND_IPMI: ${{ steps.second.outputs.ipmi-port }}
+      run: |
+        power() { curl -sSkf -u "$2" "$1" | jq -r .PowerState; }
+        [ "$(power "$FIRST" "$FIRST_LOGIN")" = On ]
+        [ "$(power "$SECOND" "$SECOND_LOGIN")" = On ]
+        "$ACT" machine/button-hold '{"computer":"host"}'
+        "$ACT" clock/advance '{"by":"10s"}'
+        [ "$(power "$FIRST" "$FIRST_LOGIN")" = Off ]
+        [ "$(power "$SECOND" "$SECOND_LOGIN")" = On ]
+        [ -n "$SECOND_IPMI" ]

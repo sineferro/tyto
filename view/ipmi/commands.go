@@ -6,8 +6,8 @@ import (
 	"encoding/binary"
 	"slices"
 
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/net/rmcp"
-	"github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/tyto/controller/ipmitable"
 )
 
@@ -23,19 +23,19 @@ const (
 const (
 	netFnApp        = ipmi.NetFnApp
 	cmdCapabilities = ipmi.CommandAuthenticationCapabilities
-	cmdSetLevel     = 0x3b
-	cmdCloseSession = 0x3c
+	cmdSetLevel     = ipmi.CommandSetPrivilege
+	cmdCloseSession = ipmi.CommandCloseSession
 	cmdSessionInfo  = 0x3d
 	cmdCipherSuites = ipmi.CommandCipherSuites
 )
 
 // ownCommands are the commands the engine serves itself. The first two are what a console asks before it has a session.
-var ownCommands = map[Command]entry{
-	{netFnApp, cmdCapabilities}: {0, (*call).capabilities},
-	{netFnApp, cmdCipherSuites}: {0, (*call).cipherSuites},
-	{netFnApp, cmdSetLevel}:     {rmcp.PrivilegeUser, (*call).setLevel},
-	{netFnApp, cmdCloseSession}: {rmcp.PrivilegeCallback, (*call).closeSession},
-	{netFnApp, cmdSessionInfo}:  {rmcp.PrivilegeUser, (*call).sessionInfo},
+var ownCommands = map[ipmi.Command]entry{
+	{NetFn: netFnApp, Number: cmdCapabilities}: {0, (*call).capabilities},
+	{NetFn: netFnApp, Number: cmdCipherSuites}: {0, (*call).cipherSuites},
+	{NetFn: netFnApp, Number: cmdSetLevel}:     {ipmi.PrivilegeUser, (*call).setLevel},
+	{NetFn: netFnApp, Number: cmdCloseSession}: {ipmi.PrivilegeCallback, (*call).closeSession},
+	{NetFn: netFnApp, Number: cmdSessionInfo}:  {ipmi.PrivilegeUser, (*call).sessionInfo},
 }
 
 // thisChannel says whether a channel number, as a request writes it, is the channel served: its own number, or the one a
@@ -51,8 +51,8 @@ func (c *call) capabilities(_ *session, data []byte) (uint8, []byte) {
 	if len(data) != 2 {
 		return e.cfg.codes.Length, nil
 	}
-	level := rmcp.Privilege(data[1] & 0x0f)
-	if !e.thisChannel(data[0]) || level < rmcp.PrivilegeCallback || level > rmcp.PrivilegeOEM {
+	level := ipmi.Privilege(data[1] & 0x0f)
+	if !e.thisChannel(data[0]) || level < ipmi.PrivilegeCallback || level > ipmi.PrivilegeOEM {
 		return e.cfg.codes.Field, nil
 	}
 	types, extended := e.cfg.types, byte(0)
@@ -89,9 +89,9 @@ func (c *call) setLevel(s *session, data []byte) (uint8, []byte) {
 	if len(data) != 1 {
 		return e.cfg.codes.Length, nil
 	}
-	switch level := rmcp.Privilege(data[0]); {
+	switch level := ipmi.Privilege(data[0]); {
 	case level == 0:
-	case level < rmcp.PrivilegeUser || level > rmcp.PrivilegeOEM:
+	case level < ipmi.PrivilegeUser || level > ipmi.PrivilegeOEM:
 		return e.cfg.codes.Field, nil
 	case level > s.limit:
 		return levelOverLimit, nil
@@ -115,7 +115,7 @@ func (c *call) closeSession(s *session, data []byte) (uint8, []byte) {
 		}
 		handle = data[4]
 	}
-	if self := id == s.id || id == 0 && len(data) == 5 && handle == s.handle; !self && s.level < rmcp.PrivilegeAdministrator {
+	if self := id == s.id || id == 0 && len(data) == 5 && handle == s.handle; !self && s.level < ipmi.PrivilegeAdministrator {
 		return e.cfg.codes.Privilege, nil
 	}
 	target, missing := e.sessionOf(id), byte(invalidSessionID)

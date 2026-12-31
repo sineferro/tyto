@@ -17,7 +17,7 @@ import (
 
 	"github.com/sineferro/roost/format/naming"
 	"github.com/sineferro/tyto/internal/provenance"
-	"github.com/sineferro/tyto/operator"
+	"github.com/sineferro/tyto/nodeapi/bodies"
 	"github.com/sineferro/tyto/testing/roostrun"
 )
 
@@ -56,7 +56,7 @@ const countKey, roostKey, revisionKey, capturesKey = "results", "roost", "revisi
 // has one, and the sanitized captures of it the run served. A run whose count line names no roost has none of them.
 type Roost struct {
 	Digest, Revision string
-	Captures         []operator.Captured
+	Captures         []bodies.Captured
 }
 
 // String is the lines a report names the roost by: its own, then one for each capture served.
@@ -199,13 +199,13 @@ func roostOf(keys map[string]json.RawMessage) (Roost, error) {
 
 // capturesOf is the captures a count line names: a list, not empty, of objects of a name and a digest alone, in order
 // of name and then digest, each once.
-func capturesOf(v json.RawMessage) ([]operator.Captured, error) {
+func capturesOf(v json.RawMessage) ([]bodies.Captured, error) {
 	errCaptures := errors.New("a count whose captures are not a list of names and digests, in order")
 	var raw []map[string]json.RawMessage
 	if json.Unmarshal(v, &raw) != nil || len(raw) == 0 || len(raw) > roostrun.MaxCaptures {
 		return nil, errCaptures
 	}
-	out := make([]operator.Captured, len(raw))
+	out := make([]bodies.Captured, len(raw))
 	for i, keys := range raw {
 		c := &out[i]
 		// A field it lacks is nil, which does not unmarshal.

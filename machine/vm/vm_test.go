@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/backend"
@@ -267,6 +268,24 @@ func TestClose(t *testing.T) {
 		}
 		noneLeft(t)
 		r.open()
+	})
+	t.Run("during a start, however early it comes", func(t *testing.T) {
+		for i := range 20 {
+			r := newRig(t)
+			v := r.open()
+			var wg sync.WaitGroup
+			wg.Go(func() { v.Do(order(backend.Start, 1)) })
+			time.Sleep(time.Duration(i) * 100 * time.Microsecond) // each Close comes at another moment of the start
+			v.Close()
+			wg.Wait()
+			noneLeft(t)
+			r.wantTold(v)
+			for len(r.procs) > 0 {
+				if p := <-r.procs; p.Alive() {
+					t.Error("a process is left")
+				}
+			}
+		}
 	})
 	t.Run("a Do after Close does nothing", func(t *testing.T) {
 		r := newRig(t)

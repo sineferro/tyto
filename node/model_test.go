@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/sineferro/libhootl/clock"
-	"github.com/sineferro/roost/identity"
+	"github.com/sineferro/libhootl/hwid"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/platform/statekey"
@@ -126,19 +126,18 @@ func TestReplicaCardReplaced(t *testing.T) {
 	places := [][2]string{{card + "1", "/Ethernet/PermanentMACAddress"}, {card + "1", "/InfiniBand/PermanentPortGUID"},
 		{card + "2", "/InfiniBand/PermanentPortGUID"}, {card + "1", "/InfiniBand/PermanentNodeGUID"},
 		{card + "2", "/InfiniBand/PermanentNodeGUID"}}
-	seen := map[string]bool{}
+	seen := map[hwid.Digits]bool{}
 	follow := func(what string, r *replay) {
 		t.Helper()
-		var got []string
+		var got []hwid.Digits
 		for _, p := range places {
-			got = append(got, identity.Digits(strings.Trim(servedLiteral(t, r, p[0], p[1]), `"`)))
+			got = append(got, hwid.Read(strings.Trim(servedLiteral(t, r, p[0], p[1]), `"`)))
 		}
-		port, ok := identity.CardAddressIn(got[0], got[0])
-		at := func(n uint32) string {
-			a := port.Moved(identity.CardAddress{Maker: port.Maker, Count: n})
-			return a.Maker + "0300" + a.String()[len(a.Maker):]
+		port, ok := got[0].Address()
+		at := func(n uint32) hwid.Digits {
+			return port.Moved(hwid.Move{Maker: port.Maker, By: n}).As("02005e0300002001")
 		}
-		if want := []string{got[0], at(0), at(1), at(1<<24 - 1), at(1<<24 - 1)}; !ok || !slices.Equal(got, want) {
+		if want := []hwid.Digits{got[0], at(0), at(1), at(1<<24 - 1), at(1<<24 - 1)}; !ok || !slices.Equal(got, want) {
 			t.Errorf("%s the card has %q, want %q", what, got, want)
 		}
 		if seen[got[0]] {

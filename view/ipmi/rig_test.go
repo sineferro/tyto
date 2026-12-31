@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/net/rmcp"
 	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 	view "github.com/sineferro/tyto/view/ipmi"
@@ -35,11 +36,11 @@ const (
 const probes = 0x30
 
 const (
-	callback      = rmcp.PrivilegeCallback
-	user          = rmcp.PrivilegeUser
-	operator      = rmcp.PrivilegeOperator
-	administrator = rmcp.PrivilegeAdministrator
-	oem           = rmcp.PrivilegeOEM
+	callback      = ipmi.PrivilegeCallback
+	user          = ipmi.PrivilegeUser
+	operator      = ipmi.PrivilegeOperator
+	administrator = ipmi.PrivilegeAdministrator
+	oem           = ipmi.PrivilegeOEM
 )
 
 // roster is the accounts of a rig, and what the engine told of them.
@@ -58,7 +59,7 @@ type roster struct {
 }
 
 // standing is the limit of the user of the name, and zero where there is none or it may not log in.
-func (r *roster) standing(name string) rmcp.Privilege {
+func (r *roster) standing(name string) ipmi.Privilege {
 	if r.onStanding != nil {
 		r.onStanding()
 	}
@@ -69,7 +70,7 @@ func (r *roster) standing(name string) rmcp.Privilege {
 }
 
 // limit gives the user of the name another limit.
-func (r *roster) limit(name string, level rmcp.Privilege) {
+func (r *roster) limit(name string, level ipmi.Privilege) {
 	u := r.users[name]
 	u.Limit = level
 	r.users[name] = u
@@ -81,7 +82,7 @@ func (r *roster) User(name string) (view.User, view.Access) {
 	}
 	u, ok := r.users[name]
 	u.Login = func(right bool) bool { return r.login(name, right) }
-	u.Standing = func() rmcp.Privilege { return r.standing(name) }
+	u.Standing = func() ipmi.Privilege { return r.standing(name) }
 	if r.untold {
 		u.Login = nil
 	}
@@ -161,9 +162,9 @@ func serving(t testing.TB, cfg view.Config) *rig {
 	}
 	cfg.GUID = guid
 	if cfg.Handlers == nil {
-		cfg.Handlers = map[view.Command]view.Handler{}
+		cfg.Handlers = map[ipmi.Command]view.Handler{}
 		for level := range oem + 1 {
-			cfg.Handlers[view.Command{NetFn: probes, Number: uint8(level)}] = view.Handler{Level: level, Run: r.probe(level)}
+			cfg.Handlers[ipmi.Command{NetFn: probes, Number: uint8(level)}] = view.Handler{Level: level, Run: r.probe(level)}
 		}
 	}
 	var err error
@@ -173,7 +174,7 @@ func serving(t testing.TB, cfg view.Config) *rig {
 	return r
 }
 
-func (r *rig) probe(level rmcp.Privilege) func(view.Request) (uint8, []byte) {
+func (r *rig) probe(level ipmi.Privilege) func(view.Request) (uint8, []byte) {
 	return func(q view.Request) (uint8, []byte) {
 		q.Data = slices.Clone(q.Data)
 		r.seen = append(r.seen, q)

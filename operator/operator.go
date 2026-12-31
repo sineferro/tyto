@@ -13,6 +13,8 @@ import (
 	"github.com/sineferro/tyto/controller/pins"
 	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/nodeapi"
+	"github.com/sineferro/tyto/nodeapi/bodies"
 	"github.com/sineferro/tyto/view/fault"
 )
 
@@ -189,12 +191,12 @@ type Backend struct {
 	Power func() []ComputerPower
 	// Numbers are the numbers of the machine's hardware as they are now, all that may be changed, and Renumber gives it others:
 	// all that it is given or none. It gives those of the parts and the resources named as they are then.
-	Numbers  func() Numbers
-	Renumber func(Numbers) (Numbers, error)
+	Numbers  func() nodeapi.Numbers
+	Renumber func(nodeapi.Numbers) (nodeapi.Numbers, error)
 	// Machine is the state of the node's machine, and Changes what changed in it after an event, up to the end of
 	// an instant and at most MaxChanges of them.
-	Machine func() MachineState
-	Changes func(after uint64) MachineChanges
+	Machine func() bodies.MachineState
+	Changes func(after uint64) bodies.MachineChanges
 	// Structure is what the machine is made of, with its state, and Presentation how it is shown.
 	Structure    func() MachineStructure
 	Presentation func() MachinePresentation
@@ -202,7 +204,7 @@ type Backend struct {
 	// with a machine then says.
 	Ask func(ctx context.Context, text, operation string, variables map[string]any) (json.RawMessage, Moment, error)
 	// Clocks is the time on each controller's own clock, by name, but for one that is in whose firmware keeps it.
-	Clocks func() []ControllerClock
+	Clocks func() []nodeapi.ControllerClock
 
 	// RestoreBytes is the most bytes a restore's body may hold. ReadGuard is how long any body may take to arrive.
 	// Both must be positive when the part that takes a body is held.
@@ -212,77 +214,13 @@ type Backend struct {
 	// RoostDigest and RoostRevision name the roost the node was started from, which status reports; empty for none.
 	RoostDigest, RoostRevision string
 	// Captures are the roost's sanitized captures the node has served, which status reports; nil for none.
-	Captures func() []Captured
+	Captures func() []bodies.Captured
 }
 
 // ComputerPower is one computer of the machine and its power, in the words of its power region: on, off, or a change under way.
 type ComputerPower struct {
 	Computer string `json:"computer"`
 	Power    string `json:"power"`
-}
-
-// MaxChanges is the most changes one read answers. It answers fewer where the next instant's do not all fit.
-const MaxChanges = 4096
-
-// MachineState is every key of the machine at an instant. Seq is the last event that it includes, from which its changes
-// are read on, and Life the count of the node's lives: events are numbered within one life. StructureDigest is the digest of
-// what the machine is made of, and PresentationDigest that of how it is shown, each the same for every node that these are the
-// same for. Firmware may change the second, and only as a life begins.
-type MachineState struct {
-	Now                time.Time      `json:"now"`
-	Life               int            `json:"life"`
-	Seq                uint64         `json:"seq"`
-	StructureDigest    string         `json:"structureDigest"`
-	PresentationDigest string         `json:"presentationDigest"`
-	State              []MachineValue `json:"state"`
-}
-
-// MachineValue is one key and its value, or why it cannot be read.
-type MachineValue struct {
-	Key      string  `json:"key"`
-	Value    *string `json:"value,omitempty"`
-	Validity string  `json:"validity,omitempty"`
-}
-
-// MachineChanges is what changed after an event, in order. Seq is the event to read on from, and More says that there are
-// others after it. The changes never end inside an instant: all that has changed by now at the time of the last is there. Whole
-// is false where events between were dropped or never were, or where the next instant alone has more than MaxChanges, and the
-// state is to be read again. Seed is the node's, as status reports it: one that is not the seed read before tells of another
-// run, of a node that draws its own. The digests are as MachineState has them.
-type MachineChanges struct {
-	Now                time.Time       `json:"now"`
-	Life               int             `json:"life"`
-	Seq                uint64          `json:"seq"`
-	StructureDigest    string          `json:"structureDigest"`
-	PresentationDigest string          `json:"presentationDigest"`
-	Whole              bool            `json:"whole"`
-	More               bool            `json:"more"`
-	Seed               string          `json:"seed"`
-	Changes            []MachineChange `json:"changes"`
-}
-
-// MachineChange is a key's new value, or that the machine no longer holds it.
-type MachineChange struct {
-	Seq uint64    `json:"seq"`
-	At  time.Time `json:"at"`
-	MachineValue
-	Gone bool `json:"gone,omitempty"`
-}
-
-// ControllerClock is the time a controller shows, or why it shows none: ClockAbsent.
-type ControllerClock struct {
-	Controller string    `json:"controller"`
-	Now        time.Time `json:"now,omitzero"`
-	Reason     string    `json:"reason,omitempty" enum:"absent"`
-}
-
-// ClockAbsent is the reason of a controller that is out of the machine.
-const ClockAbsent = "absent"
-
-// Captured is one sanitized capture of the roost a node served: its name, and the digest of its content.
-type Captured struct {
-	Name   string `json:"name"`
-	Digest string `json:"digest"`
 }
 
 // FaultTable is the protocol faults of a node's surfaces, as the operator changes them.

@@ -9,8 +9,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/net/rmcp"
-	"github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/tyto/controller/ipmitable"
 )
 
@@ -22,7 +22,7 @@ type setup struct {
 	console  uint32
 	system   uint32 // which becomes the session's id
 	suite    rmcp.Suite
-	reach    rmcp.Privilege // the highest level the suite and the channel allow
+	reach    ipmi.Privilege // the highest level the suite and the channel allow
 	over     bool
 	accepted bool // RAKP Message 1 was, and hand is what it said
 	fake     bool // it is of a user that is to pass for one with a wrong password
@@ -97,7 +97,7 @@ func (c *call) offers() []offered {
 	c.outside(func() { all = s.table(nil).LANParameters() })
 	if set, ok := all[ipmi.LANSuiteLevels]; ok {
 		for i := range out {
-			out[i].limit = rmcp.Privilege(set.Data[1+i/2] >> (i % 2 * 4) & 0x0f)
+			out[i].limit = ipmi.Privilege(set.Data[1+i/2] >> (i % 2 * 4) & 0x0f)
 		}
 	}
 	return out
@@ -105,9 +105,9 @@ func (c *call) offers() []offered {
 
 // choose is the first suite offered that the request proposes, at the level it asks for, which the channel may keep it below.
 // Where it asks for none, it is the first of those that reach the highest level.
-func (c *call) choose(offers []offered, m rmcp.OpenRequest) (offered, rmcp.Privilege, bool) {
+func (c *call) choose(offers []offered, m rmcp.OpenRequest) (offered, ipmi.Privilege, bool) {
 	var best offered
-	var top rmcp.Privilege
+	var top ipmi.Privilege
 	for _, o := range offers {
 		if !proposes(m, o.Suite) || o.limit < m.Privilege {
 			continue
@@ -155,7 +155,7 @@ func (c *call) answerOpen(payload []byte) []byte {
 	switch {
 	case m.ConsoleID == 0:
 		return refuse(rmcp.StatusInvalidSessionID) // no packet of a session can be addressed to it
-	case m.Privilege > rmcp.PrivilegeOEM:
+	case m.Privilege > ipmi.PrivilegeOEM:
 		return refuse(e.cfg.status.Level)
 	case !found:
 		return refuse(e.cfg.status.NoSuite)
@@ -228,7 +228,7 @@ func (c *call) answerRAKP1(payload []byte) []byte {
 	if badName {
 		return refuse(e.cfg.status.NameLength)
 	}
-	if p := m.Role.Privilege(); p == 0 || p > rmcp.PrivilegeOEM {
+	if p := m.Role.Privilege(); p == 0 || p > ipmi.PrivilegeOEM {
 		return refuse(e.cfg.status.Privilege)
 	}
 	user, st := c.account(m.User, m.Role)
@@ -339,7 +339,7 @@ func (c *call) establish(s *setup, m rmcp.RAKP3, u User) []byte {
 	code, _ := s.hand.RAKP4Code(u.Key, rmcp.Key{})
 	limit := min(s.hand.Role.Privilege(), u.Limit, s.reach)
 	e.sessions = append(e.sessions, &session{id: s.system, console: s.console, handle: e.freeHandle(), user: s.hand.User,
-		userID: u.ID, level: min(limit, rmcp.PrivilegeUser), limit: limit, from: c.from, last: c.now, cipher: keys,
+		userID: u.ID, level: min(limit, ipmi.PrivilegeUser), limit: limit, from: c.from, last: c.now, cipher: keys,
 		standing: u.Standing})
 	s.over = true
 	answer := s.rakp3.keep(c.datagram, rakp4(m, rmcp.StatusOK, s.console, code))

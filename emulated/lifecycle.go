@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/qemu/child"
 	"github.com/sineferro/libhootl/qemu/qmp"
 	"github.com/sineferro/tyto/internal/qemu"
 )
@@ -71,7 +72,7 @@ var moot = map[order][]order{
 
 // run is one launch of the emulator. Its fields below the line belong to the controller's lock.
 type run struct {
-	proc     *qemu.Process
+	proc     *child.Process // nil where the emulator does not run yet, or could not be started; the lock is held to set it
 	refused  *refusal
 	ring     *ring
 	posts    *posts
@@ -125,15 +126,16 @@ func signal(c chan<- struct{}) {
 func (c *Controller) interrupt() {
 	c.mu.Lock()
 	r := c.cur
+	var proc *child.Process
 	if r != nil {
-		r.ours = true
+		r.ours, proc = true, r.proc
 	}
 	c.mu.Unlock()
 	if r != nil {
 		r.cancel()
 	}
-	if r != nil && r.proc.Monitor != nil {
-		r.proc.Monitor.Close()
+	if proc != nil {
+		proc.Monitor.Close()
 	}
 }
 
@@ -213,7 +215,9 @@ func (c *Controller) end() {
 // finish ends the process of r and what reads it, and returns once it is gone.
 func (c *Controller) finish(r *run) {
 	r.cancel()
-	r.proc.Finish(c.cfg.Clock, r.client)
+	if r.proc != nil {
+		r.proc.Finish(c.cfg.Clock, r.client)
+	}
 }
 
 // lose ends r and tells that it is lost, unless it was ours to end or has been told. The run is taken off the controller at
@@ -231,7 +235,7 @@ func (c *Controller) lose(r *run) {
 	c.mu.Unlock()
 	c.hookLosing()
 	c.finish(r)
-	if r.proc.Err == nil {
+	if r.proc != nil {
 		c.keepConsole(r)
 	}
 	c.tell(Word{Kind: Lost, Run: r.number})
@@ -261,18 +265,14 @@ func (c *Controller) freshConsole() error {
 }
 
 // spawn starts the emulator on the controller's arguments and brings its monitor up. The run is the controller's current one
-// from the moment it exists; the caller ends it where an error comes back.
+// from before the emulator runs, so that interrupt reaches it; the caller ends it where an error comes back.
 func (c *Controller) spawn(console bool, number uint64) (*run, error) {
-	refused := &refusal{}
-	proc := qemu.New(c.cfg.QEMU, c.args, io.MultiWriter(refused, qemu.Capped(&c.logMu, c.cfg.Log, qemu.MaxStderr)))
-	proc.Cmd.Dir = c.cfg.Directory
-	r := &run{proc: proc, refused: refused, ring: &ring{}, number: number,
+	r := &run{refused: &refusal{}, ring: &ring{}, number: number,
 		posts: &posts{wake: make(chan struct{}, 1)}, reset: make(chan struct{}, 1), rebooted: make(chan struct{}, 1)}
 	r.ctx, r.cancel = context.WithCancel(context.Background())
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
-		proc.HangUp()
 		r.cancel()
 		return nil, ErrStart
 	}
@@ -280,12 +280,17 @@ func (c *Controller) spawn(console bool, number uint64) (*run, error) {
 		c.cur, c.last, c.gone = r, r, false
 	}
 	c.mu.Unlock()
-	c.goroutine(r, func() { proc.Run() })
-	<-proc.Started
-	if proc.Err != nil {
-		return r, ErrStart
+	drained := make(chan struct{})
+	proc, err := qemu.Start(child.Command{Path: c.cfg.QEMU, Args: c.args, Dir: c.cfg.Directory,
+		Stderr: io.MultiWriter(r.refused, child.Capped(&c.logMu, c.cfg.Log, child.MaxStderr)),
+		Drain:  func(p *child.Process) { defer close(drained); c.drain(p, r.ring) }})
+	if err != nil {
+		return r, ErrNoQEMU
 	}
-	c.goroutine(r, func() { proc.Drain(func() { c.drain(proc, r.ring) }) })
+	c.goroutine(r, func() { <-drained })
+	c.mu.Lock()
+	r.proc = proc
+	c.mu.Unlock()
 	client, err := qmp.New(r.ctx, proc.Monitor, qmp.Options{Clock: c.cfg.Clock,
 		Handler: func(e qmp.Event) { c.event(r, e) }})
 	if errors.Is(err, qmp.ErrLate) {
@@ -311,7 +316,7 @@ func (c *Controller) forwarded(console bool, number uint64) (*run, error) {
 		if err == nil || r == nil || c.PacketAddr() == nil {
 			return r, err
 		}
-		r.proc.Kill() // what it wrote is all taken once it has gone
+		c.finish(r) // what it wrote is all taken once it has gone
 		if !r.refused.said() {
 			return r, err
 		}
@@ -321,7 +326,6 @@ func (c *Controller) forwarded(console bool, number uint64) (*run, error) {
 		}
 		refused = append(refused, c.packets.Port)
 		c.mu.Unlock()
-		c.finish(r)
 		r.gs.Wait() // as a launch waits for the run before it
 		if !c.repick || c.movePackets(refused) != nil || tries == forwardTries {
 			return nil, ErrForward
@@ -380,7 +384,7 @@ func (c *Controller) goroutine(r *run, f func()) {
 
 // drain reads the console to its end and never waits: one that is read in bursts holds the firmware up at each write, and
 // slows its boot several times over.
-func (c *Controller) drain(p *qemu.Process, to *ring) {
+func (c *Controller) drain(p *child.Process, to *ring) {
 	buf := make([]byte, 4096)
 	for {
 		n, err := p.Console.Read(buf)
@@ -407,9 +411,6 @@ func (c *Controller) proof() error {
 		return ErrStart
 	}
 	c.finish(r)
-	if r.proc.Err != nil {
-		return ErrNoQEMU
-	}
 	return err
 }
 

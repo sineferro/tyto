@@ -18,7 +18,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/sineferro/libhootl/files/jsondoc"
+	"github.com/sineferro/libhootl/encoding/jsondoc"
 	"github.com/sineferro/roost/characterize"
 	"github.com/sineferro/roost/format/machinefile"
 	"github.com/sineferro/roost/format/roostdir"

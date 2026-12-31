@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/tyto/nodeapi"
+	"github.com/sineferro/tyto/nodeapi/bodies"
 	"github.com/sineferro/tyto/operator"
 )
 
@@ -72,7 +74,7 @@ type scheduling struct {
 }
 
 type entry struct {
-	operator.Entry
+	bodies.ScheduleEntry
 	timer   clock.Timer
 	running bool      // claimed to be fired, still pending until its act has answered
 	at      time.Time // the node clock when it was claimed
@@ -128,7 +130,8 @@ func (s *schedule) hold(now time.Time, after time.Duration, act string, body []b
 		return nil, operator.Conflict("schedule-full")
 	}
 	s.next++
-	e := &entry{Entry: operator.Entry{ID: s.next, Act: act, Body: slices.Clone(body), Due: due, State: operator.StatePending}}
+	e := &entry{ScheduleEntry: bodies.ScheduleEntry{ID: s.next, Act: act, Body: slices.Clone(body), Due: due,
+		State: nodeapi.Pending}}
 	e.timer = s.clk.AfterFuncAt(due, s.wake)
 	s.rows = append(s.rows, e)
 	s.pending++
@@ -140,7 +143,7 @@ func (s *schedule) hold(now time.Time, after time.Duration, act string, body []b
 func (s *schedule) join(e *entry) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for e.State == operator.StatePending && !s.stopped {
+	for e.State == nodeapi.Pending && !s.stopped {
 		s.idle.Wait()
 	}
 }
@@ -153,7 +156,7 @@ func (s *schedule) Cancel(id int) error {
 	switch {
 	case i < 0:
 		return notHeld(errNoEntry)
-	case s.rows[i].State != operator.StatePending || s.rows[i].running:
+	case s.rows[i].State != nodeapi.Pending || s.rows[i].running:
 		return operator.Conflict("not-pending")
 	}
 	s.cancel(s.rows[i])
@@ -166,7 +169,7 @@ func (s *schedule) CancelAll() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, e := range s.rows {
-		if e.State == operator.StatePending && !e.running {
+		if e.State == nodeapi.Pending && !e.running {
 			s.cancel(e)
 		}
 	}
@@ -175,28 +178,28 @@ func (s *schedule) CancelAll() {
 
 func (s *schedule) cancel(e *entry) {
 	e.timer.Stop()
-	e.State = operator.StateCancelled
+	e.State = nodeapi.Cancelled
 	s.pending--
 }
 
 // trim gives up the oldest finished entries beyond what the schedule keeps. It requires s.mu held.
 func (s *schedule) trim() {
 	for finished := len(s.rows) - s.pending; finished > maxKept; finished-- {
-		i := slices.IndexFunc(s.rows, func(e *entry) bool { return e.State != operator.StatePending })
+		i := slices.IndexFunc(s.rows, func(e *entry) bool { return e.State != nodeapi.Pending })
 		s.rows = slices.Delete(s.rows, i, i+1)
 		s.dropped++
 	}
 }
 
 // List is the schedule by due, then id.
-func (s *schedule) List() operator.Scheduled {
+func (s *schedule) List() bodies.Schedule {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := operator.Scheduled{Now: s.clk.Now(), Entries: make([]operator.Entry, len(s.rows)), Dropped: s.dropped}
+	out := bodies.Schedule{Now: s.clk.Now(), Entries: make([]bodies.ScheduleEntry, len(s.rows)), Dropped: s.dropped}
 	for i, e := range s.rows {
-		out.Entries[i] = e.Entry
+		out.Entries[i] = e.ScheduleEntry
 	}
-	slices.SortStableFunc(out.Entries, func(a, b operator.Entry) int { return a.Due.Compare(b.Due) })
+	slices.SortStableFunc(out.Entries, func(a, b bodies.ScheduleEntry) int { return a.Due.Compare(b.Due) })
 	return out
 }
 
@@ -215,7 +218,7 @@ func (s *schedule) after(now time.Time) (time.Time, bool) {
 	found := false
 	if !s.stopped {
 		for _, e := range s.rows {
-			if e.State == operator.StatePending && !e.running && e.Due.After(now) && (!found || e.Due.Before(due)) {
+			if e.State == nodeapi.Pending && !e.running && e.Due.After(now) && (!found || e.Due.Before(due)) {
 				due, found = e.Due, true
 			}
 		}
@@ -270,9 +273,9 @@ func (s *schedule) drain() {
 	defer s.mu.Unlock()
 	now := s.clk.Now()
 	due := slices.DeleteFunc(slices.Clone(s.rows), func(e *entry) bool {
-		return e.State != operator.StatePending || e.running || e.Due.After(now)
+		return e.State != nodeapi.Pending || e.running || e.Due.After(now)
 	})
-	for !s.stopped && slices.ContainsFunc(due, func(e *entry) bool { return e.State == operator.StatePending }) {
+	for !s.stopped && slices.ContainsFunc(due, func(e *entry) bool { return e.State == nodeapi.Pending }) {
 		s.idle.Wait()
 	}
 }
@@ -337,7 +340,7 @@ func (s *schedule) claim() *entry {
 	var next *entry
 	if !s.stopped {
 		for _, e := range s.rows {
-			if e.State == operator.StatePending && !e.running && !e.Due.After(now) && (next == nil || e.Due.Before(next.Due)) {
+			if e.State == nodeapi.Pending && !e.running && !e.Due.After(now) && (next == nil || e.Due.Before(next.Due)) {
 				next = e
 			}
 		}
@@ -364,9 +367,9 @@ func (s *schedule) finish(e *entry, status int, reason string) {
 	s.mu.Lock()
 	e.running = false
 	at := e.at
-	e.At, e.Status, e.Reason, e.State = &at, status, reason, operator.StateFired
+	e.At, e.Status, e.Reason, e.State = &at, status, reason, nodeapi.Fired
 	if status/100 != 2 {
-		e.State = operator.StateFailed
+		e.State = nodeapi.Failed
 		s.failed++
 	}
 	s.pending--
@@ -382,7 +385,7 @@ func (s *schedule) stop() {
 	defer s.mu.Unlock()
 	s.stopped = true
 	for _, e := range s.rows {
-		if e.State == operator.StatePending {
+		if e.State == nodeapi.Pending {
 			e.timer.Stop()
 		}
 	}

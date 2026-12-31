@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/emulated"
@@ -355,14 +356,16 @@ func TestGuestAsk(t *testing.T) {
 		}
 		return emulated.Reply{Data: []byte{7, 8}}, nil
 	})
-	if code, data := b.HostIPMI().Ask(context.Background(), 6, 2, 1, []byte{9}); code != 0 || !slices.Equal(data, []byte{7, 8}) {
-		t.Errorf("the answer: %d, %v", code, data)
+	answer := b.HostIPMI().Ask(context.Background(), ipmi.Request{NetFn: 6, LUN: 2, Command: 1, Data: []byte{9}})
+	if answer.Completion != 0 || !slices.Equal(answer.Data, []byte{7, 8}) {
+		t.Errorf("the answer: %+v", answer)
 	}
 	b.AskWith(func(context.Context, emulated.Request) (emulated.Reply, error) {
 		return emulated.Reply{Code: emulated.CodeTimeout, Data: []byte{1}}, emulated.ErrStalled
 	})
-	if code, data := b.HostIPMI().Ask(context.Background(), 6, 0, 1, nil); code != emulated.CodeTimeout || len(data) != 0 {
-		t.Errorf("a request that failed is answered %d, %v", code, data)
+	answer = b.HostIPMI().Ask(context.Background(), ipmi.Request{NetFn: 6, Command: 1})
+	if answer.Completion != emulated.CodeTimeout || len(answer.Data) != 0 {
+		t.Errorf("a request that failed is answered %+v", answer)
 	}
 }
 

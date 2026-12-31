@@ -10,6 +10,7 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"slices"
@@ -212,7 +213,7 @@ func FuzzShellReadings(f *testing.F) {
 	const of = "xyz.openbmc_project.Software.Activation.Activations."
 	for _, seed := range []string{"/a/networks/1/endpoints/9 ay 2 0 1\n", "/xyz/openbmc_project/software/a;reboot\n",
 		"/xyz/openbmc_project/software/12ab_3\n", "s \"" + of + "Active\"\n", "ay -1", "",
-		"t 14 | s \"0x40\" | s \"a.b.CPLD\" | t 40981\n"} {
+		objects(record("14", `"0x40"`, `{"data":"a.b.CPLD"}`, `{"data":40981}`))} {
 		f.Add([]byte(seed))
 	}
 	f.Fuzz(func(t *testing.T, b []byte) {
@@ -233,6 +234,21 @@ func FuzzShellReadings(f *testing.F) {
 			t.Errorf("activationOf(%q) = %q", b, a)
 		}
 	})
+}
+
+// record is an object of entity-manager's with a part and its firmware information.
+func record(bus, address, compatible, iana string) string {
+	return `{"org.freedesktop.DBus.Peer":{},"c.CPLD":{"Address":{"type":"t","data":` + address +
+		`},"Bus":{"type":"t","data":` + bus +
+		`}},"c.CPLD.FirmwareInfo":{"CompatibleHardware":` + compatible + `,"VendorIANA":` + iana + `}}`
+}
+
+// objects is busctl's answer with these objects.
+func objects(of ...string) string {
+	for i, o := range of {
+		of[i] = fmt.Sprintf(`"/inventory/%d":%s`, i, o)
+	}
+	return `{"type":"a{oa{sa{sv}}}","data":[{` + strings.Join(of, ",") + `}]}`
 }
 
 func TestBMCShellReadings(t *testing.T) {
@@ -262,23 +278,34 @@ func TestBMCShellReadings(t *testing.T) {
 		}
 	})
 	t.Run("the updater records of the part at a bus and address", func(t *testing.T) {
-		for listing, want := range map[string][]updater{
-			"t 14 | s \"0x40\" | s \"a.b.CPLD\" | t 40981\n":                                 {{"a.b.CPLD", 40981}},
-			"s \"14\" | t 64 | s \"a.b.CPLD\" | u 40981\n":                                   {{"a.b.CPLD", 40981}},
-			"t 14 | s \"0x40\" | s \"a.b.CPLD\" | t 1\nt 14 | t 64 | s \"a.b.CPLD\" | t 1\n": {{"a.b.CPLD", 1}},
-			"t 14 | t 64 | s \"a\" | t 1\nt 14 | t 64 | s \"b\" | t 1\n":                     {{"a", 1}, {"b", 1}},
-			"t 14 | t 64 | s \"a\" | t 1\nt 14 | t 64 | s \"a\" | t 2\n":                     {{"a", 1}, {"a", 2}},
-			"t 13 | t 64 | s \"a\" | t 1\n":                                                  nil, // another bus
-			"t 14 | t 65 | s \"a\" | t 1\n":                                                  nil, // another address
-			"t 14 | t 64 | s \"\" | t 1\n":                                                   nil,
-			"t 14 | t 64 | s \"a\" | t 0\n":                                                  nil,
-			"t 14 | t 64 | s \"a\" | t 4294967296\n":                                         nil,
-			"t 14 | t 64 | t 7 | t 1\n":                                                      nil,
-			"t 14 | t 64 | s \"a\"\n":                                                        nil,
-			"":                                                                               nil,
+		const compatible, iana = `{"type":"s","data":"a.b.CPLD"}`, `{"type":"t","data":40981}`
+		one := []updater{{"a.b.CPLD", 40981}}
+		good := record("14", "64", compatible, iana)
+		for _, c := range []struct {
+			what, answer string
+			want         []updater
+		}{
+			{"numbers", objects(good), one},
+			{"texts of numbers", objects(record(`"14"`, `"0x40"`, compatible, iana)), one},
+			{"one record at two objects", objects(good, good), one},
+			{"different records", objects(record("14", "64", `{"data":"b"}`, `{"data":1}`),
+				record("14", "64", `{"data":"a"}`, `{"data":2}`), record("14", "64", `{"data":"a"}`, `{"data":1}`)),
+				[]updater{{"a", 1}, {"a", 2}, {"b", 1}}},
+			{"another bus", objects(record("13", "64", compatible, iana)), nil},
+			{"another address", objects(record("14", "65", compatible, iana)), nil},
+			{"no name", objects(record("14", "64", `{"data":""}`, iana)), nil},
+			{"a number for a name", objects(record("14", "64", `{"data":7}`, iana)), nil},
+			{"the number 0", objects(record("14", "64", compatible, `{"data":0}`)), nil},
+			{"a number that is too large", objects(record("14", "64", compatible, `{"data":4294967296}`)), nil},
+			{"a value that is null", objects(record("14", "64", compatible, `null`)), nil},
+			{"no firmware information", objects(`{"c.CPLD":{"Bus":{"data":14},"Address":{"data":64}}}`), nil},
+			{"firmware information alone", objects(`{"c.CPLD.FirmwareInfo":{"CompatibleHardware":` + compatible +
+				`,"VendorIANA":` + iana + `}}`), nil},
+			{"an answer that is cut off", objects(good)[:100], nil},
+			{"nothing", "", nil},
 		} {
-			if got := updatersAt([]byte(listing), 14, 0x40); !slices.Equal(got, want) {
-				t.Errorf("updatersAt(%q) = %+v, want %+v", listing, got, want)
+			if got := updatersAt([]byte(c.answer), 14, 0x40); !slices.Equal(got, c.want) {
+				t.Errorf("%s: updatersAt(%q) = %+v, want %+v", c.what, c.answer, got, c.want)
 			}
 		}
 	})

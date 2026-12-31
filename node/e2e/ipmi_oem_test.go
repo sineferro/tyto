@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
@@ -139,7 +139,7 @@ func TestIPMIOEMActs(t *testing.T) {
 			t.Errorf("%s: the host's resets went from %q to %q", what, before, got)
 		}
 	}
-	s := l.As(replayAccount, rmcp.PrivilegeOperator)
+	s := l.As(replayAccount, ipmi.PrivilegeOperator)
 	acts("as a user", l.In(replayAccount), countedLevel, false)
 	acts("on", s, 0, true)
 	adminWant(t, r.n, 204, "POST", "/admin/v1/controller/lockdown", `{"controller":"bmc"}`)
@@ -157,7 +157,7 @@ func TestIPMIOEMGuards(t *testing.T) {
 		"        - {netFn: 0x34, command: 2, level: operator, act: nmi, code: 0x82, answer: [{value: \"07\"}]}\n"+
 		"        - {netFn: 0x34, command: 3, level: operator, act: \"on\"}\n")))
 	l := lanOf(t, r)
-	s := l.As(replayAccount, rmcp.PrivilegeOperator)
+	s := l.As(replayAccount, ipmi.PrivilegeOperator)
 	l.Answers("on, already", s, 0x81, 0x34, 1)
 	if got := l.Answers("an act with an answer", s, 0x82, 0x34, 2); !bytes.Equal(got, []byte{7}) {
 		t.Errorf("it answers % x", got)
@@ -182,7 +182,7 @@ func TestIPMIOEMIdentify(t *testing.T) {
 			"defaults:\n  ipmi: {oem: {from: manual, value: [{netFn: 0x34, command: 1, level: operator, write: {at: \""+
 				theSystem+"#/LocationIndicatorActive\", words: {\"true\": 1, \"false\": 0}}}]}}\n"))...))
 	l := lanOf(t, r)
-	s := l.As(replayAccount, rmcp.PrivilegeOperator)
+	s := l.As(replayAccount, ipmi.PrivilegeOperator)
 	adminWant(t, r.n, 204, "POST", "/admin/v1/controller/lockdown", `{"controller":"bmc"}`)
 	l.Answers("in lockdown", s, 0, 0x34, 1, 1)
 	if got := servedLiteral(t, r, theSystem, "/LocationIndicatorActive"); got != "true" {
@@ -196,7 +196,7 @@ func TestIPMIOEMStale(t *testing.T) {
 	r := modelServed(t, levelRig(t, "counted", machines.Replace(countedSet, "\nipmi:\n",
 		"\n  surface-life: {ipmi: {restart: 30s}}\nipmi:\n")))
 	l := lanOf(t, r)
-	s := l.As(replayAccount, rmcp.PrivilegeOperator)
+	s := l.As(replayAccount, ipmi.PrivilegeOperator)
 	signalHeld(t, r, "card1.temp0", "40")
 	ipmiSet(t, r.n, "stale", 204)
 	operated(t, r.n, "remove", `{"component":"card1"}`)
@@ -216,7 +216,7 @@ func TestIPMIOEMFault(t *testing.T) {
 	t.Parallel()
 	r := modelServed(t, levelRig(t, "counted"))
 	l := lanOf(t, r)
-	s := l.As(replayAccount, rmcp.PrivilegeOperator)
+	s := l.As(replayAccount, ipmi.PrivilegeOperator)
 	armed(t, r.n, `{"kind":"ipmi-code","netFn":50,"command":17,"code":195,"count":1}`)
 	l.Answers("another command", s, 0, countedOEM, boardCommand)
 	l.Answers("under the fault", s, 0xc3, countedOEM, rackCommand, racked("row 9")...)

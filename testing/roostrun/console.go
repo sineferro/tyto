@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/net/rmcp"
 	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 	"github.com/sineferro/tyto/scenario"
@@ -48,7 +49,7 @@ func (o *console) Open(ctx context.Context, l scenario.IPMILogin) (scenario.IPMI
 	if err != nil {
 		return nil, judged(err)
 	}
-	if l.Level > rmcp.PrivilegeUser { // which a session starts at
+	if l.Level > ipmi.PrivilegeUser { // which a session starts at
 		if _, err := s.SetPrivilege(ctx, l.Level); err != nil {
 			scenario.HangUp(ctx, lan{s})
 			return nil, judged(err)

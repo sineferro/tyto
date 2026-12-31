@@ -22,10 +22,10 @@ import (
 	"time"
 
 	"github.com/sineferro/libhootl/clock"
+	proto "github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/net/rmcp"
 	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 	"github.com/sineferro/libhootl/net/wire"
-	proto "github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
@@ -415,7 +415,7 @@ func TestIPMIRequestLog(t *testing.T) {
 	l.Works("a login", s)
 	r.ReadsAs(t, ipmiOperator)
 	testkit.Must(t, r.n.clk.Advance(time.Second))
-	if got, err := s.SetPrivilege(l.Ctx, rmcp.PrivilegeOperator); err != nil || got != rmcp.PrivilegeOperator {
+	if got, err := s.SetPrivilege(l.Ctx, proto.PrivilegeOperator); err != nil || got != proto.PrivilegeOperator {
 		t.Fatalf("Set Session Privilege Level: %d, %v", got, err)
 	}
 	_, err := l.C.Command(l.Ctx, 0x0a, 0x77, []byte("zz-data-zz")...)
@@ -476,7 +476,7 @@ func TestIPMIRequestLogKept(t *testing.T) {
 		t.Helper()
 		l := lanOf(t, r)
 		for range 4097 {
-			if _, err := l.C.Capabilities(l.Ctx, rmcp.PrivilegeUser); err != nil {
+			if _, err := l.C.Capabilities(l.Ctx, proto.PrivilegeUser); err != nil {
 				t.Fatal(err)
 			}
 		}

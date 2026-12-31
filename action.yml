@@ -1,0 +1,90 @@
+name: tyto
+description: Starts a simulated machine, whose BMC answers Redfish and IPMI, for the steps after it to test against
+branding: {icon: server, color: gray-dark}
+inputs:
+  roost:
+    description: The directory with your machines. Without it there are those of tyto's own test roost, which are invented
+  platform:
+    description: Which machine of the roost, a directory of its platforms/. Without a roost it is boot
+  username:
+    description: The login of the BMC, an Administrator
+    default: admin
+  password:
+    description: Its password. Without one it is drawn anew for each run
+  redfish-port:
+    description: The port of 127.0.0.1 for Redfish. 0 is any free one
+    default: '0'
+  ipmi-port:
+    description: The UDP port of 127.0.0.1 for IPMI. 0 is any free one
+    default: '0'
+  args:
+    description: More flags of tyto serve, one to a line, as --bundle=b1
+  program:
+    description: A tyto of your own to run, in place of the release that this action is of
+outputs:
+  redfish:
+    description: Where Redfish answers, as https://127.0.0.1:41234. The BMC signed its certificate itself
+    value: ${{ steps.outputs.outputs.redfish }}
+  address:
+    description: The address of the BMC, 127.0.0.1
+    value: ${{ steps.outputs.outputs.address }}
+  redfish-port:
+    description: The port of Redfish
+    value: ${{ steps.outputs.outputs.redfish-port }}
+  ipmi-port:
+    description: The UDP port of IPMI. It is empty if the machine has none
+    value: ${{ steps.outputs.outputs.ipmi-port }}
+  username:
+    description: The login of the BMC
+    value: ${{ steps.files.outputs.username }}
+  password:
+    description: Its password, masked in the logs
+    value: ${{ steps.files.outputs.password }}
+  act:
+    description: A program that asks the operator API, as ACT status, and as ACT machine/button '{"computer":"host"}' to act
+    value: ${{ steps.outputs.outputs.act }}
+  operator:
+    description: Where the operator API answers, as http://127.0.0.1:41235/admin/v1
+    value: ${{ steps.outputs.outputs.operator }}
+  token:
+    description: The token of the operator API, masked in the logs
+    value: ${{ steps.files.outputs.token }}
+runs:
+  using: composite
+  steps:
+    - id: files
+      shell: bash
+      run: '"$GITHUB_ACTION_PATH/scripts/action.sh" files'
+      env:
+        PROGRAM: ${{ inputs.program }}
+        ROOST: ${{ inputs.roost }}
+        PLATFORM: ${{ inputs.platform }}
+        LOGIN: ${{ inputs.username }}
+        PASSWORD: ${{ inputs.password }}
+        REDFISH_PORT: ${{ inputs.redfish-port }}
+        IPMI_PORT: ${{ inputs.ipmi-port }}
+        ARGS: ${{ inputs.args }}
+    # It fetches the release and checks it, and ends the program with the job.
+    - id: run
+      uses: sineferro/libhootl/actions/run-release@1ecb316bdf2b15b9cbdfb7102f1848432979748e # v0.2.0
+      with:
+        repository: sineferro/tyto
+        version: v0.16.2 # the release that this is of: its workflow refuses another tag
+        program: ${{ inputs.program }}
+        dir: ${{ steps.files.outputs.dir }}
+        args: |
+          serve
+          --roost=${{ steps.files.outputs.roost }}
+          ${{ steps.files.outputs.platform }}
+          --accounts=${{ steps.files.outputs.dir }}/accounts
+          --admin-token-file=${{ steps.files.outputs.dir }}/token
+          --addr=127.0.0.1:${{ inputs.redfish-port }}
+          --ipmi-addr=127.0.0.1:${{ inputs.ipmi-port }}
+          --admin-addr=127.0.0.1:0
+          ${{ inputs.args }}
+        ready: '^admin '
+    - id: outputs
+      shell: bash
+      run: '"$GITHUB_ACTION_PATH/scripts/action.sh" outputs'
+      env:
+        DIR: ${{ steps.run.outputs.dir }}

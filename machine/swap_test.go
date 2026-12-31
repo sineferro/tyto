@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/roost/identity"
+	"github.com/sineferro/libhootl/hwid"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
@@ -175,9 +175,9 @@ func TestDrawnNumbers(t *testing.T) {
 	first := map[statekey.Key]string{one: "02:00:5E:00:10:01", two: "02-00-5e-00-10-03",
 		id: "6F1C9D2E-3A4B-4C5D-8E7F-0A1B2C3D4E5F"}
 	m := build(t, rigOpts{hw: fwHardware(), state: fwState(), seed: 7})
-	none := func(string) bool { return false }
+	none := func(hwid.Digits) bool { return false }
 	count := func(mac string) uint32 {
-		a, ok := identity.CardAddressIn(identity.Digits(mac), identity.Digits(mac))
+		a, ok := hwid.Read(mac).Address()
 		if !ok {
 			t.Fatalf("%q is no address", mac)
 		}
@@ -188,7 +188,7 @@ func TestDrawnNumbers(t *testing.T) {
 		count(got[two])-count(got[one]) != 2 {
 		t.Errorf("drawn %v, want two locally administered addresses, two apart, each written as at its place", got)
 	}
-	if got[id] == first[id] || got[id] != strings.ToUpper(got[id]) || len(identity.Digits(got[id])) != identity.UUIDDigits {
+	if got[id] == first[id] || got[id] != strings.ToUpper(got[id]) || len(hwid.Read(got[id])) != hwid.UUIDDigits {
 		t.Errorf("drew the UUID %s", got[id])
 	}
 	if again := m.Drawn("bmc0", "A-1", first, nil, none); !maps.Equal(again, got) {
@@ -197,8 +197,8 @@ func TestDrawnNumbers(t *testing.T) {
 	if other := m.Drawn("bmc0", "A-2", first, nil, none); other[one] == got[one] || other[id] == got[id] {
 		t.Errorf("another serial number gives %v too", other)
 	}
-	held := identity.Digits(got[two])
-	if free := m.Drawn("bmc0", "A-1", first, nil, func(a string) bool { return a == held }); identity.Digits(free[two]) == held ||
+	held := hwid.Read(got[two])
+	if free := m.Drawn("bmc0", "A-1", first, nil, func(a hwid.Digits) bool { return a == held }); hwid.Read(free[two]) == held ||
 		count(free[two])-count(free[one]) != 2 {
 		t.Errorf("drew %v, where another has the address %s", free, held)
 	}
@@ -238,7 +238,7 @@ func TestDrawnBesideRestore(t *testing.T) {
 		if next := m.NextSerial("bmc0", ""); !serials[next] {
 			t.Fatalf("drew %q, which neither machine does", next)
 		}
-		m.Drawn("bmc0", "A-1", place, nil, func(string) bool { return false })
+		m.Drawn("bmc0", "A-1", place, nil, func(hwid.Digits) bool { return false })
 	}
 }
 

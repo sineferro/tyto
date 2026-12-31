@@ -3,11 +3,11 @@
 package board
 
 import (
+	"github.com/sineferro/libhootl/qemu/devices/pldm"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller/capability"
-	"github.com/sineferro/tyto/emulated/endpoint"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/fw"
 )
@@ -25,14 +25,14 @@ type devicePart struct {
 }
 
 // State is what the machine holds of the part now.
-func (d devicePart) State() endpoint.State {
+func (d devicePart) State() pldm.State {
 	mo := d.node.Machine()
 	view := mo.View()
 	held := func(k statekey.Key) (string, bool) {
 		v, ok := view.Value(k)
 		return v.Text, ok && v.Validity == machine.Valid
 	}
-	s := endpoint.State{Methods: activationMethods[fw.Class(&mo.Platform.Hardware, d.x.Of, d.x.Firmware)]}
+	s := pldm.State{Methods: activationMethods[fw.Class(&mo.Platform.Hardware, d.x.Of, d.x.Firmware)]}
 	s.Active, _ = held(statekey.Slot(d.x.Of, d.x.Firmware, statekey.Active))
 	s.Pending, _ = held(statekey.Slot(d.x.Of, d.x.Firmware, statekey.Pending))
 	_, s.Applying = view.Value(statekey.Slot(d.x.Of, d.x.Firmware, statekey.Applying))

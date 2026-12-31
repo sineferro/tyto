@@ -15,7 +15,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/libhootl/files/jsondoc"
+	"github.com/sineferro/libhootl/encoding/jsondoc"
+	"github.com/sineferro/libhootl/hwid"
 	"github.com/sineferro/roost/identity"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
@@ -466,12 +467,11 @@ func TestReplicaCard(t *testing.T) {
 		if err := json.Unmarshal(v.Store.Resources()[0].Body, &got); err != nil {
 			t.Fatal(err)
 		}
-		digits := identity.Digits(got.P1.MACAddress)
-		first, _ := identity.CardAddressIn(digits, digits)
-		at := func(n uint32) string { return first.Moved(identity.CardAddress{Maker: "02005e", Count: n}).String() }
+		first, _ := hwid.Read(got.P1.MACAddress).Address()
+		at := func(n uint32) string { return string(first.Moved(hwid.Move{Maker: "02005e", By: n}).Digits()) }
 		guid := func(mac string) string { return mac[:6] + "0300" + mac[6:] }
-		if identity.Digits(got.P2.MACAddress) != at(1) || got.Note != "MAC "+strings.ToUpper(at(2)) ||
-			got.InfiniBand.NodeGUID != guid(at(1<<24-1)) || identity.Digits(got.InfiniBand.PortGUID) != guid(at(0)) {
+		if string(hwid.Read(got.P2.MACAddress)) != at(1) || got.Note != "MAC "+strings.ToUpper(at(2)) ||
+			got.InfiniBand.NodeGUID != guid(at(1<<24-1)) || string(hwid.Read(got.InfiniBand.PortGUID)) != guid(at(0)) {
 			t.Errorf("node %d serves %+v, want the addresses as far apart as in the capture", i+1, got)
 		}
 		for n := range uint32(4) {
@@ -538,12 +538,11 @@ func TestReplicaRow(t *testing.T) {
 	views, shown := cards(t, Nodes{Deployment: "deployment-r", Drawn: true, First: 1, Count: 64})
 	seen := map[string]int{}
 	for i, c := range shown {
-		digits := identity.Digits(c.P1.MACAddress)
-		first, _ := identity.CardAddressIn(digits, digits)
-		at := func(n uint32) string { return first.Moved(identity.CardAddress{Maker: "02005e", Count: n}).String() }
+		first, _ := hwid.Read(c.P1.MACAddress).Address()
+		at := func(n uint32) string { return string(first.Moved(hwid.Move{Maker: "02005e", By: n}).Digits()) }
 		guid := func(mac string) string { return mac[:6] + "0300" + mac[6:] }
-		if identity.Digits(c.P2.MACAddress) != at(1) || c.Note != "MAC "+strings.ToUpper(at(1)) ||
-			identity.Digits(c.PortGUID) != guid(at(0)) || c.NodeGUID != guid(at(2)) {
+		if string(hwid.Read(c.P2.MACAddress)) != at(1) || c.Note != "MAC "+strings.ToUpper(at(1)) ||
+			string(hwid.Read(c.PortGUID)) != guid(at(0)) || c.NodeGUID != guid(at(2)) {
 			t.Errorf("node %d shows %+v, want its addresses in a row", i+1, c)
 		}
 		for n := range uint32(3) {

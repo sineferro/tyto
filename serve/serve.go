@@ -17,7 +17,7 @@ import (
 	"sync"
 	"syscall"
 
-	codes "github.com/sineferro/libhootl/cli/program"
+	"github.com/sineferro/libhootl/cli/exitcode"
 	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/libhootl/files/secret"
 	"github.com/sineferro/roost/format/roostdir"
@@ -368,7 +368,7 @@ func refusedNode(err error, sandboxed bool) error {
 		return exit.Usagef("the node is missing a setting")
 	}
 	if e, ok := errors.AsType[*node.ListenError](err); ok && e.Err != nil {
-		return &exit.Error{Kind: exit.Kind(codes.CodeOf(e.Err)), Err: insecureHint(e.Err)}
+		return &exit.Error{Kind: exit.Kind(exitcode.Of(e.Err)), Err: insecureHint(e.Err)}
 	} else if ok {
 		return exit.Usagef("cannot listen on %s", listenerFlags[e.Listener])
 	}

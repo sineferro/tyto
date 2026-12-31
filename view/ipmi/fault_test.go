@@ -11,9 +11,9 @@ import (
 	"time"
 
 	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/net/rmcp"
 	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
-	"github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/view/fault"
 	view "github.com/sineferro/tyto/view/ipmi"
@@ -34,17 +34,17 @@ type held struct {
 // faulty is a rig whose requests of the commands of faults meet them, and what the engine told of.
 type faulty struct {
 	*rig
-	faults map[view.Command]view.Fault
-	barred map[view.Command]bool // which are not served
+	faults map[ipmi.Command]view.Fault
+	barred map[ipmi.Command]bool // which are not served
 	onCame func()
-	asked  []view.Command
+	asked  []ipmi.Command
 	ran    []view.Ran
 	later  chan held
 }
 
 func faulted(t *testing.T, cfg view.Config) *faulty {
-	f := &faulty{faults: map[view.Command]view.Fault{}, barred: map[view.Command]bool{}, later: make(chan held, 8)}
-	cfg.Came = func(c view.Command, inSession bool) (view.Fault, bool) {
+	f := &faulty{faults: map[ipmi.Command]view.Fault{}, barred: map[ipmi.Command]bool{}, later: make(chan held, 8)}
+	cfg.Came = func(c ipmi.Command, inSession bool) (view.Fault, bool) {
 		f.asked = append(f.asked, c)
 		f.engine.Counts() // it holds no lock of the engine's
 		if f.onCame != nil {
@@ -61,16 +61,16 @@ func faulted(t *testing.T, cfg view.Config) *faulty {
 		return view.Handler{Run: func(q view.Request) (uint8, []byte) {
 			f.seen = append(f.seen, view.Request{Channel: q.Channel, Session: q.Session, Data: slices.Clone(q.Data)})
 			return 0, data
-		}, Level: rmcp.Privilege(level)}
+		}, Level: ipmi.Privilege(level)}
 	}
-	cfg.Handlers = map[view.Command]view.Handler{{NetFn: probes, Number: four}: probe(0, 1, 2, 3, 4),
+	cfg.Handlers = map[ipmi.Command]view.Handler{{NetFn: probes, Number: four}: probe(0, 1, 2, 3, 4),
 		{NetFn: probes, Number: none}: probe(0), {NetFn: probes, Number: 1}: probe(1, 1), {NetFn: probes, Number: 4}: probe(4)}
 	f.rig = serving(t, cfg)
 	return f
 }
 
 func (f *faulty) on(command uint8, with view.Fault) {
-	f.faults[view.Command{NetFn: probes, Number: command}] = with
+	f.faults[ipmi.Command{NetFn: probes, Number: command}] = with
 }
 
 // wantRan checks how many times the handlers ran, and what the last request was told of as, its time and session aside.
@@ -92,7 +92,7 @@ func (f *faulty) wantRan(what string, runs int, want view.Ran) {
 
 func TestFaults(t *testing.T) {
 	told := func(command uint8, r view.Ran) view.Ran {
-		r.Command = view.Command{NetFn: probes, Number: command}
+		r.Command = ipmi.Command{NetFn: probes, Number: command}
 		return r
 	}
 	t.Run("a code stands in the place of the command", func(t *testing.T) {
@@ -101,7 +101,7 @@ func TestFaults(t *testing.T) {
 		s := f.login(c, as("root"))
 		f.on(four, view.Fault{Kind: view.FaultCode, Code: 0xc0})
 		f.on(uint8(administrator), view.Fault{Kind: view.FaultCode, Code: 0})
-		f.faults[view.Command{NetFn: app, Number: closeSession}] = view.Fault{Kind: view.FaultCode, Code: 0xc3}
+		f.faults[ipmi.Command{NetFn: app, Number: closeSession}] = view.Fault{Kind: view.FaultCode, Code: 0xc3}
 		for what, call := range map[string]func() (rmcp.Message, error){
 			"in a session": func() (rmcp.Message, error) { return s.Command(f.ctx, probes, four, 1) },
 			"outside one":  func() (rmcp.Message, error) { return c.Command(f.ctx, probes, four, 1) },
@@ -123,7 +123,7 @@ func TestFaults(t *testing.T) {
 	t.Run("an answer of a group begins with it under a fault too", func(t *testing.T) {
 		f := faulted(t, view.Config{})
 		s := f.login(f.console(1), as("root"))
-		of := view.Command{NetFn: ipmi.NetFnOEMGroup, Number: 1}
+		of := ipmi.Command{NetFn: ipmi.NetFnOEMGroup, Number: 1}
 		for _, c := range []struct {
 			name string
 			view.Fault
@@ -226,7 +226,7 @@ func TestFaults(t *testing.T) {
 		if len(f.asked) != 0 {
 			t.Errorf("a login, a ping and noise are asked of as %v", f.asked)
 		}
-		f.barred[view.Command{NetFn: probes, Number: four}] = true
+		f.barred[ipmi.Command{NetFn: probes, Number: four}] = true
 		_, err = s.Command(f.ctx, probes, four)
 		wantErr(t, "a request not served", err, rmcptest.ErrSilent)
 		if len(f.asked) != 1 || len(f.seen)+len(f.ran) != 0 {
@@ -285,7 +285,7 @@ func (w *waiting) ends(what string, served, want bool) {
 		w.f.t.Errorf("%s: an answer of %d bytes, want one: %v", what, len(b), want)
 	}
 	if b == nil {
-		w.f.wantRan(what, 0, view.Ran{Command: view.Command{NetFn: probes, Number: four}, Length: 2,
+		w.f.wantRan(what, 0, view.Ran{Command: ipmi.Command{NetFn: probes, Number: four}, Length: 2,
 			Fault: view.FaultLatency, Lost: true})
 		return
 	}
@@ -352,10 +352,10 @@ func TestLatency(t *testing.T) {
 		d.active.Mode = ipmitable.ModeDisabled
 		w.held.answer(true)
 		w.f.wantRan("in a session, on a channel disabled since", 1, view.Ran{Length: 2, Fault: view.FaultLatency,
-			Command: view.Command{NetFn: probes, Number: four}})
+			Command: ipmi.Command{NetFn: probes, Number: four}})
 	})
 	t.Run("a request is judged by the level of its session after the wait", func(t *testing.T) {
-		f := faulted(t, view.Config{Levels: map[view.Command]rmcp.Privilege{{NetFn: probes, Number: four}: operator}})
+		f := faulted(t, view.Config{Levels: map[ipmi.Command]ipmi.Privilege{{NetFn: probes, Number: four}: operator}})
 		c := f.console(1)
 		s := f.raised(c, as("root"), operator)
 		f.on(four, view.Fault{Kind: view.FaultLatency, Delay: time.Second})
@@ -363,7 +363,7 @@ func TestLatency(t *testing.T) {
 		wantErr(t, "held back", err, rmcptest.ErrSilent)
 		f.users.limit("root", user)
 		(<-f.later).answer(true)
-		f.wantRan("lowered meanwhile", 0, view.Ran{Command: view.Command{NetFn: probes, Number: four}, Code: 0xd4,
+		f.wantRan("lowered meanwhile", 0, view.Ran{Command: ipmi.Command{NetFn: probes, Number: four}, Code: 0xd4,
 			Fault: view.FaultLatency})
 	})
 }
@@ -419,19 +419,19 @@ func TestFaultMatches(t *testing.T) {
 	chassis, one := new(uint8), new(uint8(1))
 	for _, c := range []struct {
 		of   view.Fault
-		is   view.Command
+		is   ipmi.Command
 		in   bool
 		want bool
 	}{
-		{view.Fault{}, view.Command{NetFn: 6, Number: 9}, false, true},
-		{view.Fault{NetFn: chassis}, view.Command{NetFn: 0, Number: 9}, false, true},
-		{view.Fault{NetFn: chassis}, view.Command{NetFn: 6, Number: 9}, false, false},
-		{view.Fault{NetFn: chassis, Command: one}, view.Command{NetFn: 0, Number: 1}, false, true},
-		{view.Fault{NetFn: chassis, Command: one}, view.Command{NetFn: 0, Number: 0}, false, false},
-		{view.Fault{NetFn: chassis, Command: one}, view.Command{NetFn: 6, Number: 1}, false, false},
-		{view.Fault{Kind: view.FaultExpire}, view.Command{NetFn: 6, Number: 9}, false, false},
-		{view.Fault{Kind: view.FaultExpire}, view.Command{NetFn: 6, Number: 9}, true, true},
-		{view.Fault{Kind: view.FaultExpire, NetFn: chassis}, view.Command{NetFn: 6, Number: 9}, true, false},
+		{view.Fault{}, ipmi.Command{NetFn: 6, Number: 9}, false, true},
+		{view.Fault{NetFn: chassis}, ipmi.Command{NetFn: 0, Number: 9}, false, true},
+		{view.Fault{NetFn: chassis}, ipmi.Command{NetFn: 6, Number: 9}, false, false},
+		{view.Fault{NetFn: chassis, Command: one}, ipmi.Command{NetFn: 0, Number: 1}, false, true},
+		{view.Fault{NetFn: chassis, Command: one}, ipmi.Command{NetFn: 0, Number: 0}, false, false},
+		{view.Fault{NetFn: chassis, Command: one}, ipmi.Command{NetFn: 6, Number: 1}, false, false},
+		{view.Fault{Kind: view.FaultExpire}, ipmi.Command{NetFn: 6, Number: 9}, false, false},
+		{view.Fault{Kind: view.FaultExpire}, ipmi.Command{NetFn: 6, Number: 9}, true, true},
+		{view.Fault{Kind: view.FaultExpire, NetFn: chassis}, ipmi.Command{NetFn: 6, Number: 9}, true, false},
 	} {
 		if got := c.of.Matches(c.is, c.in); got != c.want {
 			t.Errorf("a fault %q of %v %v matches %+v, in a session %v: %v", c.of.Kind, c.of.NetFn, c.of.Command, c.is, c.in, got)
@@ -443,7 +443,7 @@ func TestFaultMatches(t *testing.T) {
 func TestFaultOfRefusedWrite(t *testing.T) {
 	f := faulted(t, view.Config{Table: func(func() error) view.Table { return ended{deskOf()} }})
 	s := f.raised(f.console(1), as("root"), administrator)
-	write := view.Command{NetFn: app, Number: 0x45}
+	write := ipmi.Command{NetFn: app, Number: 0x45}
 	f.ran = nil
 	for _, kind := range []view.FaultKind{"", view.FaultDrop, view.FaultTruncate} {
 		f.faults[write] = view.Fault{Kind: kind}

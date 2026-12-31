@@ -3,7 +3,7 @@
 package blueprint
 
 import (
-	proto "github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/roost/platform/lanvalue"
 	"github.com/sineferro/tyto/controller"
 )
 
@@ -26,7 +26,7 @@ func (mo *Model) ipmiLAN() []controller.LANParameter {
 	}
 	var out []controller.LANParameter
 	for _, r := range set.LAN.Rows() {
-		p := controller.LANParameter{Key: r.Key, Number: r.Number, Stated: r.Stated != nil, Data: proto.DefaultLAN(r.Number)}
+		p := controller.LANParameter{Key: r.Key, Number: r.Number, Stated: r.Stated != nil, Data: lanvalue.Default(r.Number)}
 		if s := r.Stated; s != nil {
 			p.Settable = s.Settable
 			if s.Value != nil {

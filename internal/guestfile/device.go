@@ -9,7 +9,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/sineferro/roost/pci"
+	"github.com/sineferro/libhootl/pcie/pci"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/yamlfile"
 )

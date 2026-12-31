@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/net/rmcp"
 	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 	view "github.com/sineferro/tyto/view/ipmi"
@@ -188,10 +189,10 @@ func TestOpenSession(t *testing.T) {
 	for _, c := range []struct {
 		name   string
 		suites []view.Suite
-		limit  rmcp.Privilege          // of the channel
+		limit  ipmi.Privilege          // of the channel
 		alter  func(*rmcp.OpenRequest) // of a request that proposes suite 17 and no level
 		suite  uint8                   // of the answer, where its status is zero
-		level  rmcp.Privilege
+		level  ipmi.Privilege
 		status rmcp.Status
 	}{
 		{"the highest level, of a suite that has no limit", nil, 0, func(*rmcp.OpenRequest) {}, 17, administrator, 0},
@@ -205,8 +206,8 @@ func TestOpenSession(t *testing.T) {
 			operator, func(m *rmcp.OpenRequest) { *m = rmcp.OpenRequest{Tag: 9, ConsoleID: 1} }, 8, operator, 0},
 		{"the highest level, of the suites proposed", []view.Suite{{ID: 8}, {ID: 17, Limit: user}}, 0, func(*rmcp.OpenRequest) {},
 			17, user, 0},
-		{"the top level, of a suite that has no limit", nil, rmcp.PrivilegeOEM,
-			func(m *rmcp.OpenRequest) { m.Privilege = rmcp.PrivilegeOEM }, 17, rmcp.PrivilegeOEM, 0},
+		{"the top level, of a suite that has no limit", nil, ipmi.PrivilegeOEM,
+			func(m *rmcp.OpenRequest) { m.Privilege = ipmi.PrivilegeOEM }, 17, ipmi.PrivilegeOEM, 0},
 		{"a level", nil, 0, func(m *rmcp.OpenRequest) { m.Privilege = user }, 17, user, 0},
 		{"a level over the channel's", nil, operator, func(m *rmcp.OpenRequest) { m.Privilege = administrator }, 17, operator, 0},
 		{"a level the suite is limited to", []view.Suite{{ID: 17, Limit: operator}}, 0,

@@ -44,8 +44,9 @@ jobs:
             -p LICENSES.txt -p SHA256SUMS
           (cd dist && sha256sum --ignore-missing -c SHA256SUMS)
           [ "$(find dist -type f | wc -l)" -eq 4 ]
+      # The release ran this image of these binaries before its draft. A dispatch has the Dockerfile of the branch it runs on.
       - name: build and run the image
-        if: steps.there.outputs.digest == ''
+        if: ${{ steps.there.outputs.digest == '' && github.event_name == 'workflow_dispatch' }}
         run: |
           docker build --build-arg VERSION="$RELEASE" -t "local:$RELEASE" .
           scripts/check-container.sh "local:$RELEASE" "$RELEASE-"

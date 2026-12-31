@@ -4,15 +4,17 @@ package emulated
 
 import (
 	"context"
+	"errors"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/sineferro/libhootl/qemu/child"
 	"github.com/sineferro/libhootl/qemu/devices/espi"
 	"github.com/sineferro/roost/platform"
-	"github.com/sineferro/tyto/internal/qemu"
 )
 
 const (
@@ -100,14 +102,34 @@ func espiArgs(r *platform.Recipe, dir string) ([]string, error) {
 	if len(path) > maxSocket {
 		return nil, ErrSocketPath
 	}
-	return []string{"-chardev", "socket,id=espi,path=" + qemu.Quote(path) + ",server=on,wait=off",
+	return []string{"-chardev", "socket,id=espi,path=" + child.Quote(path) + ",server=on,wait=off",
 		"-device", espiDevice + ",chardev=espi,target=" + espiPath}, nil
 }
 
 // keepESPI plays the chipset to the emulator of r until r ends.
 func (c *Controller) keepESPI(r *run) {
-	if c.chips != nil {
-		c.goroutine(r, func() { c.keep(r, filepath.Join(c.cfg.Directory, espiSocket), c.chips.Serve) })
+	if c.chips == nil {
+		return
+	}
+	c.goroutine(r, func() {
+		c.keep(r, filepath.Join(c.cfg.Directory, espiSocket), func(conn net.Conn) { c.tellESPI(c.chips.Serve(conn)) })
+	})
+}
+
+// tellESPI logs each way in which the emulator can fail the bus once, as it is connected to again and again.
+func (c *Controller) tellESPI(err error) {
+	for i, x := range []struct {
+		is   error
+		says string
+	}{
+		{espi.ErrFrame, "the emulator broke the protocol of the eSPI bus: it is connected to anew"},
+		{espi.ErrVersion, "the emulator speaks another version of the eSPI bus's protocol: " +
+			"nothing is on the firmware's eSPI bus"},
+	} {
+		if errors.Is(err, x.is) && !c.espiTold[i] {
+			c.espiTold[i] = true
+			c.logLine(x.says)
+		}
 	}
 }
 

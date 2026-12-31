@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/roost/testing/machines"
 )
 
@@ -20,7 +20,7 @@ func TestStaleIdentify(t *testing.T) {
 			t.Parallel()
 			r := modelServed(t, levelRig(t, "surface", identifiable(stored)...))
 			l := lanOf(t, r)
-			s := l.As(replayAccount, rmcp.PrivilegeOperator)
+			s := l.As(replayAccount, ipmi.PrivilegeOperator)
 			shows := func(what, want string) {
 				t.Helper()
 				if got := servedLiteral(t, r, theSystem, lamp); got != want {

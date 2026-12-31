@@ -1,60 +1,71 @@
 name: release
-# On a pushed tag vX.Y.Z, or vX.Y.Z-rc.N to rehearse one: the tagged commit must be on main and already have passed
-# every gate there, so no test runs again. It builds and checks a binary for each target with the release's version
-# stamp (build.yml), makes an SBOM for each, attests them when the repository is public, and puts them all on a draft
-# release with their checksums. The draft is published by hand, so nothing is attached to a published release. A run
-# that failed can be run again: it replaces the draft it left.
+# On a pushed tag vX.Y.Z, or vX.Y.Z-rc.N to rehearse one: the tagged commit must be on main and ci must have passed on it
+# there, so no test runs again. One job builds each binary, once, with the release's version stamp, checks it, and runs the image
+# of them that will be published. The next one, which alone may write, makes an SBOM for each, attests them when the repository is
+# public, and puts them all on a draft release with their checksums. The draft is published by hand, so nothing is attached to a
+# published release. A run that failed can be run again: it replaces the draft it left.
 on:
   push:
     tags: ['v*']
 permissions: {}
 jobs:
-  stamp:
+  build:
     runs-on: ubuntu-26.04
+    timeout-minutes: 30
     permissions:
       contents: read
       actions: read
-    outputs:
-      stamp: ${{ steps.stamp.outputs.stamp }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0 # the version stamp names the nearest tag
+          fetch-depth: 0
       - name: the tag is a release's
         run: |
           n='(0|[1-9][0-9]*)'
           [[ $GITHUB_REF_NAME =~ ^v$n\.$n\.$n(-rc\.$n)?$ ]] ||
             { echo "$GITHUB_REF_NAME is not vX.Y.Z or vX.Y.Z-rc.N"; exit 1; }
-      - name: the commit is on main and passed every gate
+      - name: action.yml runs this release
+        run: |
+          grep -q "^ *version: ${GITHUB_REF_NAME%-rc.*} #" action.yml ||
+            { echo "action.yml does not name ${GITHUB_REF_NAME%-rc.*} as its version"; exit 1; }
+      # Not a pull request's run: that is of the merge that GitHub made of it, and may have left out the long tests.
+      - name: the commit is on main and passed ci there
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -o pipefail
           sha=$(git rev-parse HEAD)
           git merge-base --is-ancestor "$sha" origin/main || { echo "the tag is not on main"; exit 1; }
-          for wf in check unit race build; do
-            n=$(gh run list -R "$GITHUB_REPOSITORY" --workflow "$wf.yml" --commit "$sha" --status success \
-              --json databaseId --jq length)
-            [ "$n" -gt 0 ] || { echo "no passing $wf run on $sha: once it has one, run this again"; exit 1; }
-          done
+          n=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$sha" --status success \
+            --json event --jq 'map(select(.event != "pull_request")) | length')
+          [ "$n" -gt 0 ] || { echo "no passing run of ci on $sha: once it has one, run this again"; exit 1; }
+      # A release is compiled from its sources alone, and not from what an earlier run left.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
       - name: the version stamp is the pushed tag and its commit
-        id: stamp
         run: |
-          stamp=$(scripts/version.sh "$GITHUB_REF_NAME")
+          stamp=$(scripts/version.sh)
           if [ "$stamp" != "$GITHUB_REF_NAME-$(git rev-parse HEAD | cut -c1-7)" ]; then
             echo "version stamp '$stamp' is not the pushed tag and its commit"; exit 1
           fi
-          echo "stamp=$stamp" >> "$GITHUB_OUTPUT"
-  build:
-    needs: stamp
-    permissions:
-      contents: read
-    uses: ./.github/workflows/build.yml
-    with:
-      stamp: ${{ needs.stamp.outputs.stamp }}
+          echo "STAMP=$stamp" >> "$GITHUB_ENV"
+      - name: the release binaries, with no test hooks, only allowlisted modules, and the right version
+        run: make dist
+      - run: make licenses
+      # What can fail in the image fails here, before there is a draft: the container workflow only pushes it.
+      - run: make test-container
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
   draft:
     needs: build
     runs-on: ubuntu-26.04
+    timeout-minutes: 15
     permissions:
       contents: write
       id-token: write
@@ -62,9 +73,8 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: tyto-*
+          name: dist
           path: dist
-          merge-multiple: true
       # Before the SBOMs are written, which the pattern would match too. GitHub stores attestations only for a public
       # repository on this plan, so a private one releases without them.
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2

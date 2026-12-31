@@ -13,9 +13,8 @@ import (
 	"time"
 
 	"github.com/sineferro/libhootl/clock"
-	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/net/wire"
-	"github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/testkit"
@@ -91,8 +90,8 @@ func usable(t *testing.T) (*Sim, *machinetest.Machine, *clock.Driven) {
 		WithBinding(Binding{At: func(string) []BoundProperty { return nil }, Apart: map[statekey.Key]string{"apart": "a"}}),
 		WithSessions(Sessions{Seed: []byte("used"), Profile: logRules, Accounts: accounts}),
 		WithIPMI(IPMISettings{SplitUsers: true, SEL: SEL{Log: "log", ClockAt: Place{"/m", "/DateTime"}}, Suites: []uint8{17},
-			Levels: map[string]rmcp.Privilege{"Administrator": rmcp.PrivilegeAdministrator},
-			SOL:    &ipmitable.SOLSettings{Level: rmcp.PrivilegeAdministrator, Accumulate: 1, Threshold: 1}}),
+			Levels: map[string]ipmi.Privilege{"Administrator": ipmi.PrivilegeAdministrator},
+			SOL:    &ipmitable.SOLSettings{Level: ipmi.PrivilegeAdministrator, Accumulate: 1, Threshold: 1}}),
 		WithWrites(Writes{Forms: writeForms(), Logs: []EventLog{{"log", "/log", "/log/Entries", model}},
 			Events:     &Events{Subscriptions: "/subs"},
 			Properties: map[Place]WriteRule{{Path: usedPath, Pointer: "/Note"}: {Class: WriteStored}}}))

@@ -12,9 +12,10 @@ import (
 	"slices"
 	"time"
 
-	"github.com/sineferro/libhootl/files/jsondoc"
+	"github.com/sineferro/libhootl/encoding/jsondoc"
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/redfish"
-	"github.com/sineferro/roost/ipmi"
+	"github.com/sineferro/roost/platform/lanvalue"
 	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/machine"
 )
@@ -144,7 +145,7 @@ func (s *Sim) lanFault(p LANParameter) error {
 	if !held {
 		return ErrLANPlace
 	}
-	if _, ok := ipmi.ReadLAN(p.Number, values...); !ok {
+	if _, ok := lanvalue.Read(p.Number, values...); !ok {
 		return ErrLANValue
 	}
 	if p.Settable && slices.ContainsFunc(p.At, func(pl Place) bool { return !s.patchable(pl) }) {
@@ -232,7 +233,7 @@ func (s *Sim) lanNow(view View) ipmitable.LANParameters {
 			}
 			data = make([]byte, len(p.Data))
 			if values, held := valuesOf(shown[path], p.At); held {
-				if read, ok := ipmi.ReadLAN(p.Number, values...); ok {
+				if read, ok := lanvalue.Read(p.Number, values...); ok {
 					data = read
 				}
 			}
@@ -294,7 +295,7 @@ func (i IPMITable) SetLANParameter(number uint8, data []byte) error {
 		if len(data) != len(p.Data) {
 			return ipmitable.ErrLength
 		}
-		values, ok := ipmi.WriteLAN(number, data)
+		values, ok := lanvalue.Write(number, data)
 		if !ok {
 			return ipmitable.ErrField
 		}

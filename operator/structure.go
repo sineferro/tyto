@@ -2,10 +2,12 @@
 
 package operator
 
+import "github.com/sineferro/tyto/nodeapi/bodies"
+
 // MachineStructure is what the node's machine is made of, and its state at one instant, as MachineState has it. Seed is the
 // node's, as status reports it, which MachineChanges has too.
 type MachineStructure struct {
-	MachineState
+	bodies.MachineState
 	Seed      string    `json:"seed"`
 	Structure Structure `json:"structure"`
 }

@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/qemu/child"
 	"github.com/sineferro/libhootl/qemu/qmp"
-	"github.com/sineferro/tyto/internal/qemu"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/backend"
 )
@@ -273,7 +273,7 @@ func TestLastWords(t *testing.T) {
 // stranded is a process with a console that nothing reads or writes but the test, at its other end.
 func stranded(t *testing.T) (*proc, *os.File) {
 	t.Helper()
-	conn, theirs, err := qemu.Pair()
+	conn, theirs, err := child.Pair()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -282,7 +282,7 @@ func stranded(t *testing.T) (*proc, *os.File) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { conn.Close(); theirs.Close() })
-	return &proc{Process: &qemu.Process{Console: conn, Theirs: theirs}, start: 1, rc: rc,
+	return &proc{Process: &child.Process{Console: conn, Theirs: theirs}, start: 1, rc: rc,
 		typed: newTyping(theirs, func(string) {})}, theirs
 }
 

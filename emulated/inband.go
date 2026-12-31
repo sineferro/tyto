@@ -8,7 +8,8 @@ import (
 	"time"
 
 	"github.com/sineferro/libhootl/clock"
-	"github.com/sineferro/libhootl/qemu/devices/ipmi"
+	"github.com/sineferro/libhootl/ipmi"
+	"github.com/sineferro/libhootl/qemu/devices/inband"
 )
 
 // The completion codes of a request that the firmware did not answer: which of them the requester gets says why.
@@ -70,8 +71,8 @@ func (c *Controller) Ask(ctx context.Context, rq Request) (Reply, error) {
 	if c.cfg.Recipe.KCS == 0 && c.cfg.Recipe.SSIF == nil {
 		return Reply{Code: CodeUnavailable}, ErrNoInband
 	}
-	return c.ask(ctx, rq, messageBound(), func(ctx context.Context, r *run, body []byte) ([]byte, error) {
-		m := ipmi.Message{Bytes: body, Once: rq.Once}
+	return c.ask(ctx, rq, messageBound(), func(ctx context.Context, r *run, q ipmi.Request) (ipmi.Answer, error) {
+		m := inband.Message{Request: q, Once: rq.Once}
 		if c.cfg.Recipe.KCS != 0 {
 			return c.overKCS(ctx, r, c.cfg.Recipe.KCS, m)
 		}
@@ -81,7 +82,7 @@ func (c *Controller) Ask(ctx context.Context, rq Request) (Reply, error) {
 
 // ask takes the in-band turn and sends rq by via, within bound on the controller's clock, as Ask has it.
 func (c *Controller) ask(ctx context.Context, rq Request, bound time.Duration,
-	via func(context.Context, *run, []byte) ([]byte, error)) (Reply, error) {
+	via func(context.Context, *run, ipmi.Request) (ipmi.Answer, error)) (Reply, error) {
 	failed := func(code uint8, err error) (Reply, error) { return Reply{Code: code}, err }
 	if len(rq.Data) > maxMessage-2 {
 		return failed(CodeFailed, ErrBadAnswer)
@@ -103,10 +104,10 @@ func (c *Controller) ask(ctx context.Context, rq Request, bound time.Duration,
 	defer stop()
 	defer context.AfterFunc(r.ctx, stop)()
 	defer context.AfterFunc(c.quitCtx, stop)()
-	raw, err := via(ctx, r, append([]byte{rq.NetFn<<2 | rq.LUN&3, rq.Cmd}, rq.Data...))
+	answer, err := via(ctx, r, ipmi.Request{NetFn: rq.NetFn, LUN: rq.LUN, Command: rq.Cmd, Data: rq.Data})
 	switch {
 	case err == nil:
-		return Reply{Code: raw[2], Data: raw[3:]}, nil
+		return Reply{Code: answer.Completion, Data: answer.Data}, nil
 	case errors.Is(err, ErrStalled):
 		return failed(CodeTimeout, err)
 	case errors.Is(err, ErrBadAnswer):

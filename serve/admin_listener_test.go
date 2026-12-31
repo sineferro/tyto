@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/sineferro/roost/testing/testkit"
+	"github.com/sineferro/tyto/inventory"
 )
 
 // Each start that has something wrong with the operator listener is refused, and leaves what was there as it was.
@@ -99,7 +100,7 @@ func TestTokenFileIsMade(t *testing.T) {
 	if got := answered(t, client, "https://"+adminOf(t, lines[1]), token); got != http.StatusOK {
 		t.Errorf("the token in the file is answered %d, want 200", got)
 	}
-	var got []record
+	var got []inventory.Record
 	b, err = os.ReadFile(records)
 	testkit.Must(t, err)
 	if err := json.Unmarshal(b, &got); err != nil || len(got) != 1 || !got[0].APITLS {

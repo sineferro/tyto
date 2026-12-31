@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sineferro/roost/identity"
+	"github.com/sineferro/libhootl/hwid"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller"
@@ -210,7 +210,7 @@ func (n *Node) newNumbers(a *machine.Replace, resources map[string]map[string]st
 // mayBring says why a new part may not have the serial number or the identity that a states.
 func (mo *model) mayBring(a *machine.Replace) error {
 	if a.Serial != "" {
-		if err := machine.Fits(statekey.Serial(a.Component), "", a.Serial); err != nil {
+		if err := statekey.SerialKind.Fits("", a.Serial); err != nil {
 			return operator.At(operator.NumberAt{Part: a.Component, Name: "serial"}, operator.Invalid("invalid", err))
 		}
 	}
@@ -254,13 +254,13 @@ func (n *Node) statedOwn(serial string, own, firmwares []blueprint.Own,
 				return nil, operator.At(at, operator.Invalid("invalid", machine.ErrNoRow))
 			}
 			k := own[i].Key
-			if err := machine.Fits(k, own[i].Text, text); err != nil {
+			if err := machine.KindOf(k).Fits(own[i].Text, text); err != nil {
 				return nil, operator.At(at, operator.Invalid("invalid", err))
 			}
 			if said, twice := stated[k]; twice && machine.WrittenAs(k, said, text) != said {
 				return nil, operator.At(at, operator.Invalid("contradicted"))
 			}
-			if name == "serial" && serial != "" && !machine.Same(k, serial, text) {
+			if name == "serial" && serial != "" && !machine.KindOf(k).Same(serial, text) {
 				return nil, operator.At(at, operator.Invalid("contradicted"))
 			}
 			stated[k] = machine.Bare(k, text)
@@ -326,8 +326,8 @@ func (mo *model) drawnNumbers(a *machine.Replace, own []blueprint.Own, stated ma
 			given[o.Key] = o.Now
 		}
 	}
-	has := map[string]bool{}
-	have := func(text string) { has[machine.AddressOf(identity.Digits(text))] = true }
+	has := map[hwid.Digits]bool{}
+	have := func(text string) { has[machine.AddressOf(hwid.Read(text))] = true }
 	for k, text := range mo.made.Began() {
 		if _, its := first[k]; !its {
 			have(text)
@@ -336,7 +336,7 @@ func (mo *model) drawnNumbers(a *machine.Replace, own []blueprint.Own, stated ma
 	for _, text := range first {
 		have(text)
 	}
-	taken := func(address string) bool { return has[address] }
+	taken := func(address hwid.Digits) bool { return has[address] }
 	out := mo.m.Drawn(a.Component, a.Serial, first, stated, taken)
 	for _, text := range out {
 		have(text)
@@ -349,9 +349,9 @@ func (mo *model) drawnNumbers(a *machine.Replace, own []blueprint.Own, stated ma
 // unbegun are texts to draw by where the baseline has no number: the same for the places that were given one number, and none
 // that tells what it was, so that a serial number brings the same numbers whichever controller it follows.
 func unbegun(given map[statekey.Key]string) map[statekey.Key]string {
-	out, texts := map[statekey.Key]string{}, map[string]string{}
+	out, texts := map[statekey.Key]string{}, map[hwid.Digits]string{}
 	for _, k := range slices.Sorted(maps.Keys(given)) {
-		number := identity.Digits(machine.Bare(k, given[k]))
+		number := hwid.Read(machine.Bare(k, given[k]))
 		if _, has := texts[number]; !has {
 			form := "00:00:00:00:00:%02x"
 			if machine.KindOf(k) == statekey.UUIDKind {

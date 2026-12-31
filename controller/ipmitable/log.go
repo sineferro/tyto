@@ -5,7 +5,7 @@ package ipmitable
 import (
 	"time"
 
-	"github.com/sineferro/roost/ipmi/sel"
+	"github.com/sineferro/libhootl/ipmi/sel"
 )
 
 // EventLogInfo is what Get SEL Info tells of a log.

@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/roost/identity"
+	"github.com/sineferro/libhootl/hwid"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
@@ -118,7 +118,7 @@ func TestReplaceIdentity(t *testing.T) {
 	}
 	once := replaced(t, numbered(numbers), "SN-1")
 	t.Run("the numbers of a new part are related as those of the old one", func(t *testing.T) {
-		mac := identity.Digits(once["gpu1.mac.1"])
+		mac := string(hwid.Read(once["gpu1.mac.1"]))
 		if once["gpu1.guid.2"] != once["gpu1.guid"] || once["gpu1.guid.1"] != mac[:6]+"0300"+mac[6:] {
 			t.Errorf("the new part has %v", once)
 		}
@@ -284,7 +284,7 @@ func TestReplaceIdentity(t *testing.T) {
 				mustRestore(t, m, saved(t, few))
 				for id := range numbers {
 					got := numberOf(m, id)
-					if got != once[id] && identity.Digits(got) != identity.Digits(once[id]) {
+					if got != once[id] && hwid.Read(got) != hwid.Read(once[id]) {
 						t.Errorf("%s: %s is %q, want %q", name, id, got, once[id])
 					}
 				}

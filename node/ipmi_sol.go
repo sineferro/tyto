@@ -11,8 +11,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/sineferro/libhootl/net/rmcp"
-	proto "github.com/sineferro/roost/ipmi"
+	proto "github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/profile"
@@ -62,7 +61,7 @@ func (c staleConsole) Running() (bool, <-chan struct{}) { return c.on, nil }
 
 // solSettings are the settings that s starts with, each a default where the set does not state it.
 func solSettings(s *platform.IPMISOL) ipmitable.SOLSettings {
-	out := ipmitable.SOLSettings{Enabled: s.Enabled == nil || *s.Enabled, Level: rmcp.PrivilegeUser, Accumulate: 20,
+	out := ipmitable.SOLSettings{Enabled: s.Enabled == nil || *s.Enabled, Level: proto.PrivilegeUser, Accumulate: 20,
 		Threshold: 1, Retries: 7, RetryInterval: 10}
 	if s.Level != 0 {
 		out.Level = s.Level.Privilege()
@@ -188,7 +187,7 @@ func solRows(s *platform.IPMISOL, computer string, now ipmitable.SOLSettings) []
 		rows = append(rows, profile.Sourced{Name: "IPMI SOL " + name, Value: value, From: from})
 	}
 	units := func(n uint8, unit time.Duration) string { return (time.Duration(n) * unit).String() }
-	level := func(p rmcp.Privilege) string { return (profile.NoAccess + profile.Level(p)).String() }
+	level := func(p proto.Privilege) string { return (profile.NoAccess + profile.Level(p)).String() }
 	row("computer", computer, computer, s.Computer != nil)
 	row("bit rate", rate, rate, s.BitRate != nil)
 	row("enabled", strconv.FormatBool(now.Enabled), strconv.FormatBool(was.Enabled), s.Enabled != nil)

@@ -11,6 +11,8 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/sineferro/tyto/controller/update"
+	"github.com/sineferro/tyto/nodeapi"
+	"github.com/sineferro/tyto/nodeapi/bodies"
 	"github.com/sineferro/tyto/view/fault"
 )
 
@@ -26,16 +28,7 @@ type (
 		Updates *update.Counts `json:"updates,omitempty"`
 		// Surfaces are the surfaces of the controllers that have a life of their own, each in the state it is in.
 		Surfaces []Surface `json:"surfaces,omitempty"`
-
-		// RoostDigest is the content digest of the roost the node was started from, and RoostRevision its label.
-		RoostDigest   string `json:"roostDigest,omitempty"`
-		RoostRevision string `json:"roostRevision,omitempty"`
-		// Captures are the roost's sanitized captures the node has served, each by name and digest, in the order served.
-		Captures []Captured `json:"captures,omitempty"`
-	}
-	clockBody struct {
-		Now   time.Time `json:"now"`
-		Scale float64   `json:"scale"`
+		bodies.Origin
 	}
 	advanceBody struct {
 		By string `json:"by" minLength:"1"`
@@ -64,9 +57,9 @@ func (bl *builder) reads() {
 		add(bl, openRead("status"), 0, func(ctx context.Context, _ *struct{}) (*reply[statusBody], error) {
 			v := Present(b.Validity())
 			v.Pins = pinsFor(ctx, v.Pins)
-			return &reply[statusBody]{statusBody{Validity: v, Seed: bl.seedFor(ctx), RoostDigest: b.RoostDigest,
-				RoostRevision: b.RoostRevision, Captures: capturesOf(b.Captures), Desync: desyncFor(ctx, desyncOf(b.Desync)),
-				Updates: updatesOf(b.Updates), Surfaces: surfacesOf(b.Surfaces)}}, nil
+			return &reply[statusBody]{statusBody{Validity: v, Seed: bl.seedFor(ctx), Desync: desyncFor(ctx, desyncOf(b.Desync)),
+				Updates: updatesOf(b.Updates), Surfaces: surfacesOf(b.Surfaces), Origin: bodies.Origin{
+					RoostDigest: b.RoostDigest, RoostRevision: b.RoostRevision, Captures: capturesOf(b.Captures)}}}, nil
 		})
 	}
 	if b.Power != nil {
@@ -82,11 +75,13 @@ func (bl *builder) reads() {
 	if b.Clock == nil {
 		return
 	}
-	now := func() *reply[clockBody] { return &reply[clockBody]{clockBody{b.Clock.Now(), b.Clock.Scale()}} }
-	add(bl, openRead("clock"), 0, func(context.Context, *struct{}) (*reply[clockBody], error) { return now(), nil })
+	now := func() *reply[nodeapi.Clock] {
+		return &reply[nodeapi.Clock]{nodeapi.Clock{Now: b.Clock.Now(), Scale: b.Clock.Scale()}}
+	}
+	add(bl, openRead("clock"), 0, func(context.Context, *struct{}) (*reply[nodeapi.Clock], error) { return now(), nil })
 	add(bl, huma.Operation{Method: http.MethodPost, Path: "clock/advance", Metadata: map[string]any{unschedulable: true}},
 		maxActBytes,
-		func(_ context.Context, in *named[advanceBody]) (*reply[clockBody], error) {
+		func(_ context.Context, in *named[advanceBody]) (*reply[nodeapi.Clock], error) {
 			d, err := time.ParseDuration(in.Body.By)
 			if err != nil || d <= 0 || d > maxAdvance {
 				return nil, ErrBody
@@ -97,7 +92,7 @@ func (bl *builder) reads() {
 			return now(), nil
 		})
 	add(bl, huma.Operation{Method: http.MethodPost, Path: "clock/scale"}, maxActBytes,
-		func(_ context.Context, in *named[scaleBody]) (*reply[clockBody], error) {
+		func(_ context.Context, in *named[scaleBody]) (*reply[nodeapi.Clock], error) {
 			f := in.Body.Scale
 			if !(f >= 0) || math.IsInf(f, 0) {
 				return nil, ErrBody
@@ -113,20 +108,20 @@ func (bl *builder) reads() {
 func (bl *builder) machineReads() {
 	b := bl.b
 	if b.Machine != nil {
-		add(bl, openRead("machine"), 0, func(ctx context.Context, _ *struct{}) (*reply[MachineState], error) {
+		add(bl, openRead("machine"), 0, func(ctx context.Context, _ *struct{}) (*reply[bodies.MachineState], error) {
 			s := b.Machine()
 			s.State = some(ValuesFor(ctx, s.State))
-			return &reply[MachineState]{s}, nil
+			return &reply[bodies.MachineState]{s}, nil
 		})
 	}
 	if b.Changes != nil {
 		add(bl, openRead("machine/changes", http.StatusBadRequest), 0, func(ctx context.Context, in *struct {
 			After uint64 `query:"after"`
-		}) (*reply[MachineChanges], error) {
+		}) (*reply[bodies.MachineChanges], error) {
 			c := b.Changes(in.After)
 			c.Changes = some(changesFor(ctx, c.Changes))
 			c.Seed = bl.seedFor(ctx)
-			return &reply[MachineChanges]{c}, nil
+			return &reply[bodies.MachineChanges]{c}, nil
 		})
 	}
 	if b.Structure != nil {
@@ -145,8 +140,8 @@ func (bl *builder) machineReads() {
 		})
 	}
 	if b.Clocks != nil {
-		add(bl, openRead("controller/clocks"), 0, func(context.Context, *struct{}) (*reply[[]ControllerClock], error) {
-			return &reply[[]ControllerClock]{some(b.Clocks())}, nil
+		add(bl, openRead("controller/clocks"), 0, func(context.Context, *struct{}) (*reply[[]nodeapi.ControllerClock], error) {
+			return &reply[[]nodeapi.ControllerClock]{some(b.Clocks())}, nil
 		})
 	}
 }
@@ -236,7 +231,7 @@ func (bl *builder) handler(tokens func() Tokens) (http.Handler, *api) {
 }
 
 // capturesOf is the captures served, none where the node names none.
-func capturesOf(f func() []Captured) []Captured {
+func capturesOf(f func() []bodies.Captured) []bodies.Captured {
 	if f == nil {
 		return nil
 	}

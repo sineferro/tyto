@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sineferro/libhootl/files/jsonwalk"
+	"github.com/sineferro/libhootl/encoding/jsonwalk"
 	"github.com/sineferro/tyto/controller/belief"
 )
 

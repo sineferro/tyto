@@ -22,7 +22,7 @@ import (
 // in an error.
 
 // shellOutput is the most a command of the BMC's may write.
-const shellOutput = 64 << 10
+const shellOutput = 1 << 20
 
 var (
 	errShellLogin   = errors.New("the BMC's shell: the login was not taken")

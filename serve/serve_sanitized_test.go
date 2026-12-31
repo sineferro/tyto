@@ -17,6 +17,7 @@ import (
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
+	"github.com/sineferro/tyto/inventory"
 	"github.com/sineferro/tyto/node"
 )
 
@@ -71,8 +72,8 @@ func TestInventoryDefect(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer closed(nodes)
-	got := inventory(nodes[0], 1, a, false).Systems
-	if len(got) == 0 || slices.ContainsFunc(got, func(s system) bool { return s.Path == defectAt }) {
+	got := recordOf(nodes[0], 1, a, false).Systems
+	if len(got) == 0 || slices.ContainsFunc(got, func(s inventory.System) bool { return s.Path == defectAt }) {
 		t.Errorf("the inventory lists systems %+v, want the strict ones and not %s", got, defectAt)
 	}
 }

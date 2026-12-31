@@ -12,6 +12,7 @@ import (
 	"github.com/bougou/go-ipmi/pkg/client"
 	"github.com/bougou/go-ipmi/pkg/types"
 	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/net/rmcp"
 	view "github.com/sineferro/tyto/view/ipmi"
 )
@@ -27,7 +28,7 @@ func (o one) User(name string) (view.User, view.Access) {
 		return view.User{}, view.AccessUnknown
 	}
 	o.user.Login = func(right bool) bool { return right }
-	o.user.Standing = func() rmcp.Privilege { return o.user.Limit }
+	o.user.Standing = func() ipmi.Privilege { return o.user.Limit }
 	return o.user, view.AccessGranted
 }
 
@@ -40,15 +41,15 @@ func TestEngine(t *testing.T) {
 		t.Fatal(err)
 	}
 	ids := []uint8{0, 1, 2, 3, 6, 7, 8, 15, 16, 17}
-	cfg := view.Config{Seed: []byte("seed"), GUID: [16]byte(fill("guid", 16)), Handlers: map[view.Command]view.Handler{
-		{NetFn: 0x06, Number: getDevice}: {Level: rmcp.PrivilegeAdministrator, Run: func(view.Request) (uint8, []byte) {
+	cfg := view.Config{Seed: []byte("seed"), GUID: [16]byte(fill("guid", 16)), Handlers: map[ipmi.Command]view.Handler{
+		{NetFn: 0x06, Number: getDevice}: {Level: ipmi.PrivilegeAdministrator, Run: func(view.Request) (uint8, []byte) {
 			return 0, []byte{deviceID, 1, 1, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
 		}},
 	}}
 	for _, id := range ids {
 		cfg.Suites = append(cfg.Suites, view.Suite{ID: id})
 	}
-	e, err := view.New(cfg, one{"console-test", view.User{ID: 2, Key: key, Limit: rmcp.PrivilegeAdministrator}}, clock.Real())
+	e, err := view.New(cfg, one{"console-test", view.User{ID: 2, Key: key, Limit: ipmi.PrivilegeAdministrator}}, clock.Real())
 	if err != nil {
 		t.Fatal(err)
 	}

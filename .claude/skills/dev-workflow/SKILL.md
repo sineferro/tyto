@@ -53,7 +53,8 @@ emulator or an image skips without it, so a green `make test` says nothing of th
   with `TYTO_TEST_QEMU_ARM` naming the project's QEMU build (`docs/guides/emulate.md`) and each journey's variable
   (`make help`) its public image; judged against `emulated-live.txt`, then, for `sdk`, `make scenarios EMULATE=bmc`.
   `sdk` is the longest: `sdk-emulated` (`./emulated`, `./emulated/probe`), `sdk-power`, `sdk-flash` and `sdk-espi` (`./node`)
-  and `sdk-scenarios` are its parts, which CI runs side by side.
+  and `sdk-scenarios` are its parts. CI runs two journeys at a time on a machine, by
+  `make -k -j2 -O emulation-romulus emulation-cpld`. `scripts/fetch-emulation.sh` fetches the QEMU and the images.
 
 Run the lane a change touches; without its emulator or image, say it was not run.
 

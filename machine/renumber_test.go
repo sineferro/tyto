@@ -124,6 +124,13 @@ func TestRenumber(t *testing.T) {
 		mustDo(t, m, giving(map[string]string{"nic1.uuid": "N/A"}), machine.Applied)
 		nothingPublished(t, m, seq, "a padded placeholder")
 	})
+	t.Run("a part's number, given back with other white space around it, is no event", func(t *testing.T) {
+		m := build(t, numbered(twoCards))
+		seq := m.View().Seq()
+		mustDo(t, m, giving(map[string]string{"nic1.serial": "\tNIC-1\r\n", "gpu1.part-number": "GPU-1\n"}), machine.Applied)
+		nothingPublished(t, m, seq, "the numbers that it has")
+		differs(t, "given back", m, twoCards, nil)
+	})
 	t.Run("no more numbers than a snapshot can hold", func(t *testing.T) {
 		m := build(t, numbered(twoCards))
 		_, held := m.State()

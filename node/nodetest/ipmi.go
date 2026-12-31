@@ -15,13 +15,12 @@ import (
 	"time"
 
 	"github.com/sineferro/libhootl/clock"
+	proto "github.com/sineferro/libhootl/ipmi"
+	"github.com/sineferro/libhootl/ipmi/records"
 	"github.com/sineferro/libhootl/net/rmcp"
 	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
-	proto "github.com/sineferro/roost/ipmi"
-	"github.com/sineferro/roost/ipmi/records"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/controller/ipmitable"
 )
 
 // The numbers of the commands that a console of the tests sends.
@@ -114,7 +113,7 @@ func (l *LAN) In(a controller.Account) *rmcptest.Session {
 }
 
 // As is a session of the account at a level.
-func (l *LAN) As(a controller.Account, level rmcp.Privilege) *rmcptest.Session {
+func (l *LAN) As(a controller.Account, level proto.Privilege) *rmcptest.Session {
 	l.T.Helper()
 	s := l.In(a)
 	if got, err := s.SetPrivilege(l.Ctx, level); err != nil || got != level {
@@ -124,7 +123,7 @@ func (l *LAN) As(a controller.Account, level rmcp.Privilege) *rmcptest.Session {
 }
 
 // Operates is a login at the level that reads the boot options.
-func (l *LAN) Operates() *rmcptest.Session { return l.As(ReplayAccount, rmcp.PrivilegeOperator) }
+func (l *LAN) Operates() *rmcptest.Session { return l.As(ReplayAccount, proto.PrivilegeOperator) }
 
 // Answers is Runs of any command.
 func (l *LAN) Answers(what string, s *rmcptest.Session, code, netFn, command uint8, data ...byte) []byte {
@@ -168,13 +167,13 @@ func (l *LAN) Pings(what string) {
 }
 
 // Level is the privilege level that Get Session Info gives of the session.
-func (l *LAN) Level(s *rmcptest.Session) rmcp.Privilege {
+func (l *LAN) Level(s *rmcptest.Session) proto.Privilege {
 	l.T.Helper()
 	m, err := s.Command(l.Ctx, proto.NetFnApp, SessionInfo, 0)
 	if err != nil || len(m.Data) < 5 {
 		l.T.Fatalf("Get Session Info: %d bytes, %v", len(m.Data), err)
 	}
-	return rmcp.Privilege(m.Data[4] & 0x0f)
+	return proto.Privilege(m.Data[4] & 0x0f)
 }
 
 // UserID is the user id that Get Session Info gives of the session.
@@ -289,7 +288,7 @@ func (l *LAN) ShowsTime(what string, n Served, r Replayed, ahead time.Duration) 
 func (l *LAN) WantLAN(what string, s *rmcptest.Session, want map[uint8][]byte) {
 	l.T.Helper()
 	for number, data := range want {
-		got := l.Answers(fmt.Sprintf("%s: parameter %d", what, number), s, 0, ipmitable.NetFnTransport, GetLAN, 0x0e,
+		got := l.Answers(fmt.Sprintf("%s: parameter %d", what, number), s, 0, proto.NetFnTransport, GetLAN, 0x0e,
 			number, 0, 0)
 		if !bytes.Equal(got, append([]byte{0x11}, data...)) {
 			l.T.Errorf("%s: parameter %d is % x, want 11 % x", what, number, got, data)

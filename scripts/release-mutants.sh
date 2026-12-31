@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-3-Clause
+#
 # Proves that the untagged pass, make test-release, catches a release build that misbehaves where only a release build
 # can: each mutant below changes one file that only the build without the testhooks tag compiles, in a copy of the
 # work tree, and the pass must fail on every one. Run it when a !testhooks file, or the pass's selection, changes.
@@ -69,6 +71,6 @@ mutant 'an emulated controller stops at its turn hook' emulated/hook.go \
   's/func \(\*Controller\) hookTurn\(\)         \{\}/func (*Controller) hookTurn() { panic("hook") }/'
 mutant 'a relay of an emulated controller stops at its hook' node/board/hook.go \
   's/func relayAt\(string\) \{\}/func relayAt(string) { panic("hook") }/'
-mutant 'a program runs under a reaper on Linux' internal/qemu/reaped_linux.go \
+mutant 'a program runs under a reaper on Linux' internal/qemu/reaped.go \
   's/const reaped = false/const reaped = true/'
 exit $survived

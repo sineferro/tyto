@@ -6,6 +6,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/emulated"
 )
@@ -18,8 +19,8 @@ func TestGuestAsksOnce(t *testing.T) {
 			got = rq
 			return emulated.Reply{Code: 0xd4}, nil
 		}}
-	code, _ := e.HostIPMI().Ask(t.Context(), 0, 0, 2, []byte{2})
-	if code != 0xd4 || got.Cmd != 2 || !got.Once {
-		t.Errorf("the firmware was asked %+v and answered %#x", got, code)
+	answer := e.HostIPMI().Ask(t.Context(), ipmi.Request{Command: 2, Data: []byte{2}})
+	if answer.Completion != 0xd4 || got.Cmd != 2 || !got.Once {
+		t.Errorf("the firmware was asked %+v and answered %+v", got, answer)
 	}
 }

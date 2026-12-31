@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/net/rmcp"
 	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 	view "github.com/sineferro/tyto/view/ipmi"
@@ -335,7 +336,7 @@ func TestCloseSession(t *testing.T) {
 	}
 	for _, c := range []struct {
 		name  string
-		level rmcp.Privilege
+		level ipmi.Privilege
 		data  func(*rmcptest.Session) []byte
 		code  uint8
 	}{
@@ -421,7 +422,7 @@ func TestSessionGoesMeanwhile(t *testing.T) {
 	for name, goes := range meanwhile {
 		t.Run(name, func(t *testing.T) {
 			var r *rig
-			r = serving(t, view.Config{Handlers: map[view.Command]view.Handler{{NetFn: probes, Number: 1}: {Level: callback,
+			r = serving(t, view.Config{Handlers: map[ipmi.Command]view.Handler{{NetFn: probes, Number: 1}: {Level: callback,
 				Run: func(view.Request) (uint8, []byte) {
 					goes(r)
 					return 0, []byte{byte(r.engine.Counts().Sessions), 0x5a}

@@ -5,46 +5,16 @@ package operator
 import (
 	"bytes"
 	"context"
-	"encoding/json"
-	"encoding/json/jsontext"
 	"net/http"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
-)
 
-// The states of a schedule entry. A pending entry is one whose act has not answered yet, and a cancelled one never
-// fires.
-const (
-	StatePending   = "pending"
-	StateFired     = "fired"
-	StateFailed    = "failed"
-	StateCancelled = "cancelled"
+	"github.com/sineferro/tyto/nodeapi/bodies"
 )
 
 // MaxAfter is the longest an entry may wait.
 const MaxAfter = 30 * 24 * time.Hour
-
-// Entry is one entry of a node's schedule: an act of the operator API, given ahead of time with when it falls due.
-// Times are on the node clock; Status and At are none until the entry has fired.
-type Entry struct {
-	ID     int             `json:"id"`
-	Act    string          `json:"act"`
-	Body   json.RawMessage `json:"body"`
-	Due    time.Time       `json:"due"`
-	State  string          `json:"state"`
-	Status int             `json:"status,omitempty"` // what the act answered
-	Reason string          `json:"reason,omitempty"` // the reason it gave, where it was refused and gave one
-	At     *time.Time      `json:"at,omitempty"`     // when it fired
-}
-
-// Scheduled is a node's schedule as the API lists it: by due, then id; the entries finished beyond what the node keeps
-// are counted in Dropped.
-type Scheduled struct {
-	Now     time.Time `json:"now"`
-	Entries []Entry   `json:"entries"`
-	Dropped int       `json:"dropped"`
-}
 
 // Schedule is a node's schedule, as the operator adds to it, clears it and reads it. Add holds an act for a wait and
 // AddAt for an instant of the node clock, at once where that has gone by, and refused where it is over MaxAfter ahead.
@@ -55,31 +25,22 @@ type Schedule interface {
 	AddAt(at time.Time, act string, body []byte) (id int, due time.Time, err error)
 	Cancel(id int) error
 	CancelAll()
-	List() Scheduled
+	List() bodies.Schedule
 }
 
-// scheduleBody is an entry as the operator adds it, with one of After and At.
-type scheduleBody struct {
-	After *string        `json:"after,omitempty" minLength:"1"`
-	At    *time.Time     `json:"at,omitempty"`
-	Act   string         `json:"act" minLength:"1"`
-	Body  jsontext.Value `json:"body"`
-}
+type (
+	// scheduleBody is an entry as the operator adds it.
+	scheduleBody bodies.AddSchedule
+	// scheduleEntry has the schema of a bodies.ScheduleEntry.
+	scheduleEntry bodies.ScheduleEntry
+)
 
-// scheduleAdded is the answer to an add: the id its entry is cleared by, and when it falls due.
-type scheduleAdded struct {
-	ID  int       `json:"id"`
-	Due time.Time `json:"due"`
-}
+func (scheduleBody) TransformSchema(_ huma.Registry, s *huma.Schema) *huma.Schema  { return ofAnAct(s) }
+func (scheduleEntry) TransformSchema(_ huma.Registry, s *huma.Schema) *huma.Schema { return ofAnAct(s) }
 
-func (scheduleBody) TransformSchema(_ huma.Registry, s *huma.Schema) *huma.Schema {
+// ofAnAct has the body be an object, whatever the act takes.
+func ofAnAct(s *huma.Schema) *huma.Schema {
 	s.Properties["body"] = &huma.Schema{Type: huma.TypeObject}
-	return s
-}
-
-func (Entry) TransformSchema(_ huma.Registry, s *huma.Schema) *huma.Schema {
-	s.Properties["body"] = &huma.Schema{Type: huma.TypeObject}
-	s.Properties["state"].Enum = []any{StatePending, StateFired, StateFailed, StateCancelled}
 	return s
 }
 
@@ -118,14 +79,14 @@ func (bl *builder) schedule() {
 	if s == nil {
 		return
 	}
-	add(bl, get("schedule"), 0, func(context.Context, *struct{}) (*reply[Scheduled], error) {
+	add(bl, get("schedule"), 0, func(context.Context, *struct{}) (*reply[bodies.Schedule], error) {
 		l := s.List()
 		l.Entries = some(l.Entries)
-		return &reply[Scheduled]{l}, nil
+		return &reply[bodies.Schedule]{l}, nil
 	})
 	add(bl, huma.Operation{Method: http.MethodPost, Path: "schedule/add", Metadata: map[string]any{unschedulable: true}},
 		maxEntryBytes,
-		func(_ context.Context, in *named[scheduleBody]) (*reply[scheduleAdded], error) {
+		func(_ context.Context, in *named[scheduleBody]) (*reply[bodies.ScheduleAdded], error) {
 			add, err := bl.entry(in.Body)
 			if err != nil {
 				return nil, err
@@ -134,7 +95,7 @@ func (bl *builder) schedule() {
 			if err != nil {
 				return nil, err
 			}
-			return &reply[scheduleAdded]{scheduleAdded{id, due}}, nil
+			return &reply[bodies.ScheduleAdded]{bodies.ScheduleAdded{ID: id, Due: due}}, nil
 		})
 	op := post("schedule/clear")
 	op.Metadata = map[string]any{unschedulable: true}

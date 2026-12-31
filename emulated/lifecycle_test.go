@@ -23,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/qemu/child"
 	"github.com/sineferro/libhootl/testing/await"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
 )
@@ -406,7 +407,7 @@ func TestConsoleFile(t *testing.T) {
 		func(t *testing.T) {
 			r := newRig(t)
 			c := r.open(recipe(30 * time.Minute))
-			r.prog.Configure(r.prog.Path, qemutest.Conf{Stray: true, StrayHolds: qemutest.ConsoleFD})
+			r.prog.Configure(r.prog.Path, qemutest.Conf{Stray: true, StrayHolds: child.ConsoleFD})
 			f := r.running(c)
 			r.prog.Configure(r.prog.Path, qemutest.Conf{})
 			f.Write("last words\n")
@@ -621,6 +622,33 @@ func TestLoss(t *testing.T) {
 			c.Stop()
 			<-f.Gone
 			r.start(c)
+			r.quiet(c)
+		})
+		t.Run("a stop during a start is not held up by an emulator that does not greet", func(t *testing.T) {
+			r := newRig(t)
+			c := r.open(recipe(30 * time.Minute))
+			r.prog.Configure(r.prog.Path, qemutest.Conf{Hang: "greeting"})
+			until := func(i int, what string, is func(r *run, orders int) bool) {
+				t.Helper()
+				for end := time.Now().Add(failsafe); ; runtime.Gosched() {
+					c.mu.Lock()
+					ok := is(c.cur, len(c.orders))
+					c.mu.Unlock()
+					if ok {
+						return
+					}
+					if time.Now().After(end) {
+						t.Fatalf("start %d: %s does not come", i, what)
+					}
+				}
+			}
+			for i := range 30 {
+				c.Start()
+				until(i, "the run", func(r *run, _ int) bool { return r != nil })
+				time.Sleep(time.Duration(i) * 50 * time.Microsecond) // each stop comes at another moment of the start
+				c.Stop()
+				until(i, "the end that was ordered", func(r *run, orders int) bool { return r == nil && orders == 0 })
+			}
 			r.quiet(c)
 		})
 		for _, way := range []struct {

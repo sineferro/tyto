@@ -5,8 +5,8 @@ package ipmi
 import (
 	"bytes"
 
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/net/rmcp"
-	"github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/tyto/controller/ipmitable"
 )
 
@@ -22,9 +22,9 @@ type LAN interface {
 // parameter that can only be written, none here has a use.
 const parameterReadOnly = 0x82
 
-var lanCommands = map[Command]entry{
-	{ipmitable.NetFnTransport, 0x01}: {rmcp.PrivilegeAdministrator, (*call).setLANParameter},
-	{ipmitable.NetFnTransport, 0x02}: {rmcp.PrivilegeOperator, (*call).lanParameter},
+var lanCommands = map[ipmi.Command]entry{
+	{NetFn: ipmi.NetFnTransport, Number: 0x01}: {ipmi.PrivilegeAdministrator, (*call).setLANParameter},
+	{NetFn: ipmi.NetFnTransport, Number: 0x02}: {ipmi.PrivilegeOperator, (*call).lanParameter},
 }
 
 // ownLAN is the data of a parameter that says what the engine offers a login, nil for any other. The levels of the suites are in

@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/sineferro/roost/pci"
+	"github.com/sineferro/libhootl/pcie/pci"
 	"github.com/sineferro/roost/platform"
 )
 

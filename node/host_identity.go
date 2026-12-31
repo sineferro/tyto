@@ -11,7 +11,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sineferro/roost/identity"
+	"github.com/sineferro/libhootl/hwid"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/ingest/recorded"
 	"github.com/sineferro/tyto/internal/cloudinit"
@@ -156,14 +156,14 @@ func (n *Node) partIdentity(part string) vm.PartIdentity {
 	macs, guids := ports[statekey.MACKind], ports[statekey.PortGUIDKind]
 	port := first(macs)
 	id := vm.PartIdentity{Serial: texts[statekey.SerialKind], PartNumber: texts[statekey.PartNumberKind],
-		NodeGUID: octets(texts[statekey.NodeGUIDKind], identity.GUIDDigits).String()}
-	if mac := octets(macs[port], identity.MACDigits); len(mac) == 6 && vm.ValidMAC([6]byte(mac)) {
+		NodeGUID: octets(texts[statekey.NodeGUIDKind], hwid.GUIDDigits).String()}
+	if mac := octets(macs[port], hwid.MACDigits); len(mac) == 6 && vm.ValidMAC([6]byte(mac)) {
 		id.MAC = mac.String()
 	}
 	if _, both := guids[port]; !both {
 		port = first(guids)
 	}
-	id.GUID = octets(guids[port], identity.GUIDDigits).String()
+	id.GUID = octets(guids[port], hwid.GUIDDigits).String()
 	return id
 }
 
@@ -177,8 +177,7 @@ func first(texts map[string]string) string {
 
 // octets are those of the one number of so many digits in text, none where it has none.
 func octets(text string, digits int) net.HardwareAddr {
-	_, number, _ := identity.In(text, digits)
-	b, _ := hex.DecodeString(identity.Digits(number))
+	b, _ := hex.DecodeString(string(hwid.ReadIn(text, digits)))
 	return b
 }
 
@@ -188,8 +187,7 @@ var addressMembers = []string{"MACAddress", "PermanentMACAddress"}
 // addressOf is the unicast address of the network interface nic: its MACAddress, or else its PermanentMACAddress.
 func addressOf(nic map[string]any) (mac [6]byte, ok bool) {
 	for _, key := range addressMembers {
-		_, number, _ := identity.In(textOf(nic, key), identity.MACDigits)
-		hw, err := hex.DecodeString(identity.Digits(number))
+		hw, err := hex.DecodeString(string(hwid.ReadIn(textOf(nic, key), hwid.MACDigits)))
 		if err == nil && len(hw) == len(mac) && vm.ValidMAC([6]byte(hw)) {
 			return [6]byte(hw), true
 		}

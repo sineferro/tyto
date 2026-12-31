@@ -5,7 +5,7 @@ package ipmi
 import (
 	"encoding/binary"
 
-	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/ipmi"
 )
 
 // Inventory is the FRU inventory devices, as their commands read them.
@@ -17,9 +17,9 @@ type Inventory interface {
 // defaultMostRead is the most bytes of a device that fit an answer beside their count.
 const defaultMostRead = maxData - 1
 
-var inventoryCommands = map[Command]entry{
-	{netFnStorage, 0x10}: {rmcp.PrivilegeUser, (*call).inventoryInfo},
-	{netFnStorage, 0x11}: {rmcp.PrivilegeUser, (*call).readInventory},
+var inventoryCommands = map[ipmi.Command]entry{
+	{NetFn: netFnStorage, Number: 0x10}: {ipmi.PrivilegeUser, (*call).inventoryInfo},
+	{NetFn: netFnStorage, Number: 0x11}: {ipmi.PrivilegeUser, (*call).readInventory},
 }
 
 // inventory is the contents of the device that a request of so many bytes names first, or the code that refuses it.

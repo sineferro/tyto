@@ -13,10 +13,10 @@ import (
 )
 
 // A host's process, as far as a test is concerned, is in one of four states when an order comes, and live is how many
-// goroutines the VM then has: the teller, and for each process the goroutines that run it, drain its console and watch it.
+// goroutines the VM then has: the teller, and for each process those that drain its console, type at it and watch its monitor.
 const (
 	liveNone    = 1
-	liveProcess = 5
+	liveProcess = 4
 )
 
 type hostState struct {

@@ -13,7 +13,7 @@ import (
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/operator"
+	"github.com/sineferro/tyto/nodeapi"
 )
 
 const (
@@ -38,7 +38,7 @@ func TestBMCPlaceholderReplaced(t *testing.T) {
 		bmcMACAt: "02:00:5E:00:40:01"}
 	give := func(t *testing.T, r *replay) {
 		t.Helper()
-		body, err := json.Marshal(operator.Numbers{Resources: map[string]map[string]string{
+		body, err := json.Marshal(nodeapi.Numbers{Resources: map[string]map[string]string{
 			countedBMC: {"serial": given[bmcSerialAt], "uuid": given[bmcUUIDAt]}, nodetest.TheOnlyLAN: {"mac": given[bmcMACAt]}}})
 		testkit.Must(t, err)
 		patched(t, r, string(body))

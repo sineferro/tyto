@@ -17,13 +17,14 @@ import (
 	"time"
 
 	"github.com/sineferro/libhootl/clock"
-	"github.com/sineferro/roost/pci"
+	"github.com/sineferro/libhootl/pcie/pci"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/machine/vm"
 	"github.com/sineferro/tyto/node/nodetest"
+	"github.com/sineferro/tyto/nodeapi"
 	"github.com/sineferro/tyto/operator"
 )
 
@@ -776,13 +777,13 @@ func TestHostReasons(t *testing.T) {
 			return log.Write(p)
 		})
 		id := scheduled(t, r.n, "0s", "machine-console-write", `{"computer":"host","text":"x"}`)
-		if e := slotOf(t, r.n, id); e.State != operator.StateFailed || e.Status != 409 || e.Reason != "guest-console" {
+		if e := slotOf(t, r.n, id); e.State != nodeapi.Failed || e.Status != 409 || e.Reason != "guest-console" {
 			t.Errorf("the entry is %+v, want failed with 409 and guest-console", e)
 		}
 		if got := log.String(); !strings.Contains(got, "answered 409 guest-console") {
 			t.Errorf("the log %q does not say the reason", got)
 		}
-		if atLine != operator.StatePending {
+		if atLine != nodeapi.Pending {
 			t.Errorf("the entry was %q when its line was written, want pending: a reader of its failure finds the line", atLine)
 		}
 	})

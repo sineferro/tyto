@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/sineferro/libhootl/api/gqlguard"
+	"github.com/sineferro/tyto/nodeapi/bodies"
 	"github.com/sineferro/tyto/operator"
 )
 
@@ -17,7 +18,7 @@ import (
 func largest() Machine {
 	m := all()
 	s := operator.Structure{Computers: m.Structure.Computers, Controllers: m.Structure.Controllers}
-	state := []operator.MachineValue{{Key: "host.power", Value: text("on")}}
+	state := []bodies.MachineValue{{Key: "host.power", Value: text("on")}}
 	feeds := []string{}
 	var functions []operator.PCIFunction
 	for i := range 200 {
@@ -30,11 +31,11 @@ func largest() Machine {
 		for j := range 5 {
 			id := fmt.Sprintf("%s.temperature%d", part, j)
 			s.Signals = append(s.Signals, operator.StructureSignal{Signal: id, Owner: part, Kind: "temperature"})
-			state = append(state, operator.MachineValue{Key: "q:" + id, Value: text("41.5")})
+			state = append(state, bodies.MachineValue{Key: "q:" + id, Value: text("41.5")})
 		}
 		for j := range 10 {
 			key := fmt.Sprintf("%s.firmware%d.active", part, j)
-			state = append(state, operator.MachineValue{Key: key, Value: text("1.2.3.4-5")})
+			state = append(state, bodies.MachineValue{Key: key, Value: text("1.2.3.4-5")})
 		}
 		for j := range 2 {
 			functions = append(functions, operator.PCIFunction{Address: fmt.Sprintf("0000:%02x:00.%d", i, j), Component: part,

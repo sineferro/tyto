@@ -62,7 +62,7 @@ import (
 	"github.com/sineferro/roost/program/version"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/tyto/internal/provenance"
-	"github.com/sineferro/tyto/operator"
+	"github.com/sineferro/tyto/nodeapi/bodies"
 	"github.com/sineferro/tyto/testing/guest"
 	"github.com/sineferro/tyto/testing/roostrun"
 )
@@ -250,7 +250,7 @@ type report struct {
 	any     bool
 	n       int // the lines a JSON run wrote
 
-	captures []operator.Captured // the roost's sanitized captures the run's nodes served
+	captures []bodies.Captured // the roost's sanitized captures the run's nodes served
 }
 
 func (o *report) write(s string) {

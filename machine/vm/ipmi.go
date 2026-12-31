@@ -4,7 +4,6 @@ package vm
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -12,9 +11,10 @@ import (
 	"time"
 
 	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/net/unixsocket"
-	"github.com/sineferro/tyto/internal/bmcext"
-	"github.com/sineferro/tyto/internal/qemu"
+	"github.com/sineferro/libhootl/qemu/child"
+	"github.com/sineferro/libhootl/qemu/devices/inband"
 )
 
 const (
@@ -34,9 +34,9 @@ const noBusWords = "the guest has no IPMI interface: the platform's is on an SMB
 // The guest's requests are asked of the controller through Ask, one at a time, and what it answers is the guest's answer.
 type IPMI struct {
 	Address int // of the SMBus device, 0x08 to 0x77; 0 is the KCS port
-	// Ask sends the request to the controller and returns its answer: the completion code and the data after it. A request that
-	// fails is given the completion code that says so, and no data. It must end when ctx does.
-	Ask func(ctx context.Context, netFn, lun, cmd uint8, data []byte) (code uint8, reply []byte)
+	// Ask sends the request to the controller and returns its answer. A request that fails is given the completion code that
+	// says so, and no data. It must end when ctx does.
+	Ask func(ctx context.Context, r ipmi.Request) ipmi.Answer
 }
 
 // valid says whether i can be given: the controller to ask, and an address the bus has.
@@ -54,7 +54,7 @@ func ipmiArgs(i *IPMI, kcs, dir string) []string {
 	if i.Address != 0 {
 		device = fmt.Sprintf("smbus-ipmi,address=0x%02x,bmc=bmc0", i.Address)
 	}
-	return []string{"-chardev", "socket,id=ipmi0,path=" + qemu.Quote(filepath.Join(dir, ipmiSocket)) + ",server=on,wait=off",
+	return []string{"-chardev", "socket,id=ipmi0,path=" + child.Quote(filepath.Join(dir, ipmiSocket)) + ",server=on,wait=off",
 		"-device", "ipmi-bmc-extern,id=bmc0,chardev=ipmi0", "-device", device}
 }
 
@@ -81,33 +81,13 @@ func (v *VM) bridge(p *proc) {
 	})
 	v.goroutine(func() {
 		defer cancel()
-		rd := bmcext.NewReader(conn)
-		for {
-			f, err := rd.Next()
-			switch {
-			case errors.Is(err, bmcext.ErrFrame) || errors.Is(err, bmcext.ErrTooLong):
-				continue
-			case err != nil:
-				return
-			case f.Command:
-				continue
-			}
-			m, err := bmcext.Parse(f.Data)
-			if err != nil || len(m.Body) < 2 {
-				continue
-			}
-			if _, err := conn.Write(bmcext.Append(nil, v.answer(ctx, i, m).Frame())); err != nil {
-				return
-			}
-		}
+		_ = inband.Serve(conn, func(r ipmi.Request) ipmi.Answer { return v.answer(ctx, i, r) })
 	})
 }
 
-// answer is the message that answers the guest's request m, asked of the controller for guestWait at most.
-func (v *VM) answer(ctx context.Context, i *IPMI, m bmcext.Message) bmcext.Message {
+// answer is the controller's to the guest's request, asked of it for guestWait at most.
+func (v *VM) answer(ctx context.Context, i *IPMI, r ipmi.Request) ipmi.Answer {
 	ctx, cancel := clock.WithTimeout(ctx, v.cfg.Clock, guestWait)
 	defer cancel()
-	netFn, lun := m.Body[0]>>2, m.Body[0]&3
-	code, data := i.Ask(ctx, netFn, lun, m.Body[1], m.Body[2:])
-	return bmcext.Message{ID: m.ID, Body: append([]byte{(netFn+1)<<2 | lun, m.Body[1], code}, data...)}
+	return i.Ask(ctx, r)
 }

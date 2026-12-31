@@ -25,8 +25,8 @@ Beside this guide you will want:
 - QEMU for Arm, `bin/qemu-system-arm` of the project's
   [QEMU build](https://github.com/sineferro/qemu-build/releases), release `11.1.3-sineferro-5`, or any of 11.1.4 and
   later, whose patch queue adds what emulating a BMC needs that upstream QEMU lacks. The [POST codes](#the-hosts-post-codes)
-  and the [eSPI bus](#the-host-on-the-espi-bus) need `11.2.0-sineferro-4` or later. `.github/workflows/emulation.yml`
-  shows the release CI pins and the libraries it needs. Stock QEMU is not enough for most boards.
+  and the [eSPI bus](#the-host-on-the-espi-bus) need `11.2.0-sineferro-4` or later. `scripts/fetch-emulation.sh`
+  fetches the release that CI pins. Stock QEMU is not enough for most boards.
 - A roost with a platform tree for the machine, and in it an [emulation file](#the-emulation-file) for the controller.
 - On Linux, a QEMU built with seccomp, or `--no-sandbox` ([the sandbox](#the-sandbox)).
 - About 1 GB of memory and a couple of processors for each emulated controller, beside the host's own.
@@ -39,8 +39,8 @@ Beside this guide you will want:
 ## Unpack the image
 
 Published images often come compressed, and `--image` takes the flash image itself, not the download. Of the five
-that `.github/workflows/emulation.yml` pins, three come as an `.xz` file, one as a `.tar.gz` archive that holds the image
-among other files, and one as it is:
+that `scripts/fetch-emulation.sh` pins, and fetches and unpacks, three come as an `.xz` file, one as a `.tar.gz` archive that
+holds the image among other files, and one as it is:
 
 ```
 xz -dc image.static.mtd.xz > image-bmc
@@ -245,7 +245,7 @@ The settings file that `--vm` names takes `emulator`, the program that runs the 
 the controller's files. Add `qemu` to have the host run as a virtual machine as well
 ([host-vm.md](host-vm.md)); without it the host is simulated.
 
-As an example, take the public OpenBMC image for `ast2600-evb` that CI pins in `.github/workflows/emulation.yml`. The test
+As an example, take the public OpenBMC image for `ast2600-evb` that `scripts/fetch-emulation.sh` pins. The test
 roost's `host` platform has no emulation file of its own, so copy the roost and add the one written for that image:
 
 ```

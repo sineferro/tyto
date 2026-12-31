@@ -6,13 +6,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/sineferro/tyto/internal/qemu"
-)
-
-// The descriptors the child finds its two streams on.
-const (
-	qmpFD     = 3
-	consoleFD = 4
+	"github.com/sineferro/libhootl/qemu/child"
 )
 
 // The accelerators that Settings may state.
@@ -75,7 +69,7 @@ func (a architecture) accelerators(goos, goarch string) string {
 	return "tcg"
 }
 
-func quote(s string) string { return qemu.Quote(s) }
+func quote(s string) string { return child.Quote(s) }
 
 // commandLine is the arguments of the program: a machine run by one accelerator or a list to try, with its monitor
 // on descriptor 3 and its serial port on 4, no default devices, no display, stopped until told to go, and still there once its
@@ -88,14 +82,14 @@ func (s Settings) commandLine(vars string, disks []drive) []string {
 		"-nodefaults", "-no-user-config", "-display", "none", "-no-shutdown", "-S",
 		"-drive", "if=pflash,unit=0,format=raw,readonly=on,file=" + quote(s.Code),
 		"-drive", "if=pflash,unit=1,format=raw,file=" + quote(vars),
-		"-chardev", "socket,id=qmp,fd=" + strconv.Itoa(qmpFD), "-object", "monitor-qmp,id=mon0,chardev=qmp",
-		"-chardev", "socket,id=con,fd=" + strconv.Itoa(consoleFD), "-serial", "chardev:con",
+		"-chardev", "socket,id=qmp,fd=" + strconv.Itoa(child.MonitorFD), "-object", "monitor-qmp,id=mon0,chardev=qmp",
+		"-chardev", "socket,id=con,fd=" + strconv.Itoa(child.ConsoleFD), "-serial", "chardev:con",
 		"-device", "virtio-rng-pci" + guestPCI.option(rngDevice, 0),
 		"-device", "qemu-xhci,id=usb" + guestPCI.option(mediaUSB, 0),
 	}
 	if !s.NoSandbox {
 		// Nothing the program is given has to spawn: a tap is opened with no script, and a rule connects to a socket.
-		args = append(args, "-sandbox", qemu.Sandbox)
+		args = append(args, "-sandbox", child.Sandbox)
 	}
 	for i, d := range disks {
 		id := "disk" + strconv.Itoa(i)

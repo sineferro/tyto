@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/net/rmcp"
 	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 	"github.com/sineferro/roost/testing/machines"
@@ -184,7 +185,7 @@ func TestIPMISessionsEnd(t *testing.T) {
 
 func operatorOn(tg scenario.Target) scenario.IPMILogin {
 	suite, _ := rmcp.LookupSuite(17)
-	return scenario.IPMILogin{Login: tg.Admin, Level: rmcp.PrivilegeOperator, Suite: suite}
+	return scenario.IPMILogin{Login: tg.Admin, Level: ipmi.PrivilegeOperator, Suite: suite}
 }
 
 // A console reaches its node after a move to another bundle, as a bundle step makes.
@@ -219,7 +220,7 @@ func TestIPMISilence(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second) // which a wait on the clock ends with
 	defer cancel()
 	login := operatorOn(tg)
-	login.Level = rmcp.PrivilegeAdministrator
+	login.Level = ipmi.PrivilegeAdministrator
 	s, err := tg.IPMI.Open(ctx, login)
 	if err != nil {
 		t.Fatal(err)

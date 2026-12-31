@@ -8,9 +8,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
-	"github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/tyto/controller/ipmitable"
 	view "github.com/sineferro/tyto/view/ipmi"
 )
@@ -22,11 +21,11 @@ var maker = []byte{0x0c, 0x0b, 0x0a}
 // oemServed are rows of one command that differ by the request, one whose group tells it from another's, and two that the
 // table runs.
 var oemServed = []view.OEMCommand{
-	{OEMMatch: ipmi.OEMMatch{NetFn: vendor, Command: 1, Length: 2, Data: []byte{7}}, Level: user},
-	{OEMMatch: ipmi.OEMMatch{NetFn: vendor, Command: 1, Length: -1, Data: []byte{7}}, Level: administrator, Code: 0x80},
-	{OEMMatch: ipmi.OEMMatch{NetFn: ipmi.NetFnOEMGroup, Command: 1, Length: -1, Group: maker}, Level: operator, Runs: true,
+	{Match: ipmi.Match{NetFn: vendor, Command: 1, Length: 2, Data: []byte{7}}, Level: user},
+	{Match: ipmi.Match{NetFn: vendor, Command: 1, Length: -1, Data: []byte{7}}, Level: administrator, Code: 0x80},
+	{Match: ipmi.Match{NetFn: ipmi.NetFnOEMGroup, Command: 1, Length: -1, Group: maker}, Level: operator, Runs: true,
 		Guard: 0x81},
-	{OEMMatch: ipmi.OEMMatch{NetFn: ipmi.NetFnGroup, Command: 2, Length: 3, Group: []byte{0x51}, Data: []byte{9}},
+	{Match: ipmi.Match{NetFn: ipmi.NetFnGroup, Command: 2, Length: 3, Group: []byte{0x51}, Data: []byte{9}},
 		Level: callback, Runs: true},
 }
 
@@ -38,15 +37,15 @@ func TestOEM(t *testing.T) {
 	d := deskOf()
 	d.oem = [][]byte{{1, 2}, {3}, {4}, nil}
 	r := tabled(t, d, view.Config{OEM: append(slices.Clone(oemServed),
-		view.OEMCommand{OEMMatch: ipmi.OEMMatch{NetFn: vendor, Command: 3, Length: -1}, Runs: true}),
-		Handlers: map[view.Command]view.Handler{{NetFn: vendor, Number: 3}: {
+		view.OEMCommand{Match: ipmi.Match{NetFn: vendor, Command: 3, Length: -1}, Runs: true}),
+		Handlers: map[ipmi.Command]view.Handler{{NetFn: vendor, Number: 3}: {
 			Run: func(view.Request) (uint8, []byte) { return 0, []byte{0x77} }},
 			{NetFn: ipmi.NetFnGroup, Number: 4}: {Run: func(view.Request) (uint8, []byte) { return 0, []byte{0x77} }},
 			{NetFn: ipmi.NetFnGroup, Number: 5}: {Run: func(view.Request) (uint8, []byte) { return 0, make([]byte, 247) }}}})
 	sessions := map[string]*rmcptest.Session{}
 	for n, u := range []struct {
 		name  string
-		level rmcp.Privilege
+		level ipmi.Privilege
 	}{{"root", administrator}, {"oper", operator}, {"viewer", user}} {
 		s := r.login(r.console(uint16(n&3)+1), as(u.name))
 		if _, err := s.SetPrivilege(r.ctx, u.level); err != nil {

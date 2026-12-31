@@ -11,9 +11,9 @@ import (
 	"slices"
 	"time"
 
-	"github.com/sineferro/libhootl/files/jsonwalk"
+	"github.com/sineferro/libhootl/encoding/jsonwalk"
+	"github.com/sineferro/libhootl/ipmi/sel"
 	"github.com/sineferro/libhootl/net/rmcp"
-	"github.com/sineferro/roost/ipmi/sel"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller/ipmitable"

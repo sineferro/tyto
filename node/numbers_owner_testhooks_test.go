@@ -13,7 +13,8 @@ import (
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/operator"
+	"github.com/sineferro/tyto/nodeapi"
+	"github.com/sineferro/tyto/nodeapi/bodies"
 )
 
 const (
@@ -44,16 +45,16 @@ func secondPort() []machines.Change {
 // noEvent requires the machine to have had no change but by what do does.
 func noEvent(t *testing.T, what string, r *replay, do func()) {
 	t.Helper()
-	before := adminRead[operator.MachineState](t, r.n, "machine").Seq
+	before := adminRead[bodies.MachineState](t, r.n, "machine").Seq
 	do()
-	if after := adminRead[operator.MachineState](t, r.n, "machine").Seq; after != before {
+	if after := adminRead[bodies.MachineState](t, r.n, "machine").Seq; after != before {
 		t.Errorf("%s: the machine went from %d to %d", what, before, after)
 	}
 }
 
 func sentBack(t *testing.T, r *replay) {
 	t.Helper()
-	body, err := json.Marshal(adminRead[operator.Numbers](t, r.n, "machine/identity"))
+	body, err := json.Marshal(adminRead[nodeapi.Numbers](t, r.n, "machine/identity"))
 	testkit.Must(t, err)
 	patched(t, r, string(body))
 }
@@ -78,7 +79,7 @@ func TestIdentityOfOneText(t *testing.T) {
 			machines.Replace(countedFile, `MACAddress: "02:00:5E:00:00:08"`, `MACAddress: "02005E00AB08"`)))
 		patched(t, r, `{"parts":{"card1":{"serial":"SN-NEW-2"}}}`)
 		shows(t, "the card's", r, map[string]string{cardAt + "#/SerialNumber": "SN-NEW-2", at + "#/MACAddress": "02005E00AB08"})
-		if got := adminRead[operator.Numbers](t, r.n, "machine/identity").Resources[at]["mac"]; got != "02005E00AB08" {
+		if got := adminRead[nodeapi.Numbers](t, r.n, "machine/identity").Resources[at]["mac"]; got != "02005E00AB08" {
 			t.Errorf("the interface's address is told as %q", got)
 		}
 		patched(t, r, ofResource(at, "mac", "02:00:5E:00:40:01"))
@@ -165,7 +166,7 @@ func TestIdentityGivenAsItIs(t *testing.T) {
 	})
 	t.Run("a number that is empty is not told", func(t *testing.T) {
 		r := modelServed(t, levelRig(t, "integrity", boxed("      SerialNumber: \"\"\n      PartNumber: BOX-1\n")...))
-		got := adminRead[operator.Numbers](t, r.n, "machine/identity").Resources[integrityBox]
+		got := adminRead[nodeapi.Numbers](t, r.n, "machine/identity").Resources[integrityBox]
 		if _, told := got["serial"]; told || got["part-number"] != "BOX-1" {
 			t.Errorf("the chassis' numbers are %v", got)
 		}
@@ -251,7 +252,7 @@ func TestIdentityOfPlacesAcrossLevels(t *testing.T) {
 					want[box+"#/UUID"] = text
 				}
 				shows(t, bundle, r, want)
-				if got := adminRead[operator.Numbers](t, r.n, "machine/identity").Resources[sys]["uuid"]; got != text {
+				if got := adminRead[nodeapi.Numbers](t, r.n, "machine/identity").Resources[sys]["uuid"]; got != text {
 					t.Errorf("%s: %s is told", bundle, got)
 				}
 			}

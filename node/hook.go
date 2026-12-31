@@ -8,6 +8,7 @@ import (
 	"net"
 
 	"github.com/sineferro/libhootl/clock"
+	proto "github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/machine/vm"
 	"github.com/sineferro/tyto/view/ipmi"
@@ -35,7 +36,7 @@ func keptFault() error { return nil }
 func snapshotFault() error { return nil }
 
 // ipmiHandlers are the commands a test adds to the IPMI the nodes serve: none.
-func ipmiHandlers() map[ipmi.Command]ipmi.Handler { return nil }
+func ipmiHandlers() map[proto.Command]ipmi.Handler { return nil }
 
 // livesClock is what a node's lives are timed and paused on: the wall clock.
 func livesClock() clock.Clock { return clock.Real() }

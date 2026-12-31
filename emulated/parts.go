@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
+	"log/slog"
 	"net"
 	"path/filepath"
 	"strconv"
@@ -14,11 +15,11 @@ import (
 
 	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/libhootl/net/unixsocket"
+	"github.com/sineferro/libhootl/qemu/child"
 	"github.com/sineferro/libhootl/qemu/devices/i2c"
+	"github.com/sineferro/libhootl/qemu/devices/pldm"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/tyto/emulated/cpld"
-	"github.com/sineferro/tyto/emulated/endpoint"
-	"github.com/sineferro/tyto/internal/qemu"
 )
 
 const (
@@ -37,9 +38,9 @@ type Part struct {
 // newParts are the parts of r, each as its kind says, in the order of the recipe, and then the reset address of each
 // configuration port, which answers three up from it. A sensor, an EEPROM and a power
 // part are silent until the board says what they hold. A clock chip tells what now says and gives set what the firmware writes
-// to it. A firmware device says to log what it drops; a configuration port calls reconfigured each time its CPLD configures
-// itself.
-func newParts(r *platform.Recipe, now func() time.Time, set func(time.Time), log func(string),
+// to it. A firmware device measures its times on clk, and says to log what it drops; a configuration port calls reconfigured each
+// time its CPLD configures itself.
+func newParts(r *platform.Recipe, clk clock.Clock, now func() time.Time, set func(time.Time), log *slog.Logger,
 	reconfigured func()) ([]Part, error) {
 	var out []Part
 	for _, x := range r.I2C {
@@ -59,7 +60,7 @@ func newParts(r *platform.Recipe, now func() time.Time, set func(time.Time), log
 		case platform.PartCPLD:
 			d = i2c.NewRegisters()
 		case platform.PartClock:
-			chip, ok := i2c.NewClock(x.Chip, now, set)
+			chip, ok := i2c.NewRTC(x.Chip, now, set)
 			if !ok {
 				return nil, ErrSettings
 			}
@@ -77,8 +78,8 @@ func newParts(r *platform.Recipe, now func() time.Time, set func(time.Time), log
 				return nil, ErrSettings
 			}
 			address, to := uint8(x.Address), uint8(x.Controller) //nolint:gosec // 0x08 to 0x77, as the file is checked
-			d = endpoint.New(endpoint.Config{Address: address, Controller: to, IANA: x.IANA, UUID: [16]byte(uuid),
-				Component: x.Component, Log: log})
+			d = pldm.New(pldm.Config{Address: address, Controller: to, IANA: x.IANA, UUID: [16]byte(uuid),
+				Component: x.Component, Clock: clk, Log: log})
 		case platform.PartCPLDConfig:
 			c, ok := cpld.New(x.Chip, reconfigured)
 			if !ok {
@@ -127,7 +128,7 @@ func partArgs(parts []Part, host *platform.RecipeSSIF, dir string) ([]string, er
 			return nil, ErrSocketPath
 		}
 		id := "i2c" + strconv.Itoa(i)
-		args = append(args, "-chardev", "socket,id="+id+",path="+qemu.Quote(path)+",server=on,wait=off",
+		args = append(args, "-chardev", "socket,id="+id+",path="+child.Quote(path)+",server=on,wait=off",
 			"-device", fmt.Sprintf("i2c-extern,chardev=%s,bus=%s,address=0x%02x", id, busPath(x), x.Address))
 		if x.Kind != platform.PartPLDM {
 			continue
@@ -136,7 +137,7 @@ func partArgs(parts []Part, host *platform.RecipeSSIF, dir string) ([]string, er
 		if len(path) > maxSocket {
 			return nil, ErrSocketPath
 		}
-		args = append(args, "-chardev", "socket,id="+id+"c,path="+qemu.Quote(path)+",server=on,wait=off",
+		args = append(args, "-chardev", "socket,id="+id+"c,path="+child.Quote(path)+",server=on,wait=off",
 			"-device", "i2c-extern-controller,chardev="+id+"c,bus="+x.Bus)
 	}
 	if host != nil {
@@ -144,7 +145,7 @@ func partArgs(parts []Part, host *platform.RecipeSSIF, dir string) ([]string, er
 		if len(path) > maxSocket {
 			return nil, ErrSocketPath
 		}
-		args = append(args, "-chardev", "socket,id=ssif,path="+qemu.Quote(path)+",server=on,wait=off",
+		args = append(args, "-chardev", "socket,id=ssif,path="+child.Quote(path)+",server=on,wait=off",
 			"-device", "i2c-extern-controller,chardev=ssif,bus="+host.Bus)
 	}
 	return args, nil
@@ -163,8 +164,8 @@ func (c *Controller) keepParts(r *run) {
 		c.goroutine(r, func() {
 			c.keep(r, socketPath(c.cfg.Directory, i), func(conn net.Conn) { _ = i2c.Serve(conn, p.Device) })
 		})
-		if d, ok := p.Device.(*endpoint.Endpoint); ok {
-			c.goroutine(r, func() { c.speak(r, d, uint8(p.Controller), i) }) //nolint:gosec // as checked
+		if d, ok := p.Device.(*pldm.Device); ok {
+			c.goroutine(r, func() { c.speak(r, d, i) })
 		}
 	}
 }
@@ -184,12 +185,9 @@ func (c *Controller) keep(r *run, path string, serve func(net.Conn)) {
 	}
 }
 
-// speak runs d, the firmware device that part i is, until r ends, writing what it says to the controller at to.
-func (c *Controller) speak(r *run, d *endpoint.Endpoint, to uint8, i int) {
-	w := &endpoint.Wire{Clock: c.cfg.Clock, To: to,
-		Dial: func(ctx context.Context) (net.Conn, error) {
-			return new(net.Dialer).DialContext(ctx, "unix", controllerPath(c.cfg.Directory, i))
-		}}
-	defer w.Close()
-	d.Run(r.ctx, c.cfg.Clock, w.Send)
+// speak runs d, the firmware device that part i is, until r ends, over the socket by which it writes to the controller.
+func (c *Controller) speak(r *run, d *pldm.Device, i int) {
+	d.Run(r.ctx, func(ctx context.Context) (net.Conn, error) {
+		return new(net.Dialer).DialContext(ctx, "unix", controllerPath(c.cfg.Directory, i))
+	})
 }

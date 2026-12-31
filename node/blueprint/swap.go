@@ -8,8 +8,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sineferro/libhootl/files/jsondoc"
-	"github.com/sineferro/roost/identity"
+	"github.com/sineferro/libhootl/encoding/jsondoc"
+	"github.com/sineferro/libhootl/hwid"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller"
@@ -64,7 +64,7 @@ func tells(k statekey.Key, text string) bool {
 	case statekey.SerialKind:
 		return text != "" && !placeholder(text)
 	}
-	return identity.Digits(machine.Bare(k, text)) != ""
+	return hwid.Read(machine.Bare(k, text)) != ""
 }
 
 // Owns says whether the controller id brings the number at k with it.

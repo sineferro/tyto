@@ -14,6 +14,7 @@ import (
 
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/nodeapi"
 )
 
 // Call is an operator's call on a controller, made outside every request.
@@ -169,7 +170,7 @@ func (hostClearBody) TransformSchema(_ huma.Registry, s *huma.Schema) *huma.Sche
 }
 
 func (linksBody) TransformSchema(_ huma.Registry, s *huma.Schema) *huma.Schema {
-	s.Properties["links"].MaxItems = new(maxLinks)
+	s.Properties["links"].MaxItems = new(nodeapi.MaxLinks)
 	return s
 }
 
@@ -332,7 +333,7 @@ func (bl *builder) acts() {
 	})
 	act(bl, "misseat", func(b componentBody) machine.Act { return machine.Misseat{Component: b.Component} })
 	act(bl, "link", linkBody.act)
-	actOf(bl, "links", maxLinksBytes, linksBody.act)
+	actOf(bl, "links", nodeapi.MaxLinksBody, linksBody.act)
 	act(bl, "cable", func(b cableBody) machine.Act {
 		return machine.Cable{Computer: b.Computer, Port: b.Port, Out: b.Out}
 	})

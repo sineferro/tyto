@@ -16,11 +16,10 @@ import (
 	"time"
 
 	"github.com/sineferro/libhootl/clock"
-	"github.com/sineferro/libhootl/files/jsonwalk"
-	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/encoding/jsonwalk"
+	"github.com/sineferro/libhootl/ipmi"
+	"github.com/sineferro/libhootl/ipmi/records"
 	"github.com/sineferro/libhootl/net/wire"
-	"github.com/sineferro/roost/ipmi"
-	"github.com/sineferro/roost/ipmi/records"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
@@ -82,9 +81,9 @@ func TestIPMIUsers(t *testing.T) {
 		t.Fatalf("there are %d users of %d, want %d of 17", len(got.Users), got.Max, len(configured)+1)
 	}
 	for id, want := range map[uint8]ipmitable.UserEntry{
-		adminID:      {Name: admin.UserName, Enabled: true, Fixed: true, Access: 0x10, Limit: rmcp.PrivilegeAdministrator},
+		adminID:      {Name: admin.UserName, Enabled: true, Fixed: true, Access: 0x10, Limit: ipmi.PrivilegeAdministrator},
 		keeperID:     {Name: keeper.UserName, Enabled: true, Fixed: true, Access: 0x10}, // of a role without a level
-		freeID:       {Name: "made", Enabled: true, Access: 0x10, Limit: rmcp.PrivilegeOperator},
+		freeID:       {Name: "made", Enabled: true, Access: 0x10, Limit: ipmi.PrivilegeOperator},
 		nullID:       {},
 		freeID + 1:   {},
 		got.Max + 10: {},
@@ -299,23 +298,23 @@ func TestIPMIAccess(t *testing.T) {
 	t.Run("a level is the role that has it", func(t *testing.T) {
 		w, token, u := opened(t)
 		spare := w.enrolled("spare", password, "ReadOnly")
-		testkit.Must(t, w.table().SetAccess(freeID, nil, rmcp.PrivilegeOperator))
+		testkit.Must(t, w.table().SetAccess(freeID, nil, ipmi.PrivilegeOperator))
 		w.wantSession("the level it has", token, true)
-		testkit.Must(t, w.table().SetAccess(freeID, nil, rmcp.PrivilegeUser))
+		testkit.Must(t, w.table().SetAccess(freeID, nil, ipmi.PrivilegeUser))
 		w.wantAccount("a lower level", "made", "ReadOnly", true)
 		w.wantSession("another role", token, true)
 		w.wantForbidden("a create by a session whose account had a higher role", w.write("POST", acctsPath,
 			newAcct("by-made", password, "ReadOnly"), token))
-		if got := w.sim.IPMI().Standing(u); got != rmcp.PrivilegeUser {
+		if got := w.sim.IPMI().Standing(u); got != ipmi.PrivilegeUser {
 			t.Errorf("the IPMI session stands at level %d, want the user's", got)
 		}
-		testkit.Must(t, w.table().SetAccess(freeID, nil, rmcp.PrivilegeAdministrator))
+		testkit.Must(t, w.table().SetAccess(freeID, nil, ipmi.PrivilegeAdministrator))
 		w.wantDone("a delete by a session whose account had a lower role", w.write("DELETE", spare, "", token))
-		if got := w.sim.IPMI().Standing(u); got != rmcp.PrivilegeAdministrator {
+		if got := w.sim.IPMI().Standing(u); got != ipmi.PrivilegeAdministrator {
 			t.Errorf("what the account may now is level %d, want the administrator's", got)
 		}
-		testkit.Must(t, w.table().SetAccess(freeID, nil, rmcp.PrivilegeUser))
-		for _, none := range []rmcp.Privilege{0, rmcp.PrivilegeCallback, rmcp.PrivilegeOEM} {
+		testkit.Must(t, w.table().SetAccess(freeID, nil, ipmi.PrivilegeUser))
+		for _, none := range []ipmi.Privilege{0, ipmi.PrivilegeCallback, ipmi.PrivilegeOEM} {
 			wantIs(t, fmt.Sprintf("the level %d, which no role has", none), w.table().SetAccess(freeID, nil, none),
 				ipmitable.ErrState)
 		}
@@ -323,19 +322,19 @@ func TestIPMIAccess(t *testing.T) {
 	})
 	t.Run("a level of two roles is none to choose by, and one of a role that is not there is none", func(t *testing.T) {
 		levels := maps.Clone(levelsA)
-		levels["Auditor"], levels["Elsewhere"] = rmcp.PrivilegeOperator, rmcp.PrivilegeOEM
+		levels["Auditor"], levels["Elsewhere"] = ipmi.PrivilegeOperator, ipmi.PrivilegeOEM
 		w := ipmiRigOf(t, levels)
 		w.enrolled("made", password, "Auditor")
-		testkit.Must(t, w.table().SetAccess(freeID, nil, rmcp.PrivilegeOperator))
+		testkit.Must(t, w.table().SetAccess(freeID, nil, ipmi.PrivilegeOperator))
 		w.wantAccount("the level that its role has", "made", "Auditor", true)
-		testkit.Must(t, w.table().SetAccess(freeID, nil, rmcp.PrivilegeUser))
-		wantIs(t, "the level of two roles", w.table().SetAccess(freeID, nil, rmcp.PrivilegeOperator), ipmitable.ErrState)
-		wantIs(t, "the level of a role not there", w.table().SetAccess(freeID, nil, rmcp.PrivilegeOEM), ipmitable.ErrState)
+		testkit.Must(t, w.table().SetAccess(freeID, nil, ipmi.PrivilegeUser))
+		wantIs(t, "the level of two roles", w.table().SetAccess(freeID, nil, ipmi.PrivilegeOperator), ipmitable.ErrState)
+		wantIs(t, "the level of a role not there", w.table().SetAccess(freeID, nil, ipmi.PrivilegeOEM), ipmitable.ErrState)
 		w.wantAccount("after the refusals", "made", "ReadOnly", true)
 	})
 	t.Run("no level is the role that has none, and a name's role has the lowest there is", func(t *testing.T) {
 		levels := maps.Clone(levelsA)
-		levels["Auditor"], levels["UserAdmin"] = 0, rmcp.PrivilegeCallback
+		levels["Auditor"], levels["UserAdmin"] = 0, ipmi.PrivilegeCallback
 		w := ipmiRigOf(t, levels)
 		testkit.Must(t, w.table().SetName(freeID, "new"))
 		w.wantAccount("named", "new", "UserAdmin", false)
@@ -351,7 +350,7 @@ func TestIPMIAccess(t *testing.T) {
 		w := ipmiRig(t)
 		token := w.loggedIn(viewer.UserName, viewer.Password)
 		before := w.entry(viewerID)
-		for _, level := range []rmcp.Privilege{0, rmcp.PrivilegeOperator, rmcp.PrivilegeAdministrator} {
+		for _, level := range []ipmi.Privilege{0, ipmi.PrivilegeOperator, ipmi.PrivilegeAdministrator} {
 			wantIs(t, fmt.Sprintf("the level %d", level), w.table().SetAccess(viewerID, new(uint8(0x20)), level),
 				ipmitable.ErrState)
 		}
@@ -366,28 +365,28 @@ func TestIPMIAccess(t *testing.T) {
 	})
 	t.Run("without messaging an account logs in over Redfish alone", func(t *testing.T) {
 		w, token, u := opened(t)
-		testkit.Must(t, w.table().SetAccess(freeID, new(uint8(0x20)), rmcp.PrivilegeOperator))
+		testkit.Must(t, w.table().SetAccess(freeID, new(uint8(0x20)), ipmi.PrivilegeOperator))
 		if !w.user("made").Shut || w.sim.IPMI().Standing(u) != 0 || w.entry(freeID).Access != 0x20 {
 			t.Error("the account may use IPMI messaging")
 		}
 		w.wantSession("without messaging", token, true)
 		w.wantLogsIn("without messaging", "made", password)
-		testkit.Must(t, w.table().SetAccess(freeID, nil, rmcp.PrivilegeOperator))
+		testkit.Must(t, w.table().SetAccess(freeID, nil, ipmi.PrivilegeOperator))
 		if !w.user("made").Shut {
 			t.Error("a request that leaves the access as it is gives it back")
 		}
-		testkit.Must(t, w.table().SetAccess(freeID, new(uint8(0x10)), rmcp.PrivilegeOperator))
+		testkit.Must(t, w.table().SetAccess(freeID, new(uint8(0x10)), ipmi.PrivilegeOperator))
 		if w.user("made").Shut {
 			t.Error("the account may not use IPMI messaging again")
 		}
 	})
 	t.Run("one for callbacks has the callback level over a LAN", func(t *testing.T) {
 		w, _, u := opened(t)
-		testkit.Must(t, w.table().SetAccess(freeID, new(uint8(0x50)), rmcp.PrivilegeOperator))
-		if a, b := w.user("made").Limit, w.sim.IPMI().Standing(u); a != rmcp.PrivilegeCallback || b != rmcp.PrivilegeCallback {
+		testkit.Must(t, w.table().SetAccess(freeID, new(uint8(0x50)), ipmi.PrivilegeOperator))
+		if a, b := w.user("made").Limit, w.sim.IPMI().Standing(u); a != ipmi.PrivilegeCallback || b != ipmi.PrivilegeCallback {
 			t.Errorf("a login has the level %d and a session %d, want the callback level", a, b)
 		}
-		if got := w.entry(freeID).Limit; got != rmcp.PrivilegeOperator {
+		if got := w.entry(freeID).Limit; got != ipmi.PrivilegeOperator {
 			t.Errorf("its level shows as %d, want the operator's", got)
 		}
 		testkit.Must(t, w.table().SetAccess(keeperID, new(uint8(0x50)), 0))
@@ -413,13 +412,13 @@ func TestIPMIName(t *testing.T) {
 		testkit.Must(t, next.sim.Restore(d))
 		next.wantLost()
 		testkit.Must(t, tb.SetPassword(freeID+3, password, false))
-		testkit.Must(t, tb.SetAccess(freeID+3, nil, rmcp.PrivilegeAdministrator))
+		testkit.Must(t, tb.SetAccess(freeID+3, nil, ipmi.PrivilegeAdministrator))
 		testkit.Must(t, tb.Enable(freeID+3, true))
 		w.wantLogsIn("set up", "new", password)
 		if !w.user("new").Shut {
 			t.Error("without messaging set, the account logs in over IPMI")
 		}
-		testkit.Must(t, tb.SetAccess(freeID+3, new(uint8(0x10)), rmcp.PrivilegeAdministrator))
+		testkit.Must(t, tb.SetAccess(freeID+3, new(uint8(0x10)), ipmi.PrivilegeAdministrator))
 		if w.user("new").Shut {
 			t.Error("with messaging set, the account does not log in over IPMI")
 		}
@@ -486,7 +485,7 @@ func TestIPMIName(t *testing.T) {
 	})
 	t.Run("where two roles have the lowest level, no account is made", func(t *testing.T) {
 		levels := maps.Clone(levelsA)
-		levels["Auditor"], levels["UserAdmin"], levels["Elsewhere"] = rmcp.PrivilegeUser, 0, rmcp.PrivilegeCallback
+		levels["Auditor"], levels["UserAdmin"], levels["Elsewhere"] = ipmi.PrivilegeUser, 0, ipmi.PrivilegeCallback
 		w := ipmiRigOf(t, levels)
 		wantIs(t, "a name for a free id", w.table().SetName(freeID, "new"), ipmitable.ErrState)
 		if got := len(w.roster()); got != len(configured) {
@@ -516,10 +515,10 @@ func TestIPMIGates(t *testing.T) {
 		"a name":     func() error { return tb.SetName(freeID, "other") },
 		"a password": func() error { return tb.SetPassword(freeID, "pw-other-0123", false) },
 		"disabled":   func() error { return tb.Enable(freeID, false) },
-		"a level":    func() error { return tb.SetAccess(freeID, nil, rmcp.PrivilegeUser) },
+		"a level":    func() error { return tb.SetAccess(freeID, nil, ipmi.PrivilegeUser) },
 		"the channel": func() error {
 			return tb.SetChannel(func(active, _ *ipmitable.ChannelAccess) bool {
-				active.Limit = rmcp.PrivilegeUser
+				active.Limit = ipmi.PrivilegeUser
 				return false
 			})
 		},
@@ -570,7 +569,7 @@ func TestIPMINoWrites(t *testing.T) {
 		"a name":     tb.SetName(freeID, "new"),
 		"a password": tb.SetPassword(viewerID, "pw-other-0123", false),
 		"disabled":   tb.Enable(viewerID, false),
-		"an access":  tb.SetAccess(viewerID, new(uint8(0)), rmcp.PrivilegeUser),
+		"an access":  tb.SetAccess(viewerID, new(uint8(0)), ipmi.PrivilegeUser),
 		"the channel": tb.SetChannel(func(_, _ *ipmitable.ChannelAccess) bool {
 			t.Error("the channel is written")
 			return false
@@ -602,7 +601,7 @@ func (m meanwhile) Read([]byte) (int, error) {
 func TestIPMIRoleUnderUpload(t *testing.T) {
 	const password = "pw-upload-01"
 	lowers := func(id uint8) func(controller.IPMITable) error {
-		return func(tb controller.IPMITable) error { return tb.SetAccess(id, nil, rmcp.PrivilegeUser) }
+		return func(tb controller.IPMITable) error { return tb.SetAccess(id, nil, ipmi.PrivilegeUser) }
 	}
 	for _, c := range []struct {
 		what string
@@ -648,8 +647,8 @@ func TestIPMIWritesDurable(t *testing.T) {
 	tb := w.table()
 	testkit.Must(t, tb.SetName(freeID+2, "new"))
 	testkit.Must(t, tb.SetPassword(freeID+2, password, false))
-	testkit.Must(t, tb.SetAccess(freeID+2, new(uint8(0x30)), rmcp.PrivilegeOperator))
-	testkit.Must(t, tb.SetAccess(viewerID, new(uint8(0)), rmcp.PrivilegeUser))
+	testkit.Must(t, tb.SetAccess(freeID+2, new(uint8(0x30)), ipmi.PrivilegeOperator))
+	testkit.Must(t, tb.SetAccess(viewerID, new(uint8(0)), ipmi.PrivilegeUser))
 	testkit.Must(t, tb.Enable(admin2ID, false))
 	want := tb.Users()
 	check := func(what string, w *wrig) {
@@ -726,9 +725,9 @@ func TestIPMISavedForm(t *testing.T) {
 		}
 	}
 	testkit.Must(t, w.table().SetPassword(freeID, "pw-other-0123", true))
-	testkit.Must(t, w.table().SetAccess(freeID, new(uint8(0)), rmcp.PrivilegeOperator))
+	testkit.Must(t, w.table().SetAccess(freeID, new(uint8(0)), ipmi.PrivilegeOperator))
 	testkit.Must(t, w.table().SetChannel(func(_, kept *ipmitable.ChannelAccess) bool {
-		kept.Limit = rmcp.PrivilegeUser
+		kept.Limit = ipmi.PrivilegeUser
 		return true
 	}))
 	text, _ := snapshotted(t, w.sim.Save())
@@ -931,7 +930,7 @@ func TestIPMIWritesConcurrent(t *testing.T) {
 			}
 		},
 		func() { wrote(errors.Join(tb.Enable(freeID, false), tb.Enable(freeID, true))) },
-		func() { wrote(tb.SetAccess(freeID, nil, rmcp.PrivilegeUser)) },
+		func() { wrote(tb.SetAccess(freeID, nil, ipmi.PrivilegeUser)) },
 		func() {
 			wrote(tb.SetChannel(func(active, kept *ipmitable.ChannelAccess) bool {
 				*active, *kept = channelA, channelA

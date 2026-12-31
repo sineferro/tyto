@@ -31,7 +31,7 @@ func fitted() *platform.Recipe {
 // played are the parts of r.
 func played(t *testing.T, r *platform.Recipe) []Part {
 	t.Helper()
-	parts, err := newParts(r, nil, nil, nil, nil)
+	parts, err := newParts(r, nil, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestPartArguments(t *testing.T) {
 
 func TestNewParts(t *testing.T) {
 	t.Run("each kind is its type, in the order of the recipe", func(t *testing.T) {
-		parts, err := newParts(fitted(), nil, nil, nil, nil)
+		parts, err := newParts(fitted(), nil, nil, nil, nil, nil)
 		if err != nil || len(parts) != 5 {
 			t.Fatalf("newParts = %v, %v", parts, err)
 		}
@@ -95,7 +95,7 @@ func TestNewParts(t *testing.T) {
 		if _, ok := parts[2].Device.(*i2c.Registers); !ok {
 			t.Errorf("part 2 is %T", parts[2].Device)
 		}
-		if _, ok := parts[3].Device.(*i2c.Clock); !ok {
+		if _, ok := parts[3].Device.(*i2c.RTC); !ok {
 			t.Errorf("part 3 is %T", parts[3].Device)
 		}
 		p, ok := parts[4].Device.(*i2c.PMBus)
@@ -115,7 +115,7 @@ func TestNewParts(t *testing.T) {
 		for _, size := range []platform.Size{128, 256, 4 << 10, 8 << 10, 16 << 10, 32 << 10, 64 << 10} {
 			r := fitted()
 			r.I2C[1].Size = size
-			if _, err := newParts(r, nil, nil, nil, nil); err != nil {
+			if _, err := newParts(r, nil, nil, nil, nil, nil); err != nil {
 				t.Errorf("a size of %d: %v", size, err)
 			}
 		}
@@ -128,7 +128,7 @@ func TestNewParts(t *testing.T) {
 		} {
 			r := fitted()
 			edit(&r.I2C[1])
-			if _, err := newParts(r, nil, nil, nil, nil); !errors.Is(err, ErrSettings) {
+			if _, err := newParts(r, nil, nil, nil, nil, nil); !errors.Is(err, ErrSettings) {
 				t.Errorf("%s: newParts = %v, want ErrSettings", name, err)
 			}
 		}

@@ -17,6 +17,8 @@ import (
 	"github.com/sineferro/tyto/controller/pins"
 	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/machine"
+	"github.com/sineferro/tyto/nodeapi"
+	"github.com/sineferro/tyto/nodeapi/bodies"
 	"github.com/sineferro/tyto/view/fault"
 )
 
@@ -134,7 +136,7 @@ func accepting() Backend {
 		Unpin:          func(pins.Target) error { return nil },
 		Act:            func(machine.Act) machine.Result { return machine.Result{Outcome: machine.Applied} },
 		Replace:        func(machine.Replace, map[string]map[string]string) error { return nil },
-		Renumber:       func(Numbers) (Numbers, error) { return Numbers{}, nil },
+		Renumber:       func(nodeapi.Numbers) (nodeapi.Numbers, error) { return nodeapi.Numbers{}, nil },
 		Console:        func(string) ([]byte, error) { return nil, nil },
 		Controller:     func(string, Call) error { return nil },
 		Log:            func(string, string, string) error { return nil },
@@ -182,9 +184,9 @@ func (unscheduled) Add(time.Duration, string, []byte) (int, time.Time, error) {
 func (unscheduled) AddAt(time.Time, string, []byte) (int, time.Time, error) {
 	return 1, time.Time{}, nil
 }
-func (unscheduled) Cancel(int) error { return nil }
-func (unscheduled) CancelAll()       {}
-func (unscheduled) List() Scheduled  { return Scheduled{} }
+func (unscheduled) Cancel(int) error      { return nil }
+func (unscheduled) CancelAll()            {}
+func (unscheduled) List() bodies.Schedule { return bodies.Schedule{} }
 
 // idle is a clock that reads one instant and takes every step.
 type idle struct{}

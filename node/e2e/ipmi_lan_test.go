@@ -13,12 +13,11 @@ import (
 	"testing"
 
 	"github.com/sineferro/libhootl/clock"
-	"github.com/sineferro/libhootl/files/jsondoc"
-	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/encoding/jsondoc"
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
-	"github.com/sineferro/tyto/controller/ipmitable"
 	"github.com/sineferro/tyto/node/blueprint"
 	"github.com/sineferro/tyto/operator"
 )
@@ -135,7 +134,7 @@ func TestIPMILAN(t *testing.T) {
 		t.Run("a set that states none", func(t *testing.T) {
 			t.Parallel()
 			r, l := wiredServed(t, "")
-			s := l.As(replayAccount, rmcp.PrivilegeOperator)
+			s := l.As(replayAccount, ipmi.PrivilegeOperator)
 			want := map[uint8][]byte{0: {0}, 1: {0}, 2: make([]byte, 5), 3: {192, 0, 2, 10}, 4: {1},
 				5: {2, 0, 0x5e, 0, 0, 0x11}, 6: {255, 255, 255, 0}, 7: {0x40, 0x40, 0x10}, 10: {2}, 11: {3}, 12: {192, 0, 2, 1},
 				13: make([]byte, 6), 14: make([]byte, 4), 15: make([]byte, 6), 16: communityOf("public"), 20: {42, 0x80}, 21: {0},
@@ -153,7 +152,7 @@ func TestIPMILAN(t *testing.T) {
 				6: {255, 255, 0, 0}, 12: make([]byte, 4), 20: {42, 0}})
 			l.WantLAN("after a PATCH, as Redfish shows it", s, portShown(t, r))
 			for _, number := range []uint8{8, 9, 17, 18, 19, 25, 26, 27, 50, 192} {
-				l.Answers(fmt.Sprintf("parameter %d", number), s, 0x80, ipmitable.NetFnTransport, getLAN, 0x0e, number, 0, 0)
+				l.Answers(fmt.Sprintf("parameter %d", number), s, 0x80, ipmi.NetFnTransport, getLAN, 0x0e, number, 0, 0)
 			}
 		})
 		t.Run("a set that states constants and places", func(t *testing.T) {
@@ -166,7 +165,7 @@ func TestIPMILAN(t *testing.T) {
 				`backupGatewayMAC: {value: "02:00:5E:00:00:44"}, community: {value: made-up}, `+
 				`vlan: {value: 7}, vlanPriority: {value: 5}`,
 				machines.Replace(surfaceFile, "MTUSize: 1500", "MTUSize: 150"))
-			l.WantLAN("stated", l.As(replayAccount, rmcp.PrivilegeOperator), map[uint8][]byte{3: {203, 0, 113, 5}, 4: {2},
+			l.WantLAN("stated", l.As(replayAccount, ipmi.PrivilegeOperator), map[uint8][]byte{3: {203, 0, 113, 5}, 4: {2},
 				5: {2, 0, 0x5e, 0, 0, 0x33}, 6: make([]byte, 4), 7: {0x80, 0x40, 0x12}, 10: {1}, 11: {150},
 				12: {192, 0, 2, 10}, 13: {2, 0, 0x5e, 0, 0, 0x11}, 14: {198, 51, 100, 7}, 15: {2, 0, 0x5e, 0, 0, 0x44},
 				16: communityOf("made-up"), 20: {7, 0x80}, 21: {5}})
@@ -174,13 +173,13 @@ func TestIPMILAN(t *testing.T) {
 		t.Run("a mask that the set states, beside no address", func(t *testing.T) {
 			t.Parallel()
 			_, l := wiredServed(t, `address: {value: ""}, mask: {value: ""}`)
-			l.WantLAN("stated", l.As(replayAccount, rmcp.PrivilegeOperator), map[uint8][]byte{3: make([]byte, 4),
+			l.WantLAN("stated", l.As(replayAccount, ipmi.PrivilegeOperator), map[uint8][]byte{3: make([]byte, 4),
 				6: make([]byte, 4)})
 		})
 		t.Run("the machine of the roost, and the suites that its family offers", func(t *testing.T) {
 			t.Parallel()
 			l := lanOf(t, modelServed(t, levelRig(t, "counted")))
-			l.WantLAN("offered", l.As(replayAccount, rmcp.PrivilegeOperator), map[uint8][]byte{3: {192, 0, 2, 8},
+			l.WantLAN("offered", l.As(replayAccount, ipmi.PrivilegeOperator), map[uint8][]byte{3: {192, 0, 2, 8},
 				4: {2}, 5: {2, 0, 0x5e, 0, 0, 8}, 14: {192, 0, 2, 254}, 16: communityOf("made-up"), 20: {8, 0}, 22: {3},
 				23: {0, 17, 3, 8}, 24: {0, 0x34, 2, 0, 0, 0, 0, 0, 0}})
 		})
@@ -192,7 +191,7 @@ func lanSet(t *testing.T) {
 	t.Parallel()
 	r, l := wiredServed(t, strings.Replace(everySettable, `mask: {at: "`+firstAddress+`/SubnetMask", settable: true}`,
 		`mask: {at: "`+firstAddress+`/SubnetMask"}`, 1))
-	s := l.As(replayAccount, rmcp.PrivilegeAdministrator)
+	s := l.As(replayAccount, ipmi.PrivilegeAdministrator)
 	shown := func(what string) {
 		t.Helper()
 		wantPort(t, r, what, "198.51.100.20 255.255.255.0 192.0.2.1 Static 02:00:5E:00:00:11 42 true")
@@ -210,12 +209,12 @@ func lanSet(t *testing.T) {
 	adminWant(t, r.n, 204, "POST", "/admin/v1/controller/unlock", `{"controller":"bmc"}`)
 	adminWant(t, r.n, 204, "POST", "/admin/v1/controller/reset", `{"controller":"bmc"}`)
 	bmcBooted(t, r)
-	s = l.As(replayAccount, rmcp.PrivilegeAdministrator) // at the address that the node was dialled at
+	s = l.As(replayAccount, ipmi.PrivilegeAdministrator) // at the address that the node was dialled at
 	shown("after a reset")
 	snap := snapshotOf(t, r.n)
 	l.sets("another address", s, 0, 3, 198, 51, 100, 22)
 	adminWant(t, r.n, 204, "POST", "/admin/v1/restore", snap)
-	s = l.As(replayAccount, rmcp.PrivilegeAdministrator)
+	s = l.As(replayAccount, ipmi.PrivilegeAdministrator)
 	shown("after a restore")
 }
 
@@ -224,7 +223,7 @@ func lanSet(t *testing.T) {
 func TestIPMILANStepByStep(t *testing.T) {
 	t.Parallel()
 	r, l := wiredServed(t, everySettable)
-	s := l.As(replayAccount, rmcp.PrivilegeAdministrator)
+	s := l.As(replayAccount, ipmi.PrivilegeAdministrator)
 	for _, step := range []struct {
 		number uint8
 		data   []byte
@@ -258,7 +257,7 @@ func TestIPMILANStepByStep(t *testing.T) {
 func TestIPMILANProgress(t *testing.T) {
 	t.Parallel()
 	r, l := wiredServed(t, everySettable)
-	s := l.As(replayAccount, rmcp.PrivilegeAdministrator)
+	s := l.As(replayAccount, ipmi.PrivilegeAdministrator)
 	begun := func(what string) {
 		t.Helper()
 		l.sets(what, s, 0, 0, 1)
@@ -292,11 +291,11 @@ func TestIPMILANProgress(t *testing.T) {
 	begun("before a reset of the controller")
 	adminWant(t, r.n, 204, "POST", "/admin/v1/controller/reset", `{"controller":"bmc"}`)
 	bmcBooted(t, r)
-	s = l.As(replayAccount, rmcp.PrivilegeAdministrator)
+	s = l.As(replayAccount, ipmi.PrivilegeAdministrator)
 	ended("after a reset of the controller")
 	begun("before a restore")
 	adminWant(t, r.n, 204, "POST", "/admin/v1/restore", snapshotOf(t, r.n))
-	s = l.As(replayAccount, rmcp.PrivilegeAdministrator)
+	s = l.As(replayAccount, ipmi.PrivilegeAdministrator)
 	ended("after a restore")
 }
 
@@ -309,7 +308,7 @@ func TestIPMILANUnderDHCP(t *testing.T) {
 	r := modelServed(t, levelRig(t, "surface", wired(everySettable+`, backupGateway: {at: "`+spare+`/Address", settable: true}, `+
 		`gatewayMAC: {at: "`+spare+`/Oem/MAC", settable: true}`, body)...))
 	l := lanOf(t, r)
-	s := l.As(replayAccount, rmcp.PrivilegeAdministrator)
+	s := l.As(replayAccount, ipmi.PrivilegeAdministrator)
 	l.sets("DHCP", s, 0, 4, 2)
 	for number, data := range map[uint8][]byte{3: {198, 51, 100, 20}, 6: {255, 0, 255, 0}, 12: {198, 51, 100, 1}} {
 		l.sets(fmt.Sprintf("parameter %d under DHCP", number), s, 0xd5, number, data...)
@@ -338,7 +337,7 @@ func TestIPMILANEmptied(t *testing.T) {
 	t.Parallel()
 	r, l := wiredServed(t, everySettable+`, header: {value: "804012"}, arpInterval: {at: "`+theOnlyLAN+`#/MTUSize"}`,
 		machines.Replace(surfaceFile, "MTUSize: 1500", "MTUSize: 150"))
-	s := l.As(replayAccount, rmcp.PrivilegeAdministrator)
+	s := l.As(replayAccount, ipmi.PrivilegeAdministrator)
 	none, whole := make([]byte, 4), []byte{255, 255, 255, 255}
 	wantPatched(t, r, theOnlyLAN, `{"MTUSize":1500}`)
 	l.WantLAN("a number past a byte", s, map[uint8][]byte{11: {0}})
@@ -390,10 +389,10 @@ func TestIPMILANUnplaced(t *testing.T) {
 			t.Parallel()
 			r := modelServed(t, levelRig(t, "surface", c.changes...))
 			l := lanOf(t, r)
-			s := l.As(replayAccount, rmcp.PrivilegeAdministrator)
+			s := l.As(replayAccount, ipmi.PrivilegeAdministrator)
 			l.WantLAN(name, s, c.want)
 			for _, number := range askedByPrint {
-				l.Answers(fmt.Sprintf("parameter %d", number), s, 0, ipmitable.NetFnTransport, getLAN, 0x0e, number, 0, 0)
+				l.Answers(fmt.Sprintf("parameter %d", number), s, 0, ipmi.NetFnTransport, getLAN, 0x0e, number, 0, 0)
 			}
 			l.sets("an address", s, 0x82, 3, 192, 0, 2, 1)
 			row := operator.Sourced{Controller: "bmc", Name: "IPMI LAN constants", Value: c.constant, From: "provisional"}
@@ -430,7 +429,7 @@ func TestIPMILANBadPasswords(t *testing.T) {
 			l := lanOf(t, modelServed(t, levelRig(t, "surface", c.change, machines.Replace(plainFamily, "defaults:\n",
 				fmt.Sprintf("defaults:\n  ipmi: {badPasswords: {value: true, from: manual}, "+
 					"lockout: {value: %v, from: manual}}\n", c.counts)))))
-			l.WantLAN(name, l.As(replayAccount, rmcp.PrivilegeOperator), map[uint8][]byte{26: c.want})
+			l.WantLAN(name, l.As(replayAccount, ipmi.PrivilegeOperator), map[uint8][]byte{26: c.want})
 		})
 	}
 }
@@ -507,7 +506,7 @@ func TestIPMILANRefused(t *testing.T) {
 func TestIPMILANPinned(t *testing.T) {
 	t.Parallel()
 	r, l := wiredServed(t, everySettable)
-	s := l.As(replayAccount, rmcp.PrivilegeAdministrator)
+	s := l.As(replayAccount, ipmi.PrivilegeAdministrator)
 	pin := `{"controller":"bmc","path":"` + theOnlyLAN + `","pointer":"/IPv4Addresses/0/Gateway"`
 	l.sets("an address", s, 0, 3, 198, 51, 100, 20)
 	adminWant(t, r.n, 204, "POST", "/admin/v1/pins/set", pin+`,"value":"203.0.113.1"}`)
@@ -527,7 +526,7 @@ func TestIPMILANBesideRow(t *testing.T) {
 	r, l := wiredServed(t, everySettable+`, community: {at: "`+theOnlyLAN+`#/IPv4Addresses/1/Address"}`,
 		machines.Replace(surfaceFile, "198.51.100.7", `"On"`), machines.Replace(surfaceSet, "stated:\n",
 			"stated:\n  - {at: \""+theOnlyLAN+"#/IPv4Addresses/1/Address\", source: host.power}\n"))
-	s := l.As(replayAccount, rmcp.PrivilegeAdministrator)
+	s := l.As(replayAccount, ipmi.PrivilegeAdministrator)
 	shows := func(what, power string, address ...byte) {
 		t.Helper()
 		l.WantLAN(what, s, map[uint8][]byte{3: address, 16: communityOf(power)})
@@ -550,7 +549,7 @@ func TestIPMILANDropped(t *testing.T) {
 	r := modelServed(t, levelRig(t, "counted", machines.Replace(countedSet, "community: {value: made-up}",
 		`community: {at: "`+sensor+`#/Name"}`)))
 	l := lanOf(t, r)
-	s := l.As(replayAccount, rmcp.PrivilegeOperator)
+	s := l.As(replayAccount, ipmi.PrivilegeOperator)
 	l.WantLAN("with the card", s, map[uint8][]byte{16: communityOf(shownText(t, r, sensor, "/Name"))})
 	operated(t, r.n, "remove", `{"component":"card1"}`)
 	l.WantLAN("without it", s, map[uint8][]byte{16: make([]byte, 18)})

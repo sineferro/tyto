@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/libhootl/hwid"
 	"github.com/sineferro/roost/identity"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/start/importer"
@@ -236,7 +237,7 @@ func replicaIdentity(t *testing.T, m *machines.M) {
 			}
 		}
 		mac := macsOf[k]
-		if mac == "" || mac == plantedColon || len(identity.Hex(mac)) != 12 || strings.Count(mac, ":") != 5 {
+		if mac == "" || mac == plantedColon || len(hwid.Hex(mac)) != 12 || strings.Count(mac, ":") != 5 {
 			t.Fatalf("replica %d serves %q where the planted MAC was, want another MAC in colon form", k+1, mac)
 		}
 		swaps[k][plantedColon], swaps[k][plantedBare] = mac, strings.ReplaceAll(mac, ":", "")

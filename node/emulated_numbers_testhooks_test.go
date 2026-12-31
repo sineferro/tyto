@@ -24,7 +24,7 @@ import (
 	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/internal/qemu/qemutest"
 	"github.com/sineferro/tyto/node/nodetest"
-	"github.com/sineferro/tyto/operator"
+	"github.com/sineferro/tyto/nodeapi"
 	surf "github.com/sineferro/tyto/view/life"
 )
 
@@ -45,9 +45,9 @@ func cardsOf(f *qemutest.Proc) (out []string) {
 	return out
 }
 
-func toldNumbers(t *testing.T, n *Node) operator.Numbers {
+func toldNumbers(t *testing.T, n *Node) nodeapi.Numbers {
 	t.Helper()
-	return adminRead[operator.Numbers](t, n, "machine/identity")
+	return adminRead[nodeapi.Numbers](t, n, "machine/identity")
 }
 
 // waitsFor is the numbers' member of an address of controller id that waits.
@@ -244,7 +244,7 @@ func TestEmulatedNumbersOfTheMachine(t *testing.T) {
 	}
 	t.Run("given", func(t *testing.T) {
 		e, _ := partsRig(t, "4KiB", boarded()...)
-		body, err := json.Marshal(operator.Numbers{Resources: stated})
+		body, err := json.Marshal(nodeapi.Numbers{Resources: stated})
 		testkit.Must(t, err)
 		adminWant(t, e.n, 200, "PATCH", identityAt, string(body))
 		is(t, e.n)

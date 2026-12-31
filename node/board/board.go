@@ -10,12 +10,12 @@ import (
 	"sync/atomic"
 
 	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/qemu/devices/pldm"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/emulated"
-	"github.com/sineferro/tyto/emulated/endpoint"
 	"github.com/sineferro/tyto/emulated/forward"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/view/fault"
@@ -186,7 +186,7 @@ func (e *Controller) answers(up bool) {
 // unpower tells each part that keeps its own state that its power went with the node's.
 func (e *Controller) unpower() {
 	for _, p := range e.c.Parts() {
-		if d, ok := p.Device.(*endpoint.Endpoint); ok {
+		if d, ok := p.Device.(*pldm.Device); ok {
 			d.PowerLost()
 		}
 	}
@@ -290,7 +290,7 @@ func Open(id answerer.ID, node Node, cfg emulated.Config, user, password string)
 		node.Log("the image of the %s is not listed in its emulation file: it runs as the recipe says, untried with it", b.name())
 	}
 	for _, p := range c.Parts() {
-		if d, ok := p.Device.(*endpoint.Endpoint); ok {
+		if d, ok := p.Device.(*pldm.Device); ok {
 			d.Bind(devicePart{node: node, id: id, x: p.RecipeI2C})
 		}
 	}

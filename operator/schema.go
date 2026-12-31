@@ -13,6 +13,8 @@ import (
 	"github.com/sineferro/tyto/controller/belief"
 	"github.com/sineferro/tyto/controller/pins"
 	"github.com/sineferro/tyto/controller/update"
+	"github.com/sineferro/tyto/nodeapi"
+	"github.com/sineferro/tyto/nodeapi/bodies"
 )
 
 // names are the names of the schemas of the document, one for each Go type that has one, so that a rename in Go
@@ -29,14 +31,14 @@ var names = map[reflect.Type]string{
 	reflect.TypeFor[Placed]():                     "Placed",
 	reflect.TypeFor[Uncalibrated]():               "Uncalibrated",
 	reflect.TypeFor[Fixture]():                    "Fixture",
-	reflect.TypeFor[Captured]():                   "Captured",
+	reflect.TypeFor[bodies.Captured]():            "Captured",
 	reflect.TypeFor[controller.UnmodelledWrite](): "Unmodelled",
 	reflect.TypeFor[Divergence]():                 "Divergence",
 	reflect.TypeFor[Failure]():                    "Failure",
 	reflect.TypeFor[controller.LogEntry]():        "Request",
 	reflect.TypeFor[controller.IPMIRequest]():     "IPMIRequest",
 	reflect.TypeFor[controller.IPMILogEntry]():    "IPMILogEntry",
-	reflect.TypeFor[clockBody]():                  "Clock",
+	reflect.TypeFor[nodeapi.Clock]():              "Clock",
 	reflect.TypeFor[advanceBody]():                "Advance",
 	reflect.TypeFor[scaleBody]():                  "Scale",
 	reflect.TypeFor[timeoutBody]():                "SessionTimeout",
@@ -65,7 +67,7 @@ var names = map[reflect.Type]string{
 	reflect.TypeFor[feedBody]():                   "Feed",
 	reflect.TypeFor[componentBody]():              "Component",
 	reflect.TypeFor[replaceBody]():                "Replace",
-	reflect.TypeFor[Numbers]():                    "Numbers",
+	reflect.TypeFor[nodeapi.Numbers]():            "Numbers",
 	reflect.TypeFor[firmwareBody]():               "Firmware",
 	reflect.TypeFor[chooseBody]():                 "Choose",
 	reflect.TypeFor[installBody]():                "Install",
@@ -118,15 +120,15 @@ var names = map[reflect.Type]string{
 	reflect.TypeFor[update.Counts]():              "UpdateCounts",
 	reflect.TypeFor[Surface]():                    "SurfaceStatus",
 	reflect.TypeFor[surfaceBody]():                "SetSurface",
-	reflect.TypeFor[Scheduled]():                  "Schedule",
-	reflect.TypeFor[Entry]():                      "ScheduleEntry",
+	reflect.TypeFor[bodies.Schedule]():            "Schedule",
+	reflect.TypeFor[scheduleEntry]():              "ScheduleEntry",
 	reflect.TypeFor[scheduleBody]():               "AddSchedule",
-	reflect.TypeFor[scheduleAdded]():              "ScheduleAdded",
+	reflect.TypeFor[bodies.ScheduleAdded]():       "ScheduleAdded",
 	reflect.TypeFor[ComputerPower]():              "ComputerPower",
-	reflect.TypeFor[MachineState]():               "MachineState",
-	reflect.TypeFor[MachineValue]():               "MachineValue",
-	reflect.TypeFor[MachineChanges]():             "MachineChanges",
-	reflect.TypeFor[MachineChange]():              "MachineChange",
+	reflect.TypeFor[bodies.MachineState]():        "MachineState",
+	reflect.TypeFor[bodies.MachineValue]():        "MachineValue",
+	reflect.TypeFor[bodies.MachineChanges]():      "MachineChanges",
+	reflect.TypeFor[bodies.MachineChange]():       "MachineChange",
 	reflect.TypeFor[MachineStructure]():           "MachineStructure",
 	reflect.TypeFor[Structure]():                  "Structure",
 	reflect.TypeFor[StructureComputer]():          "StructureComputer",
@@ -144,7 +146,7 @@ var names = map[reflect.Type]string{
 	reflect.TypeFor[MachineBaseline]():            "MachineBaseline",
 	reflect.TypeFor[MachineNumber]():              "MachineNumber",
 	reflect.TypeFor[NumberPlace]():                "NumberPlace",
-	reflect.TypeFor[ControllerClock]():            "ControllerClock",
+	reflect.TypeFor[nodeapi.ControllerClock]():    "ControllerClock",
 	reflect.TypeFor[questionBody]():               "Question",
 	reflect.TypeFor[answeredBody]():               "Answered",
 	reflect.TypeFor[Moment]():                     "Moment",

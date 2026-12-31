@@ -9,8 +9,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/net/rmcp"
-	"github.com/sineferro/roost/ipmi"
 	"github.com/sineferro/tyto/controller/ipmitable"
 )
 
@@ -18,7 +18,7 @@ import (
 type settings struct {
 	guid        [16]byte
 	channel     uint8
-	limit       rmcp.Privilege
+	limit       ipmi.Privilege
 	suites      []offered
 	suiteLimits bool
 	maxSessions int
@@ -31,10 +31,10 @@ type settings struct {
 	notices     bool
 	status      Statuses
 	codes       Codes
-	commands    map[Command]entry
+	commands    map[ipmi.Command]entry
 	records     []byte // of every suite offered, as Get Channel Cipher Suites lists them
 	algorithms  []byte // of every suite offered, each once
-	came        func(c Command, inSession bool) (Fault, bool)
+	came        func(c ipmi.Command, inSession bool) (Fault, bool)
 	later       func(time.Duration, func(bool) []byte)
 	opened      func(int) bool
 	ran         func(Ran)
@@ -51,18 +51,18 @@ type settings struct {
 // offered is a suite and the highest level it is said to be for, zero where it has no limit.
 type offered struct {
 	rmcp.Suite
-	limit rmcp.Privilege
+	limit ipmi.Privilege
 }
 
 // told is the level that the LAN configuration gives for the suite. One without a limit has a common controller's default.
-func (o offered) told() rmcp.Privilege { return cmp.Or(o.limit, rmcp.PrivilegeAdministrator) }
+func (o offered) told() ipmi.Privilege { return cmp.Or(o.limit, ipmi.PrivilegeAdministrator) }
 
 // held is the highest level that a login with the suite may have, whatever the channel allows.
-func (s *settings) held(o offered) rmcp.Privilege {
+func (s *settings) held(o offered) ipmi.Privilege {
 	if !s.suiteLimits {
-		return rmcp.PrivilegeOEM
+		return ipmi.PrivilegeOEM
 	}
-	return cmp.Or(o.limit, rmcp.PrivilegeOEM)
+	return cmp.Or(o.limit, ipmi.PrivilegeOEM)
 }
 
 func refused(rule string) error { return fmt.Errorf("%w: %s", ErrConfig, rule) }
@@ -74,8 +74,8 @@ const DefaultSessions = 15
 func newSettings(cfg Config) (settings, error) {
 	s := settings{
 		guid:        cfg.GUID,
-		channel:     cmp.Or(cfg.Channel, ipmi.DefaultChannel),
-		limit:       cmp.Or(cfg.Limit, ipmi.DefaultLimit),
+		channel:     cmp.Or(cfg.Channel, 1),
+		limit:       cmp.Or(cfg.Limit, ipmi.PrivilegeAdministrator),
 		maxSessions: cmp.Or(cfg.Sessions, DefaultSessions),
 		timeout:     cmp.Or(cfg.Timeout, time.Minute),
 		login:       0x04,
@@ -126,7 +126,7 @@ func newSettings(cfg Config) (settings, error) {
 	switch {
 	case s.channel > ipmi.MaxChannel:
 		return s, refused("channel")
-	case s.limit > rmcp.PrivilegeOEM:
+	case s.limit > ipmi.PrivilegeOEM:
 		return s, refused("channel limit")
 	case s.maxSessions < 1 || s.maxSessions > ipmi.MaxSessions:
 		return s, refused("number of sessions")
@@ -167,7 +167,7 @@ func (s *settings) offer(suites []Suite) error {
 			return refused("cipher suite")
 		case seen[o.ID]:
 			return refused("cipher suite twice")
-		case o.Limit > rmcp.PrivilegeOEM:
+		case o.Limit > ipmi.PrivilegeOEM:
 			return refused("cipher suite limit")
 		}
 		seen[o.ID] = true
@@ -185,7 +185,7 @@ func (s *settings) offer(suites []Suite) error {
 func (s *settings) addCommands(cfg Config) error {
 	s.commands = maps.Clone(ownCommands)
 	if cfg.Table != nil {
-		for _, served := range []map[Command]entry{tableCommands, deviceCommands, chassisCommands, bootCommands,
+		for _, served := range []map[ipmi.Command]entry{tableCommands, deviceCommands, chassisCommands, bootCommands,
 			sensorCommands, inventoryCommands, lanCommands} {
 			maps.Copy(s.commands, served)
 		}
@@ -196,17 +196,17 @@ func (s *settings) addCommands(cfg Config) error {
 			maps.Copy(s.commands, solCommands)
 		}
 		if !cfg.WarmReset {
-			delete(s.commands, Command{netFnApp, cmdWarmReset})
+			delete(s.commands, ipmi.Command{NetFn: netFnApp, Number: cmdWarmReset})
 		}
 	}
 	for k, h := range cfg.Handlers {
-		if _, taken := s.commands[k]; taken || !ipmi.IsRequest(k.NetFn) || h.Run == nil || h.Level > rmcp.PrivilegeOEM {
+		if _, taken := s.commands[k]; taken || !ipmi.IsRequest(k.NetFn) || h.Run == nil || h.Level > ipmi.PrivilegeOEM {
 			return refused("handler")
 		}
 		s.commands[k] = entry{h.Level, adapt(h)}
 	}
 	for k, level := range cfg.Levels {
-		if level < rmcp.PrivilegeCallback || level > rmcp.PrivilegeOEM || ipmi.Sessionless(k.NetFn, k.Number) {
+		if level < ipmi.PrivilegeCallback || level > ipmi.PrivilegeOEM || k.Sessionless() {
 			return refused("command level")
 		}
 		if e, ok := s.commands[k]; ok {

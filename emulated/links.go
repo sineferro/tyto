@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/qemu/child"
 	"github.com/sineferro/roost/platform"
-	"github.com/sineferro/tyto/internal/qemu"
 )
 
 // redialMillis is how long the emulator waits before it connects a link's socket again once it was closed.
@@ -44,7 +44,7 @@ func linkArgs(l platform.RecipeLink, dir string, k int) (chardev []string, netde
 		return nil, "", ErrSocketPath
 	}
 	id := "link" + strconv.Itoa(k)
-	return []string{"-chardev", "socket,id=" + id + ",path=" + qemu.Quote(path) + ",reconnect-ms=" + redialMillis},
+	return []string{"-chardev", "socket,id=" + id + ",path=" + child.Quote(path) + ",reconnect-ms=" + redialMillis},
 		",guestfwd=tcp:" + l.Peer + ":" + strconv.Itoa(l.Port) + "-chardev:" + id, nil
 }
 

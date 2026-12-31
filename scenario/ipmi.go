@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/net/rmcp"
 	"github.com/sineferro/roost/format/scenariofile"
 )
@@ -27,7 +28,7 @@ type Console interface {
 // IPMILogin is what a session of IPMI is opened with.
 type IPMILogin struct {
 	Login
-	Level rmcp.Privilege
+	Level ipmi.Privilege
 	Suite rmcp.Suite
 }
 

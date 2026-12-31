@@ -17,8 +17,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sineferro/libhootl/files/jsondoc"
-	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/encoding/jsondoc"
+	proto "github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/net/wire"
 	"github.com/sineferro/libhootl/redfish"
 	"github.com/sineferro/roost/platform/profile"
@@ -61,10 +61,10 @@ type account struct {
 	initial          secret // a configured account's password as configured
 	failures         int
 	failed, lockedTo time.Time
-	user             uint8          // its IPMI user id, 0 where the controller serves no IPMI
-	access           uint8          // the bits of its access over IPMI
-	noSOL            bool           // it may not activate serial over LAN
-	level            rmcp.Privilege // its highest level over IPMI, where it has no role to give it one
+	user             uint8           // its IPMI user id, 0 where the controller serves no IPMI
+	access           uint8           // the bits of its access over IPMI
+	noSOL            bool            // it may not activate serial over LAN
+	level            proto.Privilege // its highest level over IPMI, where it has no role to give it one
 	// changes is the times it was disabled, renamed, or given another password. A factory default counts nothing, and a new
 	// controller starts this anew: each ends every IPMI session.
 	changes uint64
@@ -87,7 +87,7 @@ type table struct {
 	unknown  secret // compared against when a login names no account, so a guess costs the same either way
 	rules    ruleSet
 	ipmi     bool // these are the users of IPMI
-	levels   map[string]rmcp.Privilege
+	levels   map[string]proto.Privilege
 	// unauthorized is the Unauthorized body cut where it names its path, so an answer names the request's there.
 	unauthorized [][]byte
 	// now reads the node clock. It is read only under mu, so no request stamps the table with a time older than one

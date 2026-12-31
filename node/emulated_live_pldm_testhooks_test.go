@@ -25,8 +25,6 @@ import (
 	"github.com/sineferro/roost/testing/machines"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/emulated/emutest"
-	"github.com/sineferro/tyto/emulated/mctp"
-	"github.com/sineferro/tyto/emulated/pldm"
 	"github.com/sineferro/tyto/machine"
 	"github.com/sineferro/tyto/node/board"
 )
@@ -102,14 +100,22 @@ type pldmDescriptor struct {
 	data []byte
 }
 
-// vendorDescriptor is the kind of a descriptor that a vendor defines, whose data begins with its title.
-const vendorDescriptor uint16 = 0xffff
+const (
+	// The kinds of a descriptor. The data of one that a vendor defines begins with its title.
+	ianaDescriptor   uint16 = 0x0001
+	uuidDescriptor   uint16 = 0x0002
+	vendorDescriptor uint16 = 0xffff
+
+	asciiString   byte   = 1      // the type of a string
+	firmwareClass uint16 = 0x000a // the classification of a component
+	pldmMessages         = 1      // the type of message by which MCTP carries PLDM
+)
 
 // pldmPackage is a firmware update package of format revision 1 whose own version is named, with one device record, of the
 // descriptors, and one component image.
 func pldmPackage(named string, device []pldmDescriptor, component uint16, version string, image []byte) []byte {
 	le := binary.LittleEndian
-	text := func(b []byte, s string) []byte { return append(append(b, pldm.StringASCII, byte(len(s))), s...) }
+	text := func(b []byte, s string) []byte { return append(append(b, asciiString, byte(len(s))), s...) }
 	var descriptors []byte
 	for _, d := range device {
 		descriptors = le.AppendUint16(le.AppendUint16(descriptors, d.kind), uint16(len(d.data)))
@@ -118,7 +124,7 @@ func pldmPackage(named string, device []pldmDescriptor, component uint16, versio
 
 	record := []byte{byte(len(device))}
 	record = le.AppendUint32(record, 0) // update options
-	record = append(record, pldm.StringASCII, byte(len(version)))
+	record = append(record, asciiString, byte(len(version)))
 	record = le.AppendUint16(record, 0)            // package data
 	record = append(append(record, 1), version...) // the one component, and the set's version
 	record = append(record, descriptors...)
@@ -132,7 +138,7 @@ func pldmPackage(named string, device []pldmDescriptor, component uint16, versio
 	head = append(append(head, 1), record...)
 
 	head = le.AppendUint16(head, 1) // component images
-	head = le.AppendUint16(le.AppendUint16(head, pldm.ClassFirmware), component)
+	head = le.AppendUint16(le.AppendUint16(head, firmwareClass), component)
 	head = le.AppendUint32(head, 0xffffffff) // no comparison stamp
 	head = le.AppendUint16(le.AppendUint16(head, 0), 0)
 	offsetAt := len(head)
@@ -148,7 +154,7 @@ func pldmPackage(named string, device []pldmDescriptor, component uint16, versio
 
 // byIdentity are the descriptors of a device without a PCI identity: its IANA enterprise number and its UUID.
 func byIdentity(iana uint32, uuid [16]byte) []pldmDescriptor {
-	return []pldmDescriptor{{pldm.DescriptorIANA, binary.LittleEndian.AppendUint32(nil, iana)}, {pldm.DescriptorUUID, uuid[:]}}
+	return []pldmDescriptor{{ianaDescriptor, binary.LittleEndian.AppendUint32(nil, iana)}, {uuidDescriptor, uuid[:]}}
 }
 
 func TestPLDMJourneyParts(t *testing.T) {
@@ -292,7 +298,7 @@ func TestEmulatedLivePLDM(t *testing.T) {
 			"systemctl reset-failed "+reactorUnit+" && systemctl start "+reactorUnit, nil)
 		f.await(t, "the endpoint, listed with PLDM", liveSettle*3, func() bool {
 			out, err := try(listEndpoints, nil)
-			return err == nil && endpointOfType(out, mctp.TypePLDM)
+			return err == nil && endpointOfType(out, pldmMessages)
 		})
 
 		software := func() []string {

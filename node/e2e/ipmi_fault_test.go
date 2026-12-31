@@ -6,7 +6,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/node"
@@ -95,7 +95,7 @@ func TestIPMIFaults(t *testing.T) {
 		t.Run("a session expires as a command comes in it, and no other does", func(t *testing.T) {
 			s, other := l.In(replayAccount), l.In(replayAccount)
 			armed(t, r.n, `{"kind":"ipmi-expire","count":1}`)
-			if _, err := l.C.Capabilities(l.Ctx, rmcp.PrivilegeUser); err != nil {
+			if _, err := l.C.Capabilities(l.Ctx, ipmi.PrivilegeUser); err != nil {
 				t.Errorf("a request outside a session: %v", err)
 			}
 			lastLogged(t, r.n, "outside a session", "", 0x38, ok)

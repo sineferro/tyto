@@ -9,11 +9,11 @@ import (
 	"time"
 
 	"github.com/sineferro/libhootl/qemu/devices/i2c"
+	"github.com/sineferro/libhootl/qemu/devices/pldm"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/tyto/emulated"
 	"github.com/sineferro/tyto/emulated/cpld"
-	"github.com/sineferro/tyto/emulated/endpoint"
 	"github.com/sineferro/tyto/emulated/forward"
 	"github.com/sineferro/tyto/machine"
 )
@@ -83,7 +83,7 @@ func (e *Controller) Designs(i int, part *cpld.Port, view machine.Instant) func(
 }
 
 // Device is the part of the firmware device x on a bus of the controller id of node.
-func Device(node Node, id answerer.ID, x platform.RecipeI2C) endpoint.Part {
+func Device(node Node, id answerer.ID, x platform.RecipeI2C) pldm.Part {
 	return devicePart{node, id, x}
 }
 

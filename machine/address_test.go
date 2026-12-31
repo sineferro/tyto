@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sineferro/libhootl/hwid"
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
@@ -241,7 +242,7 @@ func TestAddressesInARow(t *testing.T) {
 	t.Run("a group's address that a capture shows gives its maker to none", func(t *testing.T) {
 		first, second := statekey.MAC("nic1", "P1"), statekey.MAC("nic1", "P2")
 		got := machine.PartsOf(&platform.Hardware{}, map[statekey.Key]machine.Value{first: valid("01:00:5e:00:20:01"),
-			second: valid("02:00:5e:00:20:01")}).Numbers(nil, true, []byte("key"), func(string) bool { return false })
+			second: valid("02:00:5e:00:20:01")}).Numbers(nil, true, []byte("key"), func(hwid.Digits) bool { return false })
 		if !strings.HasPrefix(got[first], "02:5a:5a:") || !strings.HasPrefix(got[second], "02:5a:5a:") {
 			t.Errorf("the ports have %v", got)
 		}

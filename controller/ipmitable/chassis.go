@@ -2,7 +2,7 @@
 
 package ipmitable
 
-import "github.com/sineferro/roost/ipmi"
+import "github.com/sineferro/libhootl/ipmi"
 
 // Device is what a managed system says it is, beside its firmware revision.
 type Device struct {

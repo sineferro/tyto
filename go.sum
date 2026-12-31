@@ -22,10 +22,10 @@ github.com/prometheus/client_model v0.6.3/go.mod h1:gpN5P9S7Rr6Yr92PiQ+Ixvhf6JZE
 github.com/prometheus/common v0.75.0 h1:/FWdsMz1MVI71I8M/jLcu4KHngggJ7GXwzk2sKkTqIE=
 github.com/prometheus/common v0.75.0/go.mod h1:liOdVrUrEDOZg1cpMeZBalIxQhsnRDRKSJcjc1oG1mI=
 github.com/russross/blackfriday/v2 v2.1.0/go.mod h1:+Rmxgy9KzJVeS9/2gXHxylqXiyQDYRxCVz55jmeOWTM=
-github.com/sineferro/libhootl v0.1.0 h1:zFKSbmo4rcxDoXv+iD21EyyNZDsstq3GaJVgc54j5UA=
-github.com/sineferro/libhootl v0.1.0/go.mod h1:2V9gDkrz6+X8NSCh/2fseqngs8KR2CeKk8fgHvFWEM8=
-github.com/sineferro/roost v0.9.1 h1:KQC6T6qsEzpAYn81N8Zci5kGcA4h0lFLHe/r55tHyfs=
-github.com/sineferro/roost v0.9.1/go.mod h1:aVGenTNFLJYwQm7dQs0CBa/KeocNednCjazG6+11nBo=
+github.com/sineferro/libhootl v0.2.0 h1:cU8FeYJMdznwU8+bf3kTDFT6LR5fe6IqqtM2bpmboyQ=
+github.com/sineferro/libhootl v0.2.0/go.mod h1:2V9gDkrz6+X8NSCh/2fseqngs8KR2CeKk8fgHvFWEM8=
+github.com/sineferro/roost v0.9.2 h1:bxaG2GDKU4bC6KaNwYkAsRqJQe+Nfqxeiu2tnHpzAOc=
+github.com/sineferro/roost v0.9.2/go.mod h1:3iYyyadx5cut3wbYWvM5e+05genClOtH4jL166dWrwQ=
 github.com/spf13/cobra v1.10.2 h1:DMTTonx5m65Ic0GOoRY2c16WCbHxOOw6xxezuLaBpcU=
 github.com/spf13/cobra v1.10.2/go.mod h1:7C1pvHqHw5A4vrJfjNwvOdzYu0Gml16OCs2GRiTUUS4=
 github.com/spf13/pflag v1.0.9/go.mod h1:McXfInJRrz4CZXVZOBLb0bTZqETkiAhM9Iw0y3An2Bg=
@@ -37,6 +37,8 @@ github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWD
 github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
 github.com/x448/float16 v0.8.4 h1:qLwI1I70+NjRFUR3zs1JPUCgaCXSh3SW62uAKT1mSBM=
 github.com/x448/float16 v0.8.4/go.mod h1:14CWIYCyZA/cWjXOioeEpHeN/83MdbZDRQHoFcYsOfg=
+github.com/yuin/goldmark v1.8.8 h1:3d904NfCeRD2QNSLf6VB0NRJlQTiYQZG5rBdaiaA5CI=
+github.com/yuin/goldmark v1.8.8/go.mod h1:ip/1k0VRfGynBgxOz0yCqHrbZXhcjxyuS66Brc7iBKg=
 go.yaml.in/yaml/v2 v2.4.5 h1:a5nxWvYi94DRl6QSLlTbLpVmutgx2qg8EVjnJtuFpwI=
 go.yaml.in/yaml/v2 v2.4.5/go.mod h1:gMZqIpDtDqOfM0uNfy0SkpRhvUryYH0Z6wdMYcacYXQ=
 go.yaml.in/yaml/v3 v3.0.4/go.mod h1:DhzuOOF2ATzADvBadXxruRBLzYTpT36CKvDb3+aBEFg=

@@ -89,7 +89,7 @@ func unheld(h platform.RecipeHolds, size platform.Size) (key, why string) {
 func unplayed(x platform.RecipeI2C) (key, why string) {
 	switch x.Kind {
 	case platform.PartClock:
-		if !i2c.HasClock(x.Chip) {
+		if !i2c.HasRTC(x.Chip) {
 			return "chip", "a clock chip that tyto does not play"
 		}
 	case platform.PartCPLDConfig:

@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 	view "github.com/sineferro/tyto/view/ipmi"
 )
@@ -24,7 +24,7 @@ func TestStanding(t *testing.T) {
 		}
 		return r, c, s, other
 	}
-	limited := func(r *rig, name string, level rmcp.Privilege) { r.users.limit(name, level) }
+	limited := func(r *rig, name string, level ipmi.Privilege) { r.users.limit(name, level) }
 	t.Run("a session whose user stands no more ends at the next datagram, whoever sends it", func(t *testing.T) {
 		r, _, s, other := raised(t)
 		r.users.access["root"] = view.AccessDisabled
@@ -108,11 +108,11 @@ func TestRan(t *testing.T) {
 	}
 	id, at := s.ID, start.Add(time.Second)
 	want := []view.Ran{
-		{Channel: 5, Session: id, Level: user, Command: view.Command{NetFn: app, Number: setLevel}, Length: 1, At: at},
-		{Channel: 5, Session: id, Level: administrator, Command: view.Command{NetFn: probes, Number: 4}, Length: 3, At: at},
-		{Channel: 5, Session: id, Level: administrator, Command: view.Command{NetFn: probes, Number: 5}, Code: 0xd4, At: at},
-		{Channel: 5, Command: view.Command{NetFn: 0x0a, Number: 0x11}, Code: 0xc1, Length: 2, At: at},
-		{Channel: 5, Command: view.Command{NetFn: 0x0a, Number: 0x11}, Code: 0xc1, At: at},
+		{Channel: 5, Session: id, Level: user, Command: ipmi.Command{NetFn: app, Number: setLevel}, Length: 1, At: at},
+		{Channel: 5, Session: id, Level: administrator, Command: ipmi.Command{NetFn: probes, Number: 4}, Length: 3, At: at},
+		{Channel: 5, Session: id, Level: administrator, Command: ipmi.Command{NetFn: probes, Number: 5}, Code: 0xd4, At: at},
+		{Channel: 5, Command: ipmi.Command{NetFn: 0x0a, Number: 0x11}, Code: 0xc1, Length: 2, At: at},
+		{Channel: 5, Command: ipmi.Command{NetFn: 0x0a, Number: 0x11}, Code: 0xc1, At: at},
 	}
 	if !slices.Equal(ran, want) {
 		t.Errorf("told of %+v, want %+v", ran, want)

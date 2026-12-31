@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sineferro/libhootl/net/rmcp"
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/roost/platform/profile"
 	"github.com/sineferro/roost/testing/testkit"
 	"github.com/sineferro/tyto/controller"
@@ -85,7 +85,7 @@ func TestIPMIUpdateLock(t *testing.T) {
 				controller.WithSessions(ss), controller.WithIPMI(is))
 			set := func() error {
 				return f.table().SetChannel(func(a, _ *ipmitable.ChannelAccess) bool {
-					a.Limit = rmcp.PrivilegeUser
+					a.Limit = ipmi.PrivilegeUser
 					return false
 				})
 			}

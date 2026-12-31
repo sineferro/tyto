@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/ipmi"
 	"github.com/sineferro/libhootl/net/rmcp"
 	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 	"github.com/sineferro/tyto/controller/ipmitable"
@@ -288,16 +289,16 @@ func TestDeactivateAnothers(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		holder, login string
-		level         rmcp.Privilege
+		level         ipmi.Privilege
 		code          uint8
 	}{
 		{"root", "root", user, 0}, {"root", "oper", operator, 0xd4}, {"oper", "root", administrator, 0},
-		{"oper", "root", operator, 0xd4}, {"root", "oper", rmcp.PrivilegeOEM, 0}, {"", "viewer", user, 0x80},
+		{"oper", "root", operator, 0xd4}, {"root", "oper", ipmi.PrivilegeOEM, 0}, {"", "viewer", user, 0x80},
 	} {
 		t.Run(fmt.Sprintf("%q by %s at %d", c.holder, c.login, c.level), func(t *testing.T) {
 			t.Parallel()
-			r := serialOf(t, view.Config{Limit: rmcp.PrivilegeOEM})
-			r.desk.active.Limit = rmcp.PrivilegeOEM
+			r := serialOf(t, view.Config{Limit: ipmi.PrivilegeOEM})
+			r.desk.active.Limit = ipmi.PrivilegeOEM
 			if c.holder != "" {
 				r.desk.sol.Level = operator
 				if _, err := r.raised(r.console(2), as(c.holder), operator).Activate(r.ctx); err != nil {
@@ -306,7 +307,7 @@ func TestDeactivateAnothers(t *testing.T) {
 			}
 			r.desk.sol.Level = administrator
 			l := as(c.login)
-			if c.level == rmcp.PrivilegeOEM {
+			if c.level == ipmi.PrivilegeOEM {
 				r.users.limit(c.login, c.level)
 				l.Role = 0x15
 			}
@@ -321,7 +322,7 @@ func TestNoSOL(t *testing.T) {
 	t.Parallel()
 	r := tabled(t, deskOf(), view.Config{})
 	s := r.raised(r.console(1), as("root"), administrator)
-	for _, c := range []view.Command{{NetFn: app, Number: activatePayload}, {NetFn: app, Number: payloadSupport},
+	for _, c := range []ipmi.Command{{NetFn: app, Number: activatePayload}, {NetFn: app, Number: payloadSupport},
 		{NetFn: transport, Number: getSOLParameter}} {
 		_, err := s.Command(r.ctx, c.NetFn, c.Number, 1, 1, 0xc0, 0, 0, 0)
 		wantErr(t, "a command of it", err, code(0xc1))
@@ -340,7 +341,7 @@ func TestActivateDelayed(t *testing.T) {
 	t.Parallel()
 	var answer func(bool) []byte
 	cfg := view.Config{Later: func(_ time.Duration, f func(bool) []byte) { answer = f },
-		Came: func(c view.Command, _ bool) (view.Fault, bool) {
+		Came: func(c ipmi.Command, _ bool) (view.Fault, bool) {
 			if c.Number == activatePayload {
 				return view.Fault{Kind: view.FaultLatency, Delay: time.Second}, true
 			}

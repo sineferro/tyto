@@ -207,7 +207,7 @@ The file is YAML, and an unknown key is refused:
 
 | key | |
 | --- | --- |
-| `qemu` | the program: a path, or a name looked up on the path of programs; required. A script may stand in for it if it ends in `exec` of the program: a tyto that is killed takes its own child with it and no process under that, so a script that runs the program as a command would leave it running |
+| `qemu` | the program: a path, or a name looked up on the path of programs; required. A script may stand in for it if it ends in `exec` of the program: on Linux a tyto that is killed takes its own child with it and no process under that, so a script that runs the program as a command would leave it running. A script that ends before the program ends it, and the host is lost |
 | `architecture` | the host's: `x86-64`, which is meant where it is left out, or `aarch64`, [an Arm computer](host-vm.md#an-arm-computer), whose program is another |
 | `code` and `vars` | the firmware's code image and its variables' template, both or neither; by default `../share/qemu/edk2-x86_64-code.fd` and `../share/qemu/edk2-i386-vars.fd` beside the program, and `edk2-aarch64-code.fd` and `edk2-aarch64-vars.fd` there for `aarch64` |
 | `memory` | MiB of memory, 2048 by default |
@@ -240,17 +240,15 @@ outside it, and nothing then filters the program's system calls. Elsewhere than 
 error. The flag is one for every QEMU the node runs, the host's and an emulated controller's.
 
 Where the kernel does not end a child with its parent, which is every system but Linux, each QEMU is run under a small
-reaper, the `tyto` binary run again in a process group of its own, which starts the program in another, the program's. When
-the node ends the program, or the node itself ends, by a crash or a signal it does not take too, the reaper kills the
-program's whole group, waits for the program and then ends; a node that ends a program returns only once it is gone. A
-reaper that is killed or stopped from outside while the node runs is passed over: the node kills the program's group itself
-when it ends the program. Only a reaper killed after the node has ended leaves the program running. On Linux the kernel
-ends the program with the node.
+reaper, the `tyto` binary run again beside the program, which leads the process group of the two. When the node itself ends,
+by a crash or a signal it does not take too, the reaper kills the whole group. A node that ends a program kills the group
+itself, and returns only once the program is gone. So a reaper that is killed or stopped from outside while the node runs does
+no harm until the node ends without ending the program, which then runs on. On Linux the kernel ends the program with the node,
+but not what the program has started, which the sandbox keeps it from.
 
 Only a modelled node whose BMC powers a computer that has a host can run it: `--vm` with `--replay` alone is refused, as
 is a platform whose computer has no POST. A host of a node that was powered on when it started is running when the node is
-announced. The program and the guest end when the node does. On Linux that is so whichever way it ends; elsewhere a tyto that
-crashes, or is ended by any signal but SIGINT, SIGTERM and SIGHUP, leaves the program running, to be ended by hand. A host that vanishes without the
+announced. The program and the guest end when the node does, whichever way it ends. A host that vanishes without the
 node's say (the program killed from outside, or crashing) is a power loss to the computer: it turns off, and `failures`
 lists it with kind `host` and the computer's id, a marker the log names too. The operator's `snapshot` and `restore`
 answer 409 while the computer is on or changing its power, and a restore does for a snapshot that holds it so: a process is

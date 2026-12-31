@@ -184,6 +184,23 @@ func TestESPI(t *testing.T) {
 					r.log.Await(t, "the firmware asked the chipset over eSPI for what it does not know: it gets no answer\n")
 				}
 			})
+		t.Run("an emulator that breaks the bus's protocol is connected to anew, and the log says so once", func(t *testing.T) {
+			r := newRig(t)
+			c := r.open(wired())
+			b := espitest.NewBus(7)
+			b.Listen(t, filepath.Join(r.dir, "espi.sock"))
+			r.running(c)
+			for i := range 2 {
+				b.Await(t, "the host", func() bool { return b.Hellos() == i+1 })
+				b.Raw('Z', []byte{0})
+				r.clk.AwaitArms(t, redialEvery, i+1)
+				r.clk.Advance(redialEvery)
+			}
+			b.Await(t, "the host again", func() bool { return b.Hellos() == 3 })
+			if log := r.log.String(); strings.Count(log, "broke the protocol of the eSPI bus: it is connected to anew\n") != 1 {
+				t.Errorf("the log says %q", log)
+			}
+		})
 		t.Run("an emulator without the device runs the firmware without, and says so", func(t *testing.T) {
 			r := newRig(t)
 			r.prog.Configure(r.prog.Path, qemutest.Conf{NoType: "espi-extern"})
