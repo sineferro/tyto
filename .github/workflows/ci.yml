@@ -197,8 +197,8 @@ jobs:
       - uses: ./.github/actions/two-servers
   # The emulated controller: each journey boots its own public firmware image, and is judged against its suite of
   # testing/gates/emulated-live.txt. Two run at a time on a machine, in the order given, as a board has two processors.
-  # sdk-flash is the longest test of the run, so it has only a short one beside it. A run that
-  # fails keeps the console of each live test.
+  # sdk-flash is the longest test of the run, so it has only a short one beside it, and cpld, whose BMC asks for the most, has
+  # none. A run that fails keeps the console of each live test.
   emulation:
     name: "functional / emulation: ${{ matrix.machine }}"
     runs-on: ubuntu-26.04
@@ -211,8 +211,11 @@ jobs:
             images: sdk
             journeys: emulation-sdk-flash emulation-sdk-power
           - machine: cpld
-            images: sdk cpld
-            journeys: emulation-cpld emulation-sdk-espi emulation-sdk-emulated
+            images: cpld
+            journeys: emulation-cpld
+          - machine: sdk
+            images: sdk
+            journeys: emulation-sdk-espi emulation-sdk-emulated
           - machine: boards
             images: sdk catalina romulus gb200nvl
             journeys: emulation-catalina emulation-romulus emulation-gb200nvl emulation-sdk-scenarios

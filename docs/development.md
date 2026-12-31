@@ -225,9 +225,9 @@ its timer with `BlockUntil`; advancing first is the classic flake.
   - `unit / race`: `make race`.
   - `functional / e2e, release (amd64)`: `make dist` with the licenses, the container image, `make journeys`, and the action.
   - `functional / release (arm64)`: the binary, the image and the action on a machine of that kind.
-  - `functional / emulation: flash`, `cpld` and `boards`, a machine each: the journeys of `make emulation`, two at a time on
-    each, by a target `emulation-<journey>` for each one. An emulated board has two processors and the machine four. `make`
-    names each journey that failed.
+  - `functional / emulation: flash`, `cpld`, `sdk` and `boards`, a machine each: the journeys of `make emulation`, by a target
+    `emulation-<journey>` for each one, two at a time but for `cpld`, which is alone. An emulated board has two processors and
+    the machine four. `make` names each journey that failed.
 - `integration.yml` runs the released neighbours on this tyto, all on one machine: on a pull request, and once a day on `main`.
   It may be red for good reason, so nothing requires it.
 - On a pull request that changes documentation alone (`scripts/docs-alone.sh`: files in `docs/`, or named `*.md`), the race run,

@@ -101,7 +101,7 @@ files=$(git diff --name-only --diff-filter=d main -- "${pat[@]}"; git ls-files -
   whose untagged pass runs only the tests the tag leaves out, `make gate-ci` judged from its tagged pass, and `make reaper`),
   `unit / race` (only the packages whose test binaries start goroutines and those `RACEALSO` names, with every e2e package named
   there or in `RACESKIP`), and `functional` (`make dist`, the image, the action and `make journeys` on amd64, all but the
-  journeys on arm64, and the emulation on three machines). Its last job, `ci`, judges them all and is the one required check.
+  journeys on arm64, and the emulation on four machines). Its last job, `ci`, judges them all and is the one required check.
   `integration.yml` has the neighbours, and is not required. A release, which a pushed tag starts, re-runs none: its commit must
   be on `main` and `ci` must have passed there. It builds the seven binaries once with its version stamp, and puts them, with an
   SBOM and an attestation each, on a draft release, which the owner publishes.
