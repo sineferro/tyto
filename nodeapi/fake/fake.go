@@ -12,6 +12,7 @@ import (
 	"context"
 	jsonv1 "encoding/json"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -107,6 +108,8 @@ var _ nodeapi.Node = (*Node)(nil)
 type process struct {
 	run            uint64
 	ended          chan struct{} // closed as it ends
+	changed        chan struct{} // closed at the next change, nil while nobody waits
+	stirred        chan struct{} // closed at the next that a wait ends for but a change, nil while nobody waits
 	seed           string
 	scale          float64
 	from, baseFrom time.Time // the node's time and the base's when the scale was last set
@@ -207,6 +210,23 @@ func (n *Node) NewLife() {
 func (n *Node) newLife() {
 	n.life++
 	n.seq, n.dropped, n.history = 0, 0, nil
+	ring(&n.stirred)
+}
+
+// heard gives what ring closes next.
+func heard(bell *chan struct{}) <-chan struct{} {
+	if *bell == nil {
+		*bell = make(chan struct{})
+	}
+	return *bell
+}
+
+// ring wakes those that heard gave the bell.
+func ring(bell *chan struct{}) {
+	if *bell != nil {
+		close(*bell)
+		*bell = nil
+	}
 }
 
 // Set gives a key a value. A HostPower set moves the load, as an act's does.
@@ -235,6 +255,7 @@ func (n *Node) silence(on bool) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.silent = on
+	ring(&n.stirred)
 }
 
 // Delay has each request from now on reach the node only after before, and its answer the caller only after after, on the base
@@ -247,14 +268,18 @@ func (n *Node) Delay(before, after time.Duration) {
 
 // call is one request: f is what the node does when it arrives, under n.mu.
 func call[T any](ctx context.Context, n *Node, f func() (T, error)) (T, error) {
-	return callUntil(ctx, n, func() (T, <-chan struct{}, error) {
+	return callUntil(ctx, n, func() (T, later[T], error) {
 		v, err := f()
 		return v, nil, err
 	})
 }
 
-// callUntil is a call that the node answers only as over is closed, unless that is nil.
-func callUntil[T any](ctx context.Context, n *Node, f func() (v T, over <-chan struct{}, err error)) (T, error) {
+// later is what an answer that is held waits in, without n.mu, and gives. It gives up at ended, as the process does, and at
+// the end of the caller's context, which travel then looks at.
+type later[T any] func(ended <-chan struct{}) (T, error)
+
+// callUntil is a call that the node answers only once rest is done, unless that is nil.
+func callUntil[T any](ctx context.Context, n *Node, f func() (v T, rest later[T], err error)) (T, error) {
 	var none T
 	n.mu.Lock()
 	before, after, run := n.before, n.after, n.run
@@ -267,15 +292,12 @@ func callUntil[T any](ctx context.Context, n *Node, f func() (v T, over <-chan s
 		n.mu.Unlock()
 		return none, nodeapi.ErrNoAnswer
 	}
-	v, over, err := f()
+	v, rest, err := f()
 	ended := n.ended
 	n.mu.Unlock()
-	if over != nil {
-		select {
-		case <-over:
-		case <-ended:
-			return none, nodeapi.ErrNoAnswer
-		case <-ctx.Done(): // which travel looks at
+	if rest != nil {
+		if v, err = rest(ended); errors.Is(err, nodeapi.ErrNoAnswer) {
+			return none, err
 		}
 	}
 	if err := n.travel(ctx, after); err != nil {
@@ -340,26 +362,73 @@ func (n *Node) Machine(ctx context.Context) (nodeapi.Machine, error) {
 
 // Changes gives as many whole instants as nodeapi.MaxChanges has room for.
 func (n *Node) Changes(ctx context.Context, after uint64) (nodeapi.Changes, error) {
-	return call(ctx, n, func() (nodeapi.Changes, error) {
-		out := nodeapi.Changes{Seed: n.seed, Now: n.now(), Life: n.life, Seq: after, Whole: n.dropped <= after && after <= n.seq}
-		rest := n.history
-		for len(rest) > 0 && rest[0].Seq <= after {
-			rest = rest[1:]
+	return call(ctx, n, func() (nodeapi.Changes, error) { return n.changesAfter(after), nil })
+}
+
+// ChangesWait is Changes, held on the base clock. An Old node has none.
+func (n *Node) ChangesWait(ctx context.Context, after uint64, mark string, wait time.Duration) (nodeapi.Changes, error) {
+	return callUntil(ctx, n, func() (c nodeapi.Changes, rest later[nodeapi.Changes], err error) {
+		switch {
+		case n.cfg.Old:
+			return c, nil, fmt.Errorf("%w: it does not wait for changes", nodeapi.ErrTooOld)
+		case wait < 0 || wait > nodeapi.MaxWait:
+			return c, nil, answer{status: 400, reason: "bad-body"}.err()
 		}
-		for len(rest) > 0 {
-			end := slices.IndexFunc(rest, func(c nodeapi.Change) bool { return !c.At.Equal(rest[0].At) })
-			if end < 0 {
-				end = len(rest)
-			}
-			if len(out.Changes)+end > nodeapi.MaxChanges {
-				out.More, out.Whole = true, out.Whole && out.Seq > after
-				return out, nil
-			}
-			out.Seq, out.Changes, rest = rest[end-1].Seq, append(out.Changes, rest[:end]...), rest[end:]
+		if c = n.changesAfter(after); wait == 0 || tells(c) || mark != "" && mark != c.Mark {
+			return c, nil, nil
 		}
-		out.Seq = max(out.Seq, n.seq)
-		return out, nil
+		changed, stirred, timer := heard(&n.changed), heard(&n.stirred), n.base.NewTimer(wait)
+		return c, func(ended <-chan struct{}) (nodeapi.Changes, error) {
+			defer timer.Stop()
+			for over := false; ; {
+				select {
+				case <-changed:
+				case <-stirred:
+					over = true
+				case <-timer.C():
+					over = true
+				case <-ctx.Done():
+					over = true
+				case <-ended:
+					return nodeapi.Changes{}, nodeapi.ErrNoAnswer
+				}
+				n.mu.Lock()
+				c, changed = n.changesAfter(after), heard(&n.changed)
+				n.mu.Unlock()
+				if over || tells(c) {
+					return c, nil
+				}
+			}
+		}, nil
 	})
+}
+
+func tells(c nodeapi.Changes) bool { return len(c.Changes) > 0 || !c.Whole || c.More }
+
+// changesAfter is what Changes answers now. It requires n.mu.
+func (n *Node) changesAfter(after uint64) nodeapi.Changes {
+	out := nodeapi.Changes{Seed: n.seed, Now: n.now(), Life: n.life, Seq: after, Whole: n.dropped <= after && after <= n.seq,
+		Mark: fmt.Sprintf("%d.%d.%d", n.run, n.life, n.failed)}
+	if n.failed > 0 {
+		out.Wrong = map[string]uint64{nodeapi.ScheduleFailed: uint64(n.failed)}
+	}
+	rest := n.history
+	for len(rest) > 0 && rest[0].Seq <= after {
+		rest = rest[1:]
+	}
+	for len(rest) > 0 {
+		end := slices.IndexFunc(rest, func(c nodeapi.Change) bool { return !c.At.Equal(rest[0].At) })
+		if end < 0 {
+			end = len(rest)
+		}
+		if len(out.Changes)+end > nodeapi.MaxChanges {
+			out.More, out.Whole = true, out.Whole && out.Seq > after
+			return out
+		}
+		out.Seq, out.Changes, rest = rest[end-1].Seq, append(out.Changes, rest[:end]...), rest[end:]
+	}
+	out.Seq = max(out.Seq, n.seq)
+	return out
 }
 
 func (n *Node) Do(ctx context.Context, a nodeapi.Act) error {
@@ -504,6 +573,7 @@ func (n *Node) record(c nodeapi.Change) {
 	n.seq++
 	c.Seq, c.At = n.seq, n.now()
 	n.history = append(n.history, c)
+	ring(&n.changed)
 }
 
 // next is the entry that falls due next, nil for none.

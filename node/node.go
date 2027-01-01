@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/tls"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -148,6 +149,7 @@ type Node struct {
 	clk       *clock.Scaled
 	cfg       Config
 	index     int
+	run       string             // drawn for each node, so that one that was started again tells itself apart
 	faults    *fault.Table       // kept across lives, as the operator set them
 	pins      *pins.Pins         // operator state: a restart keeps them
 	ledger    *update.Ledger     // the firmware updates the controllers took, and the images expected
@@ -167,6 +169,8 @@ type Node struct {
 	// Safe for use without a lock of the node's.
 	refusedExpands atomic.Int64  // expands refused at the node's own bounds
 	solLost        atomic.Uint64 // the characters that serial over LAN lost
+	news           bell          // rung where the changes of the machine are answered with another thing than changes
+	base           clock.Clock   // real time, which the node's clock scales: fixed once the node is built
 	apiOnce        sync.Once
 	api            http.Handler
 
@@ -265,8 +269,12 @@ func start(r *admission.Resolved, cfg Config, clk clock.Clock) (*Node, error) {
 	if err != nil {
 		return nil, err
 	}
-	n := &Node{clk: clock.NewScaled(clk), cfg: cfg, res: r, index: max(cfg.Index, 1),
-		tree: tree, places: places, ledger: update.NewLedger(), turn: newTurn()}
+	run := make([]byte, 4) // of no seed, which a run may share with the one before
+	if _, err := rand.Read(run); err != nil {
+		return nil, ErrConfig
+	}
+	n := &Node{clk: clock.NewScaled(clk), base: clk, cfg: cfg, res: r, index: max(cfg.Index, 1),
+		tree: tree, places: places, ledger: update.NewLedger(), turn: newTurn(), run: hex.EncodeToString(run)}
 	n.bmc = &simBMC{n}
 	n.att = capability.Attesting{CA: cfg.TestCA, Node: max(cfg.Index, 1), Armed: capability.NewArmed()}
 	n.pins = pins.NewPins(n.clk.Now)

@@ -251,6 +251,7 @@ func (n *Node) failed(unit string) string { return n.failedAs(operator.KindPanic
 
 // failedAs lists a failure of kind in unit, and gives its marker, which names a panic a crash.
 func (n *Node) failedAs(kind, unit string) string {
+	defer n.news.ring() // once the lock is free
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.crashes++
@@ -313,6 +314,7 @@ func (n *Node) relive() (err error) {
 			n.log("%s: its state could not be given back after the restart; it starts as composed", id)
 		}
 	}
+	defer n.news.ring() // once the lock is free
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.timeout > 0 {

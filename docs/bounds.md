@@ -307,6 +307,8 @@ The operator is trusted: these bounds keep a mistake from exhausting the node.
 - The connections to a node that the client keeps open for its next requests: 16 (`nodeapi.keptOpen`). More are opened where they
   are needed, and closed after.
 - One clock advance: 24 h (`operator.maxAdvance`).
+- The wait of `machine/changes`: 1 min (`nodeapi.MaxWait`), past which it is a 400. Calls that wait take 32 of the connections
+  at most (`net/httpserver`), and one more is a 503.
 - Connections at once: 64. The next waits to be accepted. This limit, that of a head and the deadlines below, but for that of
   a `restore`, are those of libhootl's `net/httpserver`.
 - The head of a request: 64 KiB. Past it, 431.

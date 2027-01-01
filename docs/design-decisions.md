@@ -334,8 +334,8 @@ machine of the kind, and a serial number is one machine's. So what is hashed hol
 out, and a node that is asked for a digest does not look for the numbers of its capture.
 
 **Its contract is generated.** The OpenAPI document is generated from the routes the server runs, and pinned by a
-golden test, so it cannot drift from the code. Bodies are decoded strictly, under a size cap. A 400 and a 409 say why in one
-word of a fixed list, so that a client can tell causes apart, and the word never quotes the request; every other refusal is a
+golden test, so it cannot drift from the code. Bodies are decoded strictly, under a size cap. A 400, a 409 and a 503 say why in
+one word of a fixed list, so that a client can tell causes apart, and the word never quotes the request; every other refusal is a
 status alone, but for those of a question in GraphQL, whose clients read `errors`. See
 [the reference](reference/operator-api.json).
 

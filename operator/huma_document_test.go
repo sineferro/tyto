@@ -99,7 +99,7 @@ func TestDocumentShape(t *testing.T) {
 	if err := json.Unmarshal(document(t, fullBackend(new(int))), &doc); err != nil {
 		t.Fatal(err)
 	}
-	t.Run("every operation needs a token; a 400, a 403 and a 409 give a reason, others no body", func(t *testing.T) {
+	t.Run("every operation needs a token; a 400, a 403, a 409 and a 503 give a reason, others no body", func(t *testing.T) {
 		for path, item := range doc.Paths {
 			for method, op := range item {
 				asks := path == graphqlAt // whose refusals have a form of their own
@@ -108,7 +108,7 @@ func TestDocumentShape(t *testing.T) {
 					t.Errorf("%s %s: security %v, 401 content %v", method, path, op.Security, op.Responses["401"].Content)
 				}
 				for code, r := range op.Responses {
-					reason := code == "400" || code == "403" || code == "409"
+					reason := code == "400" || code == "403" || code == "409" || code == "503"
 					got := r.Content["application/json"].Schema.Ref
 					if asks {
 						if code[0] != '2' && got != "#/components/schemas/Unanswered" {

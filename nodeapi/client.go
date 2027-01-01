@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/sineferro/libhootl/clock"
+	"github.com/sineferro/libhootl/clock/duration"
 	"github.com/sineferro/libhootl/files/bounded"
 
 	"github.com/sineferro/tyto/nodeapi/bodies"
@@ -32,6 +33,7 @@ var (
 	// ErrTooOld is a node whose tyto lacks something that it is needed for. The error that wraps it says what.
 	ErrTooOld     = errors.New("nodeapi: the node's tyto is too old")
 	errOldChanges = fmt.Errorf("%w: it has no seed or no 'more' with the changes of its machine", ErrTooOld)
+	errOldWait    = fmt.Errorf("%w: it does not wait for the changes of its machine", ErrTooOld)
 	// ErrBody is an act whose body or instant has no JSON form. Nothing was sent.
 	ErrBody = errors.New("nodeapi: the act cannot be written as JSON")
 )
@@ -152,7 +154,7 @@ type documentBody struct {
 // Suits is ErrTooOld for a node that lacks one of the calls. It reads the node's document anew, as the next run of a node may be
 // of another tyto.
 func (c *Client) Suits(ctx context.Context, calls ...string) error {
-	return c.within(ctx, func(ctx context.Context) error {
+	return c.within(ctx, defaultLimit, func(ctx context.Context) error {
 		all, err := c.operations(ctx, true)
 		if err != nil {
 			return err
@@ -226,21 +228,47 @@ func valueOf(v bodies.MachineValue) Value {
 
 // Changes is what changed in the machine after the change numbered after.
 func (c *Client) Changes(ctx context.Context, after uint64) (Changes, error) {
+	out, _, err := c.changes(ctx, after, "", 0)
+	return out, err
+}
+
+// ChangesWait is Changes, held by the node for up to wait. Without a deadline of the caller's it has the usual one beyond wait.
+func (c *Client) ChangesWait(ctx context.Context, after uint64, mark string, wait time.Duration) (Changes, error) {
+	out, told, err := c.changes(ctx, after, mark, wait)
+	if err == nil && !told { // it would answer at once for ever
+		return Changes{}, errOldWait
+	}
+	return out, err
+}
+
+// changes says too whether the node tells what went wrong in it, which is one that can wait.
+func (c *Client) changes(ctx context.Context, after uint64, mark string, wait time.Duration) (Changes, bool, error) {
 	var w struct {
 		bodies.MachineChanges
-		More *bool `json:"more"` // nil of an old tyto
+		More        *bool           `json:"more"` // nil of an old tyto
+		RunValidity json.RawMessage `json:"runValidity"`
 	}
-	if err := c.call(ctx, getMachineChanges, "after="+strconv.FormatUint(after, 10), nil, &w); err != nil {
-		return Changes{}, err
+	query := "after=" + strconv.FormatUint(after, 10)
+	if wait != 0 {
+		query += "&wait=" + duration.Of(wait).String()
+		if mark != "" {
+			query += "&mark=" + url.QueryEscape(mark)
+		}
+	}
+	if err := c.within(ctx, max(wait, 0)+defaultLimit, func(ctx context.Context) error {
+		return c.send(ctx, getMachineChanges, query, nil, &w)
+	}); err != nil {
+		return Changes{}, false, err
 	}
 	if w.Seed == "" || w.More == nil { // a new run would go unnoticed, or that there is more to read
-		return Changes{}, errOldChanges
+		return Changes{}, false, errOldChanges
 	}
-	out := Changes{Now: w.Now, Life: w.Life, Seq: w.Seq, Whole: w.Whole, More: *w.More, Seed: w.Seed}
+	out := Changes{Now: w.Now, Life: w.Life, Seq: w.Seq, Whole: w.Whole, More: *w.More, Seed: w.Seed, Mark: w.Mark,
+		Wrong: Status{Validity: w.RunValidity}.Wrong()}
 	for _, v := range w.Changes {
 		out.Changes = append(out.Changes, Change{Seq: v.Seq, At: v.At, Key: v.Key, Value: valueOf(v.MachineValue), Gone: v.Gone})
 	}
-	return out, nil
+	return out, isObject(w.RunValidity), nil
 }
 
 // Alarms are the alarms of the machine, by name.
@@ -265,7 +293,7 @@ func (c *Client) ControllerClocksAsReader(ctx context.Context) ([]ControllerCloc
 		return nil, err
 	}
 	var w []ControllerClock
-	if err := c.within(ctx, func(ctx context.Context) error {
+	if err := c.within(ctx, defaultLimit, func(ctx context.Context) error {
 		return c.askAsReader(ctx, token, getControllerClocks, "", nil, &w)
 	}); err != nil {
 		return nil, err
@@ -306,7 +334,7 @@ func (c *Client) do(ctx context.Context, a Act, answered bool) (answer json.RawM
 	if answered {
 		out = &answer
 	}
-	err = c.within(ctx, func(ctx context.Context) error {
+	err = c.within(ctx, defaultLimit, func(ctx context.Context) error {
 		op, err := c.operation(ctx, a.Name)
 		if err != nil {
 			return err
@@ -321,7 +349,7 @@ func (c *Client) do(ctx context.Context, a Act, answered bool) (answer json.RawM
 
 // Answers says whether an act is answered with more than that it was done.
 func (c *Client) Answers(ctx context.Context, act string) (answers bool, err error) {
-	err = c.within(ctx, func(ctx context.Context) error {
+	err = c.within(ctx, defaultLimit, func(ctx context.Context) error {
 		op, err := c.operation(ctx, act)
 		if err == nil && op.method == http.MethodGet {
 			err = ErrNoAct
@@ -356,7 +384,7 @@ func (c *Client) QuestionAsReader(ctx context.Context, body json.RawMessage) (an
 	if err != nil {
 		return nil, err
 	}
-	err = c.within(ctx, func(ctx context.Context) error {
+	err = c.within(ctx, defaultLimit, func(ctx context.Context) error {
 		op, err := c.operation(ctx, Question)
 		if err != nil {
 			return err
@@ -388,7 +416,7 @@ func (c *Client) askAsReader(ctx context.Context, token string, op operation, qu
 
 func (c *Client) read(ctx context.Context, id string, send func(context.Context, operation, any) error) (
 	answer json.RawMessage, err error) {
-	err = c.within(ctx, func(ctx context.Context) error {
+	err = c.within(ctx, defaultLimit, func(ctx context.Context) error {
 		op, err := c.operation(ctx, id)
 		if err != nil {
 			return err
@@ -460,16 +488,16 @@ func (c *Client) snapshot(ctx context.Context, op operation, query string) (json
 	return out, nil
 }
 
-func isObject(value json.RawMessage) bool { return value[0] == '{' }
+func isObject(value json.RawMessage) bool { return len(value) > 0 && value[0] == '{' }
 
 // Restorable says whether the node would take a snapshot.
 func (c *Client) Restorable(ctx context.Context, snapshot json.RawMessage) error {
-	return c.within(ctx, func(ctx context.Context) error { return c.send(ctx, checkRestore, "", snapshot, nil) })
+	return c.within(ctx, defaultLimit, func(ctx context.Context) error { return c.send(ctx, checkRestore, "", snapshot, nil) })
 }
 
 // Restore makes a snapshot the node's state.
 func (c *Client) Restore(ctx context.Context, snapshot json.RawMessage) error {
-	return c.within(ctx, func(ctx context.Context) error { return c.send(ctx, restoreSnapshot, "", snapshot, nil) })
+	return c.within(ctx, defaultLimit, func(ctx context.Context) error { return c.send(ctx, restoreSnapshot, "", snapshot, nil) })
 }
 
 // bodyOf is an act's body as the API takes it, which is always an object.
@@ -550,14 +578,15 @@ func (c *Client) call(ctx context.Context, op operation, query string, in, out a
 			return ErrBody
 		}
 	}
-	return c.within(ctx, func(ctx context.Context) error { return c.send(ctx, op, query, body, out) })
+	return c.within(ctx, defaultLimit, func(ctx context.Context) error { return c.send(ctx, op, query, body, out) })
 }
 
-// within runs f with a deadline. Only the caller's own context tells a cancelled call from one that ran out of time.
-func (c *Client) within(caller context.Context, f func(context.Context) error) error {
+// within runs f with a deadline, limit from now where the caller has none. Only the caller's own context tells a cancelled call
+// from one that ran out of time.
+func (c *Client) within(caller context.Context, limit time.Duration, f func(context.Context) error) error {
 	ctx := caller
 	if _, ok := caller.Deadline(); !ok {
-		limited, cancel := clock.WithTimeout(caller, c.clock, defaultLimit)
+		limited, cancel := clock.WithTimeout(caller, c.clock, limit)
 		defer cancel()
 		ctx = limited
 	}

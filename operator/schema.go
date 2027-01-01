@@ -50,6 +50,7 @@ var names = map[reflect.Type]string{
 	reflect.TypeFor[limitNamed]():                 "ClearLimits",
 	reflect.TypeFor[Divergence]():                 "Divergence",
 	reflect.TypeFor[Failure]():                    "Failure",
+	reflect.TypeFor[bodies.Wrong]():               "Wrong",
 	reflect.TypeFor[controller.LogEntry]():        "Request",
 	reflect.TypeFor[controller.IPMIRequest]():     "IPMIRequest",
 	reflect.TypeFor[controller.IPMILogEntry]():    "IPMILogEntry",

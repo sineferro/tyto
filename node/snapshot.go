@@ -134,6 +134,7 @@ func (n *Node) restore(b []byte) error {
 		return err
 	}
 	open(false)
+	n.news.ring()
 	crashPoint(n.index, "reopened")
 	for _, s := range l.surfaces() {
 		n.suit(s)

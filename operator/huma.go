@@ -20,6 +20,8 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
+	"github.com/sineferro/libhootl/api/eventlog"
+	htime "github.com/sineferro/libhootl/clock/duration"
 
 	"github.com/sineferro/tyto/nodeapi"
 	"github.com/sineferro/tyto/nodeapi/bodies"
@@ -91,6 +93,8 @@ func reasoning(err error) refusal {
 		return refuse(http.StatusNotFound, "")
 	case errors.Is(err, ErrConflict):
 		return refuse(http.StatusConflict, reasonOf(err, "conflict"))
+	case errors.Is(err, eventlog.ErrBusy):
+		return refuse(http.StatusServiceUnavailable, "busy")
 	case errors.Is(err, ErrUnavailable):
 		return refuse(http.StatusInternalServerError, "")
 	case errors.Is(err, ErrBody):
@@ -250,6 +254,8 @@ func newAPI(register []func(huma.API)) *api {
 	schemas := huma.NewMapRegistry("#/components/schemas/", namer)
 	schemas.RegisterTypeAlias(reflect.TypeFor[bodies.ScheduleEntry](), reflect.TypeFor[scheduleEntry]())
 	schemas.RegisterTypeAlias(reflect.TypeFor[bodies.AlarmSet](), reflect.TypeFor[alarmSet]())
+	schemas.RegisterTypeAlias(reflect.TypeFor[bodies.Failure](), reflect.TypeFor[Failure]())
+	schemas.RegisterTypeAlias(reflect.TypeFor[htime.Duration](), reflect.TypeFor[string]()) // as it is written
 	cfg := huma.Config{
 		OpenAPI: &huma.OpenAPI{
 			OpenAPI: "3.1.0",

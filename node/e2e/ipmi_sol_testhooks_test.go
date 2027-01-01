@@ -313,8 +313,28 @@ func serialLives(t *testing.T) {
 	terminalOf(t, r)
 }
 
+// armClock is a driven clock that says when a timer of one length is armed on it.
+type armClock struct {
+	*clock.Driven
+	of  time.Duration
+	set chan struct{}
+}
+
+func (a armClock) AfterFunc(d time.Duration, f func()) clock.Timer {
+	t := a.Driven.AfterFunc(d, f)
+	if d == a.of {
+		a.set <- struct{}{}
+	}
+	return t
+}
+
 func serialBounded(t *testing.T) {
-	r := modelServed(t, levelRig(t, "surface", serialOf("")...))
+	const waitFor = 59 * time.Second // of no other timer
+	cfg := levelRig(t, "surface", serialOf("")...)
+	clk := armClock{clock.NewDriven(epoch), waitFor, make(chan struct{}, 1)}
+	n := servingOn(t, cfg, clk)
+	r := &replay{Replay: nodetest.ReplayAt(t, n.RedfishAddr().String()), n: n, clk: clk.Driven, store: cfg.Capture,
+		start: cfg.Rig}
 	c := terminalOf(t, r)
 	const line, kept = 4000, 64 << 10
 	var (
@@ -335,6 +355,20 @@ func serialBounded(t *testing.T) {
 	acks := func() {
 		testkit.Must(t, c.p.Send(c.Ctx, rmcp.SOL{Acked: m.Sequence, Accepted: uint8(len(m.Data))}))
 	}
+	// What the host writes changes nothing in the machine: the loss alone ends the wait.
+	markOf := func(body string) string {
+		var c struct{ Mark string }
+		testkit.Must(t, json.Unmarshal([]byte(body), &c))
+		return c.Mark
+	}
+	unlost := markOf(adminWant(t, r.n, 200, "GET", "/admin/v1/machine/changes", ""))
+	waited := make(chan string, 1)
+	path := fmt.Sprintf("/admin/v1/machine/changes?wait=59s&after=%d", r.n.Machine().View().Seq())
+	go func() {
+		_, body := adminSend(t, r.n, "GET", path, "")
+		waited <- body
+	}()
+	<-clk.set
 	c.waits(func() {
 		for i := range 2 * kept / line {
 			text := strings.Repeat(string(rune('a'+i%26)), line)
@@ -355,6 +389,9 @@ func serialBounded(t *testing.T) {
 	}
 	if lost := r.n.Validity().SOLLost; lost != uint64(wrote.Len()-got.Len()) {
 		t.Errorf("the status tells of %d characters lost, want %d", lost, wrote.Len()-got.Len())
+	}
+	if body := <-waited; !strings.Contains(body, `"solCharactersLost":`) || markOf(body) == unlost {
+		t.Errorf("the wait is answered %s, want what was lost", body)
 	}
 
 	const room = 4 << 10

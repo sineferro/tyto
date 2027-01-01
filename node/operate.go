@@ -362,6 +362,7 @@ func (n *Node) backend() operator.Backend {
 	if n.modelNow() != nil { // the watch may move the level as the API is made
 		b.Attestation = attests{n}
 		b.Power, b.Machine, b.Changes, b.Clocks = n.computerPower, n.machineState, n.machineChanges, n.controllerClocks
+		b.Stirs, b.Real = n.stirs, n.base
 		b.Numbers, b.Renumber = n.numbers, n.renumber
 		b.Structure, b.Presentation = n.machineStructure, n.machinePresentation
 		if n.cfg.GraphQL {
@@ -413,7 +414,7 @@ func (n *Node) handler() http.Handler {
 func (n *Node) scheduling() scheduling {
 	return scheduling{index: n.index, clk: n.clk, make: n.make, log: n.log,
 		instant: n.nextUpdate, follow: n.followUpdates,
-		crashed: func() { n.crashNow("schedule") },
+		crashed: func() { n.crashNow("schedule") }, failure: n.news.ring,
 		refuses: func(act string) error {
 			if act == "clock-scale" {
 				return n.hostTime()

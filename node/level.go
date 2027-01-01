@@ -160,6 +160,7 @@ func (n *Node) enter(to *next, stated bool, saved []byte) error {
 		return err
 	}
 	open(true)
+	n.news.ring() // of a new life, or of a restore that moved the node to its level, now whole
 	crashPoint(n.index, "left")
 	old.end()
 	if served {

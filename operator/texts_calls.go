@@ -99,11 +99,20 @@ var callTexts = map[string]callText{
 		text: "Gives the changes of the machine's state after one that the caller has seen, oldest first and at " +
 			"most 4096. An answer never ends inside an instant: of what changed at one `at` it has all that " +
 			"has changed so far, or nothing. `more` says whether to ask again at once. The machine keeps a number " +
-			"of changes only. `whole` is false when the caller has to read `machine` again instead.",
+			"of changes only. `whole` is false when the caller has to read `machine` again instead. With `wait`, a " +
+			"call that would have no change and `whole` true is held until there is a change, until `runValidity` is " +
+			"another, until a restore is done or a new life of the machine begins, until the node stops, or until " +
+			"the time is over. The wait is in real time, whatever the node's clock does. What came to `runValidity` " +
+			"between two calls ends the next wait at once where the call gives the `mark` of the answer before.",
 		params: map[string]string{"after": "The number of the last change that the caller has, which is the `seq` of " +
-			"the answer before or of `machine`. 0 or none asks from the first."},
-		refuses: []string{"bad-body"},
-		means:   map[string]string{"bad-body": "The number is not one of 0 or more."},
+			"the answer before or of `machine`. 0 or none asks from the first.",
+			"wait": "How long to hold the answer where there is nothing to tell, as `10s`: `1m` at most. None or 0 " +
+				"answers at once.",
+			"mark": "The `mark` of the answer before. A call that waits is answered at once where the node's is another. " +
+				"None compares nothing."},
+		refuses: []string{"bad-body", "busy"},
+		means: map[string]string{"bad-body": "The number is not one of 0 or more, or `wait` is not a time from 0 to " +
+			"1m."},
 	},
 	"machine-structure": {
 		group: groupMachine, summary: "Read what the machine is made of",
@@ -712,6 +721,7 @@ var callTexts = map[string]callText{
 
 // reasonTexts say what each reason means, where a call's own texts do not.
 var reasonTexts = map[string]reasonText{
+	"busy":     {503, "Too many calls wait already. Ask without `wait`, or later."},
 	"bad-body": {400, "The body is not of this call's form, or a value in it is out of its range."},
 	"bad-request": {400, "The call is refused for a cause that has no word of its own, such as a value that is " +
 		"out of its range."},
