@@ -141,14 +141,22 @@ func (mo *Model) bound(r platform.StoredRecord) (s controller.Sensor, key string
 		if !mo.Machine.MayHold(k) { // and not what it holds now, which a node that starts again after a crash may find gone
 			return s, "source", errNoSource
 		}
-		if mo.fixed(k) {
+		if fixed(&mo.pl.Hardware, k) {
 			return s, "source", errFixed
 		}
 		s.Key, known = k, statekey.States(k)
-		if rule, ok := mo.pl.Hardware.LimitsOf(k.Name()); ok && k.Class() == statekey.QuantityKey &&
-			s.Full != nil && s.Full.HasThresholds() {
+		if k.Class() == statekey.QuantityKey && s.Full != nil && s.Full.HasThresholds() {
+			rule, _ := mo.pl.Hardware.LimitsOf(k.Name())
 			for _, l := range rule.Stated() {
 				s.Limits[platform.ThresholdBit(l.Limit)] = statekey.Limit(k.Name(), l.Limit)
+			}
+			if l, ok := mo.recorded[k.Name()]; ok && sameRecord(l.record, s.Full) {
+				s.Recorded = true
+				for _, word := range statekey.Limits {
+					if bit := platform.ThresholdBit(word); s.Full.Compared()>>bit&1 != 0 {
+						s.Limits[bit] = statekey.Limit(k.Name(), word)
+					}
+				}
 			}
 		}
 	}
@@ -161,11 +169,11 @@ func (mo *Model) bound(r platform.StoredRecord) (s controller.Sensor, key string
 }
 
 // fixed says whether k is the quantity of a signal fixed in exponent form.
-func (mo *Model) fixed(k statekey.Key) bool {
+func fixed(hw *platform.Hardware, k statekey.Key) bool {
 	if k.Class() != statekey.QuantityKey {
 		return false
 	}
-	_, ok := signal.Fixed(mo.pl.Hardware.Signals[k.Name()].From)
+	_, ok := signal.Fixed(hw.Signals[k.Name()].From)
 	return ok
 }
 

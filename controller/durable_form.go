@@ -31,7 +31,7 @@ import (
 //	 "ipmiSuites": {"ids", "levels"},
 //	 "ipmiBoot": {"aside": {"of", "enabled", "target", "mode", "next"}, "count": {"until", "off", "resets"},
 //	              "clearCMOS": <bool>, "verbosity", "inProgress": <bool>, "clearing", "acknowledged", "invalid"},
-//	 "ipmiSensors": [{"lun", "number", "status"}], "clockAhead": <int>, "dated": [{"key", "at", "shown"}]}
+//	 "clockAhead": <int>, "dated": [{"key", "at", "shown"}]}
 //
 // with each account {"id", "userName", "roleId", "configured", "enabled", "digest", "failures", "failed", "lockedUntil"}, its
 // digest in hex, and from a controller that gives IPMI ids "ipmi": {"user", "hadKey", "size", "access", "level", "noSOL"}
@@ -39,7 +39,7 @@ import (
 // "logs" only where the controller grows one, "served" only where it presents a certificate of its own, "ipmiUsers" only
 // where IPMI's users are a table of their own, at a level of the node that serves no IPMI too, "level" only for one of
 // them that has one and no role, "ipmiChannel", "ipmiSOL", "ipmiSuites", both its members in hex, "size", "access" and
-// "noSOL" only where they were set over IPMI, "ipmiSensors" only where a sensor is past a threshold, and "ipmiBoot" and
+// "noSOL" only where they were set over IPMI, "ipmiBoot" and
 // each of its members only where the controller holds a boot store beside the machine's, "of" the surface "ipmi" or
 // "redfish", or has boot flags that IPMI set, "until" where it counts down to their end, "clearCMOS" and "verbosity"
 // where they ask for that, and the rest where a Set of another boot option left it so. "clockAhead", in nanoseconds, is
@@ -62,7 +62,6 @@ type durableForm struct {
 	IPMISOL     *solForm       `json:"ipmiSOL,omitempty"`
 	IPMISuites  *suitesForm    `json:"ipmiSuites,omitempty"`
 	IPMIBoot    *bootForm      `json:"ipmiBoot,omitempty"`
-	IPMISensors []sensorForm   `json:"ipmiSensors,omitempty"`
 	ClockAhead  int64          `json:"clockAhead,omitzero"`
 	Dated       []datingForm   `json:"dated,omitempty"`
 }
@@ -118,12 +117,6 @@ type solForm struct {
 type channelForm struct {
 	Mode  uint8 `json:"mode"`
 	Limit uint8 `json:"limit"`
-}
-
-type sensorForm struct {
-	LUN    uint8 `json:"lun"`
-	Number uint8 `json:"number"`
-	Status uint8 `json:"status"`
 }
 
 type logForm struct {
@@ -244,9 +237,6 @@ func (d Durable) Encode() ([]byte, error) {
 				f.IPMIBoot.Aside.Of = ofIPMI
 			}
 		}
-	}
-	for _, s := range d.Sensors {
-		f.IPMISensors = append(f.IPMISensors, sensorForm{s.ID.LUN, s.ID.Number, s.Status})
 	}
 	for _, k := range d.Store {
 		f.Store = append(f.Store, keptForm{Path: k.Path, Pointer: k.Pointer, Value: jsontext.Value(k.Value)})
@@ -416,15 +406,6 @@ func ReadDurable(w *jsonwalk.Walk, store, reports, logs int) (Durable, error) {
 			return w.Object(map[string]func() error{"ids": octets(&d.Suites.Suites), "levels": octets(&d.Suites.Levels)})
 		},
 		"ipmiBoot": func() (err error) { d.Boot, err = readBoot(w); return err },
-		"ipmiSensors": func() error {
-			return w.Elements(platform.MaxSDRs, func() error {
-				var s SensorStatus
-				err := w.Object(map[string]func() error{"lun": octetTo(w, &s.ID.LUN), "number": octetTo(w, &s.ID.Number),
-					"status": octetTo(w, &s.Status)})
-				d.Sensors = append(d.Sensors, s)
-				return err
-			})
-		},
 	})
 	return d, err
 }

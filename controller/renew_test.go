@@ -46,7 +46,7 @@ var fieldsOf = []struct {
 	{sender{}, "captured gone subs streams", "svc clk guard shell listed renewed client ctx nextSub nextID"},
 	{update.Runner{}, "flying flights claimed claimedIn tasks asked waits stops", "c cfg crashed mu epoch nextStop"},
 	{Durable{}, "Store Reports Lockdown Accounts NextAccount Moved Logs ClockAhead Dated Served IPMIUsers Channel SOL Suites " +
-		"Boot Sensors", "Saved"},
+		"Boot", "Saved"},
 }
 
 // A field that is added to what a controller holds has its place in fieldsOf, and in what the test below fills.
@@ -121,8 +121,6 @@ func use(t *testing.T, s *Sim, m *machinetest.Machine, clk *clock.Driven) {
 	s.clock.now.Store(&reading{ahead: time.Hour, dated: []Dating{{Key: "k", At: clk.Now(), Shown: clk.Now()}}})
 	s.ipmi.channel.change(0, func(_, kept *ipmitable.ChannelAccess) bool { kept.Mode = ipmitable.ModeDisabled; return true })
 	s.ipmi.serial.set = true
-	one := converted{Sensor: Sensor{IDs: []ipmi.SensorID{{Number: 1}}}}
-	s.ipmi.sensors = &sensors{m: m, list: []sensor{{converted: one, status: 1}}}
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
 	s.locked = true

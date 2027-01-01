@@ -58,8 +58,6 @@ type Durable struct {
 	Suites *SuiteLevels
 	// Boot is what the controller alone holds of the boot override, nil for nothing.
 	Boot *BootKept
-	// Sensors are the sensors of IPMI that are past a threshold, which Save leaves out.
-	Sensors []SensorStatus
 }
 
 // IPMIUsers are the users of IPMI as Accounts and NextAccount are the accounts.
@@ -122,9 +120,6 @@ func (s *Sim) save(whole bool) Durable {
 	d.ClockAhead, d.Dated = s.clock.kept(s.m.View(), s.datedKeys())
 	d.Channel = s.ipmi.channel.held()
 	d.SOL = s.ipmi.serial.held()
-	if whole {
-		d.Sensors = s.ipmi.sensors.held()
-	}
 	// The accounts are read first: a request holds the table while it lists an unmodelled write, which takes wmu.
 	if s.table != nil {
 		d.Accounts, d.NextAccount = s.table.saved()
@@ -205,7 +200,6 @@ func (s *Sim) Fit(d Durable) Durable {
 	}
 	keys := s.datedKeys()
 	d.Dated = slices.DeleteFunc(slices.Clone(d.Dated), func(x Dating) bool { return !slices.Contains(keys, x.Key) })
-	d.Sensors = nil
 	if s.ipmi.serial == nil {
 		d.SOL = nil
 	}
@@ -234,7 +228,6 @@ type Prepared struct {
 	suites   *SuiteLevels
 	boot     *BootKept
 	left     time.Duration // of the countdown of boot
-	sensors  []SensorStatus
 }
 
 // Prepare checks d as Restore does, changing nothing: a restored controller is ready, so a state refused here
@@ -274,7 +267,7 @@ func (s *Sim) Prepare(d Durable) (Prepared, error) {
 		}
 	}
 	if err := cmp.Or(s.reports.prepare(d.Reports), s.apart.check(d.Moved), s.book.check(d.Logs), s.ipmi.channel.check(d.Channel),
-		s.ipmi.serial.check(d.SOL), s.ipmi.sensors.check(d.Sensors)); err != nil {
+		s.ipmi.serial.check(d.SOL)); err != nil {
 		return Prepared{}, err
 	}
 	if d.ClockAhead != 0 && s.book.sel() == nil || !s.datable(d.Dated) || !s.ipmi.takesLevels(d.Suites) ||
@@ -289,7 +282,7 @@ func (s *Sim) Prepare(d Durable) (Prepared, error) {
 		nextUser: nextUser, lockdown: d.Lockdown, moved: slices.Clone(d.Moved), logs: slices.Clone(d.Logs),
 		clock:  reading{ahead: d.ClockAhead, dated: slices.Clone(d.Dated)},
 		served: served, channel: d.Channel, sol: d.SOL, suites: d.Suites,
-		boot: d.Boot, left: left, sensors: d.Sensors}, nil
+		boot: d.Boot, left: left}, nil
 }
 
 // Restoring readies the controller for the machine's state to be replaced: its updates and Tasks end, so that none of them
@@ -334,7 +327,7 @@ func (s *Sim) commit(p Prepared) {
 	s.book.commit(p.logs)
 	s.ipmi.channel.restore(p.channel)
 	s.ipmi.serial.restore(p.sol)
-	s.ipmi.sensors.set(p.sensors, time.Time{})
+	s.ipmi.sensors.forget()
 	if p.accounts != nil {
 		s.table.restore(p.accounts, p.next)
 	}

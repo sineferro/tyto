@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
@@ -29,14 +28,11 @@ func listedOf(mo *model, in machine.Compared) []listed {
 	for _, a := range in.Alarms() {
 		out = append(out, listed{operator.AlarmOf(a), &a})
 	}
-	hw := &mo.pl.Hardware
-	for signal, rule := range hw.Limited() {
-		for _, l := range hw.Limits[rule].Stated() {
-			name := signal + "." + l.Limit
-			is, changed := thresholdOf(in, signal, l.Limit, hw.Limits[rule].Hysteresis.Text)
-			out = append(out, listed{is: bodies.Alarm{Name: name, Of: bodies.AlarmOfSensor, Limit: &is, Changed: changed,
-				AlarmRule: bodies.AlarmRule{When: bodies.AlarmCause{Past: name}, Enabled: new(true)}}})
-		}
+	for _, l := range mo.m.Limits() {
+		name := l.Signal + "." + l.Limit
+		is, changed := thresholdOf(in, l.Signal, l.Limit, l.Hysteresis)
+		out = append(out, listed{is: bodies.Alarm{Name: name, Of: bodies.AlarmOfSensor, Limit: &is, Changed: changed,
+			AlarmRule: bodies.AlarmRule{When: bodies.AlarmCause{Past: name}, Enabled: new(true)}}})
 	}
 	slices.SortFunc(out, func(a, b listed) int { return strings.Compare(a.is.Name, b.is.Name) })
 	return out
@@ -172,8 +168,9 @@ func (n *Node) namesLimit(a machine.Act) bool {
 	if at < 0 {
 		return false
 	}
-	rule, limited := n.model.pl.Hardware.LimitsOf(name[:at])
-	return limited && slices.ContainsFunc(rule.Stated(), func(l platform.StatedLimit) bool { return l.Limit == name[at+1:] })
+	return slices.ContainsFunc(n.model.m.Limits(), func(l machine.Limit) bool {
+		return l.Signal == name[:at] && l.Limit == name[at+1:]
+	})
 }
 
 // actOnAlarms sets an alarm, takes one back, or turns one or all on or off, or changes a limit.

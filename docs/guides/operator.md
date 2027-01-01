@@ -1117,7 +1117,8 @@ in two decimals. Scheduled, the act changes the value at an instant to come.
 ### Change a limit
 
 A [limit][roost: roost.md#limits] has two numbers, which are one until somebody changes it: the metal's, which the hardware file or the
-capture has, and the controller's threshold. `limits-set` changes the threshold. These ran at
+capture has, and the controller's threshold. A signal with none there whose IPMI record compares it with thresholds has those as its
+limits, and the record's numbers are the metal's. `limits-set` changes the threshold. These ran at
 `tyto serve --roost testing/roost --platform limits`:
 
 ```
@@ -1177,8 +1178,9 @@ $ curl -s -H "$AUTH" $O/alarms/gpu1.temp0.upper-critical
 
 It is always on, also with `--alarms=off`: the sensor shows by it that it is past a threshold, in its health and over IPMI. `alarms` in
 the hardware file are what is told beyond that, by the health of a part, by logs and by properties. A sensor with no limit shows
-no health of its own. `alarms-set`, `alarms-clear` and `alarms-enable` refuse a limit, whose number [other acts change](#change-a-limit),
-and `{"all": true}` leaves it as it is.
+no health of its own, and neither does one whose limits are a record's: they show over IPMI and in this list.
+`alarms-set`, `alarms-clear` and `alarms-enable` refuse a limit, whose number [other acts change](#change-a-limit), and
+`{"all": true}` leaves it as it is.
 
 `alarms-set` takes the same form as the other alarms, which is that of the [hardware file][roost: roost.md#alarms]. This one makes a GPU `Warning` once
 it has been too hot for 30 seconds, in place of the platform's own:

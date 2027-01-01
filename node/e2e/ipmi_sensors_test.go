@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strconv"
 	"testing"
-	"time"
 
 	"github.com/sineferro/libhootl/net/rmcp/rmcptest"
 	"github.com/sineferro/roost/testing/machines"
@@ -316,8 +315,8 @@ func TestIPMIStatusUnwatched(t *testing.T) {
 	}
 }
 
-// What the status remembers is gone with a reading that is not valid, and with a reset of the controller. It holds
-// over a snapshot's restore and a move to another level, and a controller that boots remembers nothing.
+// What is past a limit is gone with a reading that is not valid. It holds over a reset of the controller and its boot, a
+// snapshot's restore and a move to another level.
 func TestIPMIStatusForgets(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
@@ -337,7 +336,7 @@ func TestIPMIStatusForgets(t *testing.T) {
 		"a reset": {func(t *testing.T, r *replay) {
 			adminWant(t, r.n, 204, "POST", "/admin/v1/controller/reset", `{"controller":"bmc"}`)
 			bmcBooted(t, r)
-		}, inRange},
+		}, upperNonCritical},
 		"a boot past the threshold": {func(t *testing.T, r *replay) {
 			adminWant(t, r.n, 204, "POST", "/admin/v1/controller/reset", `{"controller":"bmc"}`)
 			advancedBy(t, r.n, "1s")
@@ -345,14 +344,14 @@ func TestIPMIStatusForgets(t *testing.T) {
 			advancedBy(t, r.n, "1s")
 			signalHeld(t, r, "card1.temp0", "44")
 			bmcBooted(t, r)
-		}, inRange},
+		}, upperNonCritical},
 		"a move to another level in a boot past the threshold": {func(t *testing.T, r *replay) {
 			adminWant(t, r.n, 204, "POST", "/admin/v1/controller/reset", `{"controller":"bmc"}`)
 			adminWant(t, r.n, 204, "POST", "/admin/v1/level", `{"bundle":"b2"}`)
 			signalHeld(t, r, "card1.temp0", "46")
 			signalHeld(t, r, "card1.temp0", "44")
 			bmcBooted(t, r)
-		}, inRange},
+		}, upperNonCritical},
 		"a restore": {func(t *testing.T, r *replay) {
 			snap := snapshotOf(t, r.n)
 			signalHeld(t, r, "card1.temp0", "40")
@@ -426,30 +425,8 @@ func TestIPMIStateSensors(t *testing.T) {
 var fixedRate = machines.Replace("platforms/counted/hardware.yaml", "signals:\n",
 	"signals:\n  chassis.rate0: {from: \" 1.5e-254\"}\n")
 
-// The first second that the controller has booted by is judged with nothing of the boot: the signal was past the threshold up to
-// then, and is now within a hysteresis wide enough to hold it there.
-func TestIPMIStatusBooted(t *testing.T) {
-	t.Parallel()
-	r := modelServed(t, levelRig(t, "counted", machines.Replace(countedSet, "positiveHysteresis: 4", "positiveHysteresis: 20")))
-	boot := r.bootTime(t)
-	adminWant(t, r.n, 204, "POST", "/admin/v1/controller/reset", `{"controller":"bmc"}`)
-	signalHeld(t, r, "card1.temp0", "46")
-	advanced(t, r.n, boot-time.Second)
-	operated(t, r.n, "release", `{"signal":"card1.temp0"}`)
-	advancedBy(t, r.n, "1s")
-	l := lanOf(t, r)
-	s := l.In(replayAccount)
-	if raw := l.reading(s, cardTemp)[0]; raw < 70 || raw >= 90 {
-		t.Fatalf("released, the sensor reads %d, want it below the threshold within the hysteresis", raw)
-	}
-	l.wantStatus("booted", s, cardTemp, inRange)
-	signalHeld(t, r, "card1.temp0", "45")
-	signalHeld(t, r, "card1.temp0", "36")
-	l.wantStatus("past the threshold since", s, cardTemp, upperNonCritical)
-}
-
-// A move to another level carries the status to the same sensor alone: one that reads another thing, by other factors or
-// against other thresholds, is judged afresh.
+// A move to another level carries what is past a limit of a signal, whichever record has the limit there. One with another
+// number for it, or on another signal, is judged afresh.
 func TestIPMIStatusOfAnother(t *testing.T) {
 	t.Parallel()
 	const l2 = "platforms/counted/controllers/bmc/L2.yaml"
@@ -461,15 +438,19 @@ func TestIPMIStatusOfAnother(t *testing.T) {
 		"the same sensor, of another name": {"idString: Card Temp", "idString: Card", upperNonCritical, ""},
 		"a sensor of another source": {`reading: {source: "q:card1.temp0"}`, `reading: {source: "q:chassis.inlet0"}`,
 			inRange, ""},
-		"one of other factors":     {"m: 5, resultExponent: -1", "m: 50, resultExponent: -2", inRange, ""},
-		"one of other thresholds":  {"upperCritical: 100", "upperCritical: 101", inRange, ""},
+		"one of other factors":     {"m: 5, resultExponent: -1", "m: 50, resultExponent: -2", upperNonCritical, ""},
+		"one of other thresholds":  {"upperNonCritical: 90", "upperNonCritical: 89", inRange, ""},
 		"one of another raw value": {"value: 90", "value: 88", inRange, `reading: {value: 90}`},
 		"one of another number":    {"number: 0x30", "number: 0x2f", 0, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			const source = `reading: {source: "q:card1.temp0"}`
-			changes := append(countedApart(), machines.Replace(l2, c.was, c.now))
+			changes := countedApart()
+			if name == "a sensor of another source" { // which takes the signal that the inlet's record has
+				changes = append(changes, machines.Replace(l2, `reading: {source: "q:chassis.inlet0"}`, `reading: {value: 0}`))
+			}
+			changes = append(changes, machines.Replace(l2, c.was, c.now))
 			if c.both != "" {
 				changes = append([]machines.Change{machines.Replace(countedSet, source, c.both)}, changes...)
 			}
@@ -482,7 +463,7 @@ func TestIPMIStatusOfAnother(t *testing.T) {
 			s := l.In(replayAccount)
 			if c.want == 0 {
 				l.Answers("the sensor of the level before", s, 0xcb, sensorFn, getReading, cardTemp)
-				l.wantStatus(name, s, 0x2f, inRange)
+				l.wantStatus(name, s, 0x2f, upperNonCritical)
 				return
 			}
 			l.wantStatus(name, s, cardTemp, c.want)

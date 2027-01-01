@@ -206,8 +206,11 @@ state: {
  "q:card1.retrains0": {"text":"55000","validity":"valid"}
  "q:card1.serial": {"text":"SYN-CRD-0001","validity":"valid"}
  "q:card1.temp0": {"text":"40.0","validity":"valid"}
+ "q:card1.temp0.upper-caution": {"text":"45","validity":"valid"}
+ "q:card1.temp0.upper-critical": {"text":"50","validity":"valid"}
  "q:chassis.energy0": {"text":"64000000000","validity":"valid"}
  "q:chassis.inlet0": {"text":"24.0","validity":"valid"}
+ "q:chassis.inlet0.lower-caution": {"text":"-7.9","validity":"valid"}
  "q:chassis.serial": {"text":"SYN-CHS-0001","validity":"valid"}
  "q:chassis.uptime0": {"text":"73000","validity":"valid"}
 }

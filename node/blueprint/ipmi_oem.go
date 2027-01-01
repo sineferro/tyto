@@ -92,7 +92,7 @@ func (mo *Model) oemField(a profile.OEMField, revision profile.Revision) (f cont
 		if !mo.Machine.MayHold(f.Key) {
 			return f, "source", errNoSource
 		}
-		if f.Form.Integer != nil && mo.fixed(f.Key) {
+		if f.Form.Integer != nil && fixed(&mo.pl.Hardware, f.Key) {
 			return f, "source", errFixed
 		}
 		known = statekey.States(f.Key)

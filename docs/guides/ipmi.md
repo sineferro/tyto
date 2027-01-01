@@ -743,7 +743,7 @@ suite at level 0 has no login, and one whose family gives it no limit is held to
 | Get SDR | a record or a part of it, and the id of the next. A part that does not start at the first byte needs the reservation that holds, C5h else; more than a message has room for is refused with CAh |
 | Get Sensor Reading | the raw value, and the thresholds it is past or the states asserted |
 | Get Sensor Thresholds, Get Sensor Hysteresis | what the sensor's record says of them, until one is changed: then the byte that is nearest to each number of the machine |
-| Set Sensor Thresholds, Set Sensor Hysteresis | changes those of a sensor whose signal has [limits](operator.md#change-a-limit), where the record's `thresholdAccess` or `hysteresisSupport` is 2. The upper byte of its `readingMask` says which thresholds, and CCh refuses the others, those that would be out of order, and a hysteresis so wide that no reading would be back. Needs the operator level |
+| Set Sensor Thresholds, Set Sensor Hysteresis | changes those of a sensor of a signal, where the record's `thresholdAccess` or `hysteresisSupport` is 2. The upper byte of its `readingMask` says which thresholds, and CCh refuses the others, those that would be out of order, and a hysteresis so wide that no reading would be back. Needs the operator level |
 | Get Sensor Reading Factors | what the sensor's record says of them |
 
 The records are those of the set's [`sdr`][roost: roost.md#sensor-data-records]. Nothing over IPMI changes a
@@ -768,12 +768,26 @@ A threshold that was reached stays so until the reading is back past it by more 
 threshold between two of these and came back is not seen, as it is in no Redfish reading either. A sensor of a part that
 is absent or has no power has no valid reading, and answers in the family's form.
 
-A sensor of a signal that has [limits][roost: roost.md#limits] compares nothing itself: its thresholds and its hysteresis are those of
-the limits, and its status tells which of them the machine is past. Between two raw values the two can seem to differ: a reading
-just below a limit may round to the raw value of the threshold, and is not past it.
+The thresholds and the hysteresis of a sensor of a signal are those of the signal's [limits](operator.md#change-a-limit), and
+its status tells which of them the machine is past. Those are the [limits][roost: roost.md#limits] of the hardware file,
+and for a signal that has none there, the thresholds that its record compares the reading with, by its `assertionMask` and
+`deassertionMask`, at the controller's level:
 
-A restart of the controller, a crash and a restore end every reservation. The first two have the thresholds judged
-afresh; a snapshot holds which of them were reached, and a restore puts that back.
+- **Hardware limits** are judged by their numbers. Between two raw values the two can seem to differ: a reading just below a
+  limit may round to the raw value of the threshold, and is not past it.
+- **A record's limits** are judged by its raw values: a reading that rounds to the raw value of a threshold has reached it, the
+  upper thresholds go by the positive hysteresis and the lower ones by the negative one, and where the raw values fall as the
+  reading rises, an upper threshold is passed by a falling reading. The first such record of a signal, in the order of the
+  records, gives the limits. Another that compares the signal alike has them too.
+
+Every other sensor with thresholds compares them itself, by its record alone, and nothing sets them: CCh refuses, and no
+limit of the list is theirs. These are a sensor of a constant value, one of a signal that another record compares
+otherwise, and one whose record can give no limits: a threshold of it is no number of up to 9 digits, or a signal of the
+hardware file has the name that a limit or hysteresis of its source would have. What such a sensor was past, which its
+hysteresis goes by, is forgotten at a restart of the controller, a crash, a restore and a move to another level.
+
+A restart of the controller, a crash and a restore end every reservation. What is past a limit is the machine's: it holds
+over the first two, and a snapshot and its restore keep it.
 
 ### FRU devices
 
