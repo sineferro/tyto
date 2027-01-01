@@ -12,7 +12,7 @@ import (
 	"github.com/sineferro/roost/platform/signal"
 	"github.com/sineferro/roost/platform/statekey"
 	"github.com/sineferro/tyto/machine"
-	"github.com/sineferro/tyto/machine/heat"
+	"github.com/sineferro/updraft/device"
 )
 
 // wattsApart is what a part's captured watts may be off from what its load gives, as a part of the most that it draws.
@@ -24,7 +24,7 @@ func (mo *Model) loadless() []Remark {
 	if mo.pl.Physics == nil {
 		return nil
 	}
-	dev, err := heat.New(mo.pl.Physics)
+	dev, err := device.New(mo.pl.Physics)
 	if err != nil {
 		return nil // the machine has been refused for it
 	}

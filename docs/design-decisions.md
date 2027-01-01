@@ -130,9 +130,10 @@ hardware file.
 
 **The metal goes on by itself.** Where a platform has physics, the machine steps them once at each tick, before it samples its
 signals, and what the model says goes through the same sampler as any other reading, so holds, freezes, offsets, limits, logs and
-healths need to know nothing of it. The equations are updraft's and the numbers the platform's; the machine has the names and the
-time. A step goes by what the last second left, so nothing is solved in a circle. There is no coarser step for a clock that is moved
-far: it would come to other numbers than waiting does, and it is not needed ([bounds.md](bounds.md#the-operator-api)).
+healths need to know nothing of it. The equations are updraft's, put to the file's signals by its package `device`, and the
+numbers the platform's; the machine has the time and what has power. A step goes by what the last second left, so nothing is
+solved in a circle. There is no coarser step for a clock that is moved far: it would come to other numbers than waiting does, and
+it is not needed ([bounds.md](bounds.md#the-operator-api)).
 
 **A capture stands until something changes.** A model at rest never reads quite what was captured. Were it to speak at once, a node
 would contradict its own capture before anyone had touched it; were it to be bent to the capture, its later answers would be wrong. So
