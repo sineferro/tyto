@@ -1,0 +1,14 @@
+# Trays on a manifold that is fed from outside of the rack. Every value is invented.
+apiVersion: roost/v1
+kind: Rack
+from: invented
+size: [600, 2300, 1200]
+units: 48
+foot: 90
+inset: 100
+physics: {from: invented, leak: 0.9, gap: 0.15, hotShare: 0.1}
+slots:
+  "tray-{1..4}": {platform: liquid-tray, unit: 8}
+  leaf: {platform: sealed-leaf, unit: 40, faces: rear}
+manifolds:
+  main: {serves: ["tray-{1..4}"], drop: {flow: 24, drop: 15}}

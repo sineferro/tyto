@@ -8,6 +8,7 @@ import (
 	"net"
 	"time"
 
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/controller/belief"
 	"github.com/sineferro/tyto/controller/pins"
@@ -56,15 +57,8 @@ type Placed struct {
 	From  string          `json:"from"` // "start" for a value given as the node started, "capture" for the captured one
 }
 
-// Failure is one implementation failure: a panic recovered at a node's boundary, which the node's log names by the
-// same crash marker, a socket that could not be listened on again, or a host that was lost. It never carries what the
-// panic held, which may be a client's bytes.
-type Failure struct {
-	Kind   string    `json:"kind"`   // what failed: "panic", "listen" where a socket could not be listened on again, or "host"
-	Unit   string    `json:"unit"`   // where: a unit of the node's such as "redfish", a controller's id, or a host's computer
-	Marker string    `json:"marker"` // the marker of the log line that tells of it
-	At     time.Time `json:"at"`     // on the node clock
-}
+// Failure is one implementation failure of a node, as the changes of its machine list it too.
+type Failure bodies.Failure
 
 // Divergence is one way the run answers otherwise than the platform would: one seen in the run, and how often, or
 // one the platform's register states, where and what it is and where it came from.
@@ -217,6 +211,12 @@ type Backend struct {
 	// an instant and at most MaxChanges of them.
 	Machine func() bodies.MachineState
 	Changes func(after uint64) bodies.MachineChanges
+	// Stirs gives what is closed once the machine has changes beyond those that it has now, and what is closed once Changes
+	// has another thing to tell: a failure, a restore that is done, a new life. Both are taken before what they follow is read,
+	// so that nothing is missed. A call that waits holds nothing else of the node. Where nil, a wait ends by its time alone.
+	Stirs func() (changed, otherwise <-chan struct{})
+	// Real is the clock by which a call waits, the real one where nil: never that of the machine.
+	Real clock.Clock
 	// Structure is what the machine is made of, with its state, and Presentation how it is shown.
 	Structure    func() MachineStructure
 	Presentation func() MachinePresentation

@@ -11,7 +11,7 @@ import (
 	"github.com/sineferro/roost/testing/machines"
 )
 
-// A crash loses what the status remembers, as a reset of the controller does.
+// What is past a limit is the machine's, which a crash of the controller leaves.
 func TestIPMIStatusCrash(t *testing.T) {
 	r := modelServed(t, levelRig(t, "counted"))
 	l := lanOf(t, r)
@@ -19,7 +19,7 @@ func TestIPMIStatusCrash(t *testing.T) {
 	signalHeld(t, r, "card1.temp0", "44")
 	l.wantStatus("before", l.In(replayAccount), cardTemp, upperNonCritical)
 	nodeCrashed(t, r)
-	l.wantStatus("after a crash", l.In(replayAccount), cardTemp, inRange)
+	l.wantStatus("after a crash", l.In(replayAccount), cardTemp, upperNonCritical)
 }
 
 // The record of a limit whose number the capture has keeps that number where the node comes back with another threshold.

@@ -75,6 +75,8 @@ type Config struct {
 	Kept func(path string) string
 	// Ranges are what the sensors of a signal can tell, by its id. A threshold beyond that is refused.
 	Ranges map[string]Range
+	// Derived are, by a signal's id, the limits of a signal that has none in the hardware.
+	Derived map[string]*Derived
 	// ThresholdsOf is the controller that tells by the thresholds, "" for none: they are its to forget, whatever another powers.
 	ThresholdsOf string
 }
@@ -171,6 +173,7 @@ type Core struct {
 	alarmsOff bool
 	formOf    func(string) string // Config's Kept
 	ranges    map[string]Range
+	derived   map[string]*Derived
 	keeper    string              // the controller of Config's ThresholdsOf
 	rated     []string            // what the platform's alarms may worsen the health of
 	unarmed   *alarmTable         // the alarms of a machine whose alarms no operator changed
@@ -250,7 +253,8 @@ func newCore(cfg Config) (*Core, error) {
 		h.Post = slices.Clone(h.Post)
 		hosts[id] = h
 	}
-	m := &Core{clk: cfg.Clock, id: cfg.SKU, formOf: cfg.Kept, ranges: cfg.Ranges, keeper: cfg.ThresholdsOf, delays: delays,
+	m := &Core{clk: cfg.Clock, id: cfg.SKU, formOf: cfg.Kept, ranges: cfg.Ranges, keeper: cfg.ThresholdsOf, derived: cfg.Derived,
+		delays:  delays,
 		hosts:   hosts,
 		maxHist: cfg.History, seed: cfg.Seed, alarmsOff: cfg.AlarmsOff,
 		w:         writerLoop{jobs: make(chan *job), quit: make(chan struct{}), done: make(chan struct{})},

@@ -91,7 +91,7 @@ func (n *Node) Taken(ctx context.Context, name string) (json.RawMessage, error) 
 // Restore records each difference as a change, and leaves the schedule. While a request is under way it waits, and is done after
 // that even where its caller has gone.
 func (n *Node) Restore(ctx context.Context, snapshot json.RawMessage) error {
-	_, err := callUntil(ctx, n, func() (none struct{}, over <-chan struct{}, err error) {
+	_, err := callUntil(ctx, n, func() (none struct{}, rest later[struct{}], err error) {
 		s, err := n.restorable(snapshot)
 		if err != nil {
 			return none, nil, err
@@ -105,7 +105,15 @@ func (n *Node) Restore(ctx context.Context, snapshot json.RawMessage) error {
 		}
 		restored := make(chan struct{})
 		n.restores = append(n.restores, func() { n.restore(s); close(restored) })
-		return none, restored, nil
+		return none, func(ended <-chan struct{}) (struct{}, error) {
+			select {
+			case <-restored:
+			case <-ctx.Done():
+			case <-ended:
+				return none, nodeapi.ErrNoAnswer
+			}
+			return none, nil
+		}, nil
 	})
 	return err
 }
@@ -136,5 +144,6 @@ func (n *Node) restore(s saved) {
 		n.write(k, s.State[k])
 	}
 	n.store = s.Store
+	ring(&n.stirred)
 	n.first, n.renewed, n.frozen = s.First, s.Renewed, s.Frozen
 }

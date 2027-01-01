@@ -111,7 +111,6 @@ func (s *Sim) Continue(from *Sim) {
 	s.ipmi.log.mu.Unlock()
 	s.carryUpdates(from)
 	s.book.carried(from.book)
-	s.ipmi.sensors.takeOn(from.ipmi.sensors)
 	from.wmu.Lock()
 	until := from.downUntil
 	from.wmu.Unlock()
@@ -159,7 +158,7 @@ func (s *Sim) reboot(factory, clean bool, by string) {
 	} else {
 		s.invalidate(s.counting())
 	}
-	s.ipmi.sensors.restart(until)
+	s.ipmi.sensors.forget()
 	resets := s.ipmi.chassis.resets(s.m.View())
 	s.wmu.Lock()
 	s.downUntil = until

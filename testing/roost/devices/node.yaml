@@ -1,0 +1,19 @@
+apiVersion: roost/v1
+kind: Device
+# A server of 1.4 kW in air, on two cords, that is no emulated machine. Every number is invented.
+from: invented
+parts:
+  "cpu{1..2}": {idle: 60, busy: 180, stores: 400, within: 0.05, passes: 10, toAir: 0.3, limit: 95}
+  gpu1: {idle: 40, busy: 240, stores: 600, within: 0.04, passes: 14, toAir: 0.3, limit: 85, behind: [fan1]}
+  gpu2: {idle: 40, busy: 240, stores: 600, within: 0.04, passes: 14, toAir: 0.3, limit: 85, behind: [fan2]}
+  gpu3: {idle: 40, busy: 240, stores: 600, within: 0.04, passes: 14, toAir: 0.3, limit: 85, behind: [fan3]}
+  gpu4: {idle: 40, busy: 240, stores: 600, within: 0.04, passes: 14, toAir: 0.3, limit: 85, behind: [fan4]}
+movers: {"fan{1..4}": {still: 1, turning: 15}}
+supplies:
+  psu1: {cord: 1, rated: 2000, efficiency: [[0.1, 0.9], [0.5, 0.96], [1, 0.94]], stores: 500, passes: 5, toAir: 0.3}
+  psu2: {cord: 2, rated: 2000, efficiency: [[0.1, 0.9], [0.5, 0.96], [1, 0.94]], stores: 500, passes: 5, toAir: 0.3}
+air:
+  inletLimit: 25
+  stops: 170
+  streams:
+    main: {full: 6, walls: 0.7, chassis: 0.4, hole: 0.5, mixes: 1, past: ["fan{1..4}", "cpu{1..2}", "gpu{1..4}", "psu{1..2}"]}

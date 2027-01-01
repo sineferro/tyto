@@ -1,0 +1,23 @@
+# The platform leaf with physics that names no signal, for the plants: a release of tyto from before that refuses such a block.
+apiVersion: roost/v1
+kind: Hardware
+sku: synth
+computers:
+  host: {}
+components:
+  fan1: {kind: fan}
+  fan2: {kind: fan}
+  fan3: {kind: fan}
+  fan4: {kind: fan}
+  psu1: {kind: psu}
+  psu2: {kind: psu}
+  asic: {kind: switch}
+  controls: {kind: board}
+power:
+  sources: {feed-a: {external: true}}
+  graph: {feed-a: [psu1, psu2]}
+wiring:
+  bmc: {power: host}
+statechart:
+  host: {regions: [power, boot-progress], parentEvents: {ac-loss: propagate, ac-restore: propagate}}
+physics: {from: invented, parts: {controls: {idle: 150, busy: 250}}}

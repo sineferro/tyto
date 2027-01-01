@@ -24,6 +24,7 @@ func TestEmulatedBMCBackendRefusesTheSimulatedController(t *testing.T) {
 		"Validity": true, "Seed": true, "Captures": true, "RoostDigest": true, "RoostRevision": true, "Emulated": true,
 		"RestoreBytes": true, "ReadGuard": true, "Clock": true, "Schedule": true, "Faults": true,
 		"Act": true, "Alarms": true, "Console": true, "Power": true, "Machine": true, "Changes": true, "Clocks": true,
+		"Stirs": true, "Real": true,
 		"Structure": true, "Presentation": true, "Ask": true, "Numbers": true, "Renumber": true, "Replace": true,
 		// Reads and clears, which the simulated controller answers with nothing its clients can meet.
 		"Desync.ClearAll": true, "Desync.Report": true, "Updates.Report": true, "Updates.Counts": true,
@@ -42,6 +43,7 @@ func TestEmulatedHMCBackendRefusesTheSimulatedController(t *testing.T) {
 		"RestoreBytes": true, "ReadGuard": true, "Clock": true, "Schedule": true, "Faults": true,
 		"Act": true, "Alarms": true, "AlarmAct": true,
 		"Console": true, "Power": true, "Machine": true, "Changes": true, "Clocks": true,
+		"Stirs": true, "Real": true,
 		"Structure": true, "Presentation": true, "Ask": true, "Numbers": true, "Renumber": true, "Replace": true,
 		// The BMC's: its views take each of these, whatever is behind it.
 		"SessionTimeout": true, "Requests": true, "RedfishLog": true, "IPMILog": true, "Surfaces": true,

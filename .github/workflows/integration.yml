@@ -1,8 +1,8 @@
 name: integration
-# The projects beside this one, on the tyto at hand: cuckoo and owlet, each its latest release and its main branch, and the
-# latest release of parliament. On a pull request, at each push to it, and at each push to main. A change may break one of them
-# on purpose, so branch protection does not require this run, and no release waits for it. Red says what that project must
-# change next. All of it goes on one machine, one after another, whatever became of the one before.
+# The projects beside this one, on the tyto at hand, a job for each: cuckoo and owlet, each its latest release and its main
+# branch, and the latest release of parliament. On a pull request, at each push to it, and at each push to main. A change may
+# break one of them on purpose, so branch protection does not require this run, and no release waits for it. Red says what that
+# project must change next. No job ends because another failed.
 on:
   pull_request:
   push:
@@ -14,9 +14,27 @@ concurrency:
   group: integration-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 jobs:
-  integration:
+  neighbour:
+    name: ${{ matrix.project }}
     runs-on: ubuntu-26.04
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # main: whether its main branch runs too. guest: whether it needs what a virtual machine runs from.
+        include:
+          - project: cuckoo
+            does: a card in a slot of this tyto's machine
+            main: true
+            guest: true
+          - project: owlet
+            does: in a guest of this tyto
+            main: true
+            guest: true
+          - project: parliament
+            does: its tests with real nodes on this tyto
+            main: false
+            guest: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,50 +43,28 @@ jobs:
         id: change
         run: scripts/docs-alone.sh | tee -a "$GITHUB_OUTPUT"
         shell: bash
-      - name: the latest releases
+      - name: the latest release
         id: latest
         if: steps.change.outputs.docs != 'yes'
         env:
           GH_TOKEN: ${{ github.token }}
+          PROJECT: ${{ matrix.project }}
         run: |
-          for project in cuckoo owlet parliament; do
-            tag=$(gh release view -R "sineferro/$project" --json tagName --jq .tagName)
-            echo "$project=refs/tags/$tag" | tee -a "$GITHUB_OUTPUT"
-          done
+          tag=$(gh release view -R "sineferro/$PROJECT" --json tagName --jq .tagName)
+          echo "ref=refs/tags/$tag" | tee -a "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.change.outputs.docs != 'yes'
         with:
-          repository: sineferro/cuckoo
-          ref: ${{ steps.latest.outputs.cuckoo }}
-          path: cuckoo
+          repository: sineferro/${{ matrix.project }}
+          ref: ${{ steps.latest.outputs.ref }}
+          path: ${{ matrix.project }}
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: steps.change.outputs.docs != 'yes'
+        if: steps.change.outputs.docs != 'yes' && matrix.main
         with:
-          repository: sineferro/cuckoo
+          repository: sineferro/${{ matrix.project }}
           ref: refs/heads/main
-          path: cuckoo-main
-          persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: steps.change.outputs.docs != 'yes'
-        with:
-          repository: sineferro/owlet
-          ref: ${{ steps.latest.outputs.owlet }}
-          path: owlet
-          persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: steps.change.outputs.docs != 'yes'
-        with:
-          repository: sineferro/owlet
-          ref: refs/heads/main
-          path: owlet-main
-          persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: steps.change.outputs.docs != 'yes'
-        with:
-          repository: sineferro/parliament
-          ref: ${{ steps.latest.outputs.parliament }}
-          path: parliament
+          path: ${{ matrix.project }}-main
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: steps.change.outputs.docs != 'yes'
@@ -76,12 +72,10 @@ jobs:
           go-version-file: go.mod
           cache-dependency-path: |
             go.sum
-            cuckoo/go.sum
-            owlet/go.sum
-            parliament/go.sum
+            ${{ matrix.project }}/go.sum
       # The packages of the guest's kernel alone, not what the script unpacks: a tree it finds unpacked it does not check again.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: steps.change.outputs.docs != 'yes'
+        if: steps.change.outputs.docs != 'yes' && matrix.guest
         with:
           path: |
             ${{ runner.temp }}/emulation/downloads
@@ -90,7 +84,7 @@ jobs:
       # Where the runner offers the host's virtualisation, the guest runs on it; without, it runs emulated.
       - name: the QEMU, the kernel of tyto's own guest, and a busybox
         id: guest
-        if: steps.change.outputs.docs != 'yes'
+        if: steps.change.outputs.docs != 'yes' && matrix.guest
         run: |
           if [ -e /dev/kvm ]; then sudo chmod a+rw /dev/kvm; fi
           found=$(scripts/fetch-emulation.sh "$RUNNER_TEMP/emulation" qemu)
@@ -102,19 +96,10 @@ jobs:
           apt-get download busybox-static
           dpkg-deb -x busybox-static_*.deb .
           echo "BUSYBOX=$(find "$PWD" -type f -path '*/bin/busybox')" >> "$GITHUB_ENV"
-      - name: cuckoo, the latest release, a card in a slot of this tyto's machine
-        if: ${{ !cancelled() && steps.guest.outcome == 'success' }}
-        run: scripts/check-cuckoo.sh cuckoo
-      - name: cuckoo, main, a card in a slot of this tyto's machine
-        if: ${{ !cancelled() && steps.guest.outcome == 'success' }}
-        run: scripts/check-cuckoo.sh cuckoo-main
-      - name: owlet, the latest release, in a guest of this tyto
-        if: ${{ !cancelled() && steps.guest.outcome == 'success' }}
-        run: scripts/check-owlet.sh owlet
-      - name: owlet, main, in a guest of this tyto
-        if: ${{ !cancelled() && steps.guest.outcome == 'success' }}
-        run: scripts/check-owlet.sh owlet-main
       # What parliament compiles of tyto stays that of its own go.mod.
-      - name: parliament, the latest release, its tests with real nodes on this tyto
-        if: ${{ !cancelled() && steps.guest.outcome == 'success' }}
-        run: scripts/check-parliament.sh parliament
+      - name: ${{ matrix.project }}, the latest release, ${{ matrix.does }}
+        if: steps.change.outputs.docs != 'yes'
+        run: scripts/check-${{ matrix.project }}.sh ${{ matrix.project }}
+      - name: ${{ matrix.project }}, main, ${{ matrix.does }}
+        if: ${{ !cancelled() && matrix.main && steps.guest.outcome == 'success' }}
+        run: scripts/check-${{ matrix.project }}.sh ${{ matrix.project }}-main

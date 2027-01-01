@@ -73,15 +73,37 @@ type MachineValue struct {
 // the state is to be read again. Seed is the node's, as status reports it: one that is not the seed read before tells of another
 // run, of a node that draws its own. The digests are as MachineState has them.
 type MachineChanges struct {
-	Now                time.Time       `json:"now"`
-	Life               int             `json:"life"`
-	Seq                uint64          `json:"seq"`
-	StructureDigest    string          `json:"structureDigest"`
-	PresentationDigest string          `json:"presentationDigest"`
-	Whole              bool            `json:"whole"`
-	More               bool            `json:"more"`
-	Seed               string          `json:"seed"`
-	Changes            []MachineChange `json:"changes"`
+	Now                time.Time `json:"now"`
+	Life               int       `json:"life"`
+	Seq                uint64    `json:"seq"`
+	StructureDigest    string    `json:"structureDigest"`
+	PresentationDigest string    `json:"presentationDigest"`
+	Whole              bool      `json:"whole"`
+	More               bool      `json:"more"`
+	Seed               string    `json:"seed"`
+	// Mark differs whenever the run of the node, its life or RunValidity does. A wait that is given it ends where the node's
+	// is another.
+	Mark    string          `json:"mark"`
+	Changes []MachineChange `json:"changes"`
+	// RunValidity is what has gone wrong in the node's run so far: the members of the same names of a status's.
+	RunValidity Wrong `json:"runValidity"`
+}
+
+// Wrong is the members of a node's validity that count or list what went wrong in its run, those that have nothing left out.
+type Wrong struct {
+	Failures       []Failure `json:"failures,omitempty"`
+	ScheduleFailed int       `json:"scheduleFailed,omitempty"`
+	SOLLost        uint64    `json:"solCharactersLost,omitempty"`
+}
+
+// Failure is one implementation failure: a panic recovered at a node's boundary, which the node's log names by the
+// same crash marker, a socket that could not be listened on again, or a host that was lost. It never carries what the
+// panic held, which may be a client's bytes.
+type Failure struct {
+	Kind   string    `json:"kind"`   // what failed: "panic", "listen" where a socket could not be listened on again, or "host"
+	Unit   string    `json:"unit"`   // where: a unit of the node's such as "redfish", a controller's id, or a host's computer
+	Marker string    `json:"marker"` // the marker of the log line that tells of it
+	At     time.Time `json:"at"`     // on the node clock
 }
 
 // MachineChange is a key's new value, or that the machine no longer holds it.

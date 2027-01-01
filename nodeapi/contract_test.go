@@ -114,14 +114,17 @@ func TestContract(t *testing.T) {
 		}
 	}
 	doc.has(t, "status", doc.Components.Schemas["Status"], reflect.TypeFor[statusBody]())
-	doc.promises(t, "machine-changes", doc.Components.Schemas["MachineChanges"], []string{"seed", "more"})
+	doc.promises(t, "machine-changes", doc.Components.Schemas["MachineChanges"], []string{"seed", "more", "runValidity", "mark"})
 	// Wrong passes over what a node does not say, so a member of another name would hide all that goes wrong there.
 	for _, name := range wrong {
-		if _, there := doc.Components.Schemas["RunValidity"].Properties[name]; !there {
-			t.Errorf("the validity of a node has no %s", name)
+		for _, schema := range []string{"RunValidity", "Wrong"} {
+			if _, there := doc.Components.Schemas[schema].Properties[name]; !there {
+				t.Errorf("the %s of a node has no %s", schema, name)
+			}
 		}
 	}
-	if p := doc.Paths[getMachineChanges.path]["get"].Parameters; len(p) != 1 || p[0].Name != "after" {
+	if p := doc.Paths[getMachineChanges.path]["get"].Parameters; len(p) != 3 || p[0].Name != "after" ||
+		p[1].Name != "wait" || p[2].Name != "mark" {
 		t.Errorf("machine-changes takes %+v", p)
 	}
 }

@@ -162,7 +162,10 @@ func (n *Node) stream(ctx context.Context, l *life) (next time.Time, on wakes, s
 	next, of = v.engine.Stream()
 	copy(on[1:], of[:])
 	lost := v.engine.Counts().Lost
-	n.solLost.Add(lost - v.lost)
+	if lost != v.lost {
+		n.solLost.Add(lost - v.lost)
+		n.news.ring()
+	}
 	v.lost = lost
 	return next, on, true
 }

@@ -56,6 +56,9 @@ type Model struct {
 	start  map[statekey.Key]string // the machine's state as the level starts it, which no later level's is
 	unlike []generate.Difference   // between the healths of the capture and those that the machine started with
 
+	// recorded are the signals whose limits are those of a record.
+	recorded map[string]recordLimits
+
 	tree   *recorded.Tree          // the capture as the node serves it
 	stated map[statekey.Key]string // the settings' numbers
 
@@ -97,10 +100,16 @@ func (bp *Blueprint) Model(r *admission.Resolved, t *recorded.Tree, s Settings) 
 	mo := &Model{Blueprint: bp, tree: t, Binding: d.Binding, Attesting: s.Attesting, ledger: s.Ledger, stated: s.Numbers,
 		alarmsOff: s.AlarmsOff}
 	mo.renumbered.Store(placed)
+	mo.recorded = bp.recordLimits()
+	derived := map[string]*machine.Derived{}
+	for id, l := range mo.recorded {
+		derived[id] = l.derived
+	}
 	cfg := machine.Config{SKU: pl.Hardware.SKU, Hardware: &pl.Hardware, State: d.Values, Clock: s.Clock,
 		Seed: machineSeed(s.Seed, s.Index), Hosts: d.Hosts, Delays: d.Delays, History: maxHistory, Supplied: supplied(pl),
 		PCI: trees(pl), Physics: pl.Physics, AlarmsOff: s.AlarmsOff, Kept: t.Kept,
-		Ranges: rangesOf(pl.Sets[string(answerer.BMC)].IPMI), ThresholdsOf: string(answerer.BMC)}
+		Ranges: rangesOf(pl.Sets[string(answerer.BMC)].IPMI), ThresholdsOf: string(answerer.BMC),
+		Derived: derived}
 	var untouched []statekey.Key
 	if cfg.State, untouched, err = machine.Start(cfg, mo.Computer); err != nil {
 		return nil, modelRefused(stepStart, err)

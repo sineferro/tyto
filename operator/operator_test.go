@@ -746,9 +746,9 @@ func TestMachineReads(t *testing.T) {
 			`"structureDigest":"ab","presentationDigest":"cd","state":[{"key":"host.power","value":"on"},` +
 			`{"key":"q:card.temp","validity":"unpowered"}]}`,
 		"machine/changes?after=7": `{"now":` + string(at) + `,"life":2,"seq":9,` +
-			`"structureDigest":"ab","presentationDigest":"cd","whole":true,"more":true,"seed":"0a1b",` +
+			`"structureDigest":"ab","presentationDigest":"cd","whole":true,"more":true,"seed":"0a1b","mark":"",` +
 			`"changes":[{"seq":8,"at":` + string(at) + `,"key":"host.power","value":"on"},{"seq":9,"at":` +
-			string(at) + `,"key":"f:card.absent","gone":true}]}`,
+			string(at) + `,"key":"f:card.absent","gone":true}],"runValidity":{}}`,
 		"machine/structure": `{"now":` + string(at) + `,"life":2,"seq":7,"structureDigest":"ab","presentationDigest":"cd",` +
 			`"state":[],"seed":"0a1b","structure":{"computers":[],"controllers":[],"components":[],` +
 			`"links":[{"component":"card","width":4}],"power":[],"signals":[]}}`,

@@ -10,8 +10,8 @@ import (
 	"github.com/sineferro/roost/platform/physics"
 	grammar "github.com/sineferro/roost/platform/signal"
 	"github.com/sineferro/roost/platform/statekey"
-	"github.com/sineferro/tyto/machine/heat"
 	"github.com/sineferro/tyto/machine/signal"
+	"github.com/sineferro/updraft/device"
 	"github.com/sineferro/updraft/inside"
 )
 
@@ -19,7 +19,7 @@ import (
 // it goes on by the second before, with the readings and the power that the tick before and what came since left, and then tells
 // the signals that go by it. The writer owns it.
 type metal struct {
-	dev                    *heat.Device
+	dev                    *device.Device
 	parts, movers, sources []thing
 	reads                  []measure
 	at                     map[string]int          // the place in reads of each signal
@@ -63,7 +63,7 @@ type measure struct {
 type known struct {
 	readings []float64
 	given    []bool // whether the reading is from outside
-	on       heat.On
+	on       device.On
 }
 
 func (k known) same(o known) bool {
@@ -76,16 +76,17 @@ func (k known) powered(o known) bool {
 		slices.Equal(k.on.Supplies, o.on.Supplies)
 }
 
-// deviceOf is the device of a hardware's physics, nil where it has none.
-func deviceOf(d *physics.Device) (*heat.Device, error) {
-	if d == nil {
+// deviceOf is the device of a hardware's physics, nil where it has none. A block that names no signal is passed over: the
+// machine could neither hear nor tell of what it worked out, which is for who simulates the machine from outside.
+func deviceOf(d *physics.Device) (*device.Device, error) {
+	if d == nil || d.Silent {
 		return nil, nil //nolint:nilnil // most machines have none
 	}
-	return heat.New(d)
+	return device.New(d)
 }
 
 // metals plans the metal over the signals and their limits, whose graph is compiled.
-func (m *Core) metals(dev *heat.Device) {
+func (m *Core) metals(dev *device.Device) {
 	c := &metal{dev: dev, at: map[string]int{}, fouls: map[string]statekey.Key{}}
 	thingOf := func(name, while, feed string) thing {
 		own := statekey.Region(name, statekey.PowerRegion)
@@ -150,7 +151,7 @@ func (m *Core) known(tx *txn) known {
 		}
 		return on
 	}
-	k.on = heat.On{Parts: is(c.parts), Supplies: is(c.sources), Movers: is(c.movers)}
+	k.on = device.On{Parts: is(c.parts), Supplies: is(c.sources), Movers: is(c.movers)}
 	var dead []string // the supplies that give nothing
 	for i := range c.sources {
 		if k.on.Supplies[i] = k.on.Supplies[i] && m.whole(tx, c.sources[i].name); !k.on.Supplies[i] {

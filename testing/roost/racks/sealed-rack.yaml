@@ -1,0 +1,12 @@
+# Two servers and a switch, and how much air gets past them. Every value is invented.
+apiVersion: roost/v1
+kind: Rack
+from: invented
+size: [600, 2300, 1200]
+units: 48
+foot: 90
+inset: 100
+physics: {from: invented, leak: 0.9, gap: 0.15, hotShare: 0.1}
+slots:
+  "node-{1..2}": {platform: gpu-node, unit: 2}
+  leaf: {platform: sealed-leaf, unit: 40, faces: rear}

@@ -1,0 +1,5 @@
+apiVersion: roost/v1
+kind: ControllerSet
+captures: [{machine: sealed-leaf}]
+stated:
+  - {at: "/redfish/v1/Systems/1#/PowerState", source: host.power}

@@ -9,7 +9,8 @@ The complete description, with every body's members and every status, is the Ope
 `/admin/v1/openapi.json`, to a call that bears a token.
 
 A program in Go can use the package `github.com/sineferro/tyto/nodeapi`, which is a client of this API. It has what a program that
-runs many nodes needs: status, the clocks, the machine's state and its changes, the schedule, snapshots, and any act by its name.
+runs many nodes needs: status, the clocks, the machine's state and its changes, which `ChangesWait` can
+[wait for](#wait-for-a-change), the schedule, snapshots, and any act by its name.
 Its package `nodeapi/fake` is a node in memory for that program's tests. The records of `--inventory` are in the package
 `github.com/sineferro/tyto/inventory`.
 
@@ -40,7 +41,7 @@ Reads are `GET` and take no body:
 | `clock` | `{"now": ..., "scale": 1}` |
 | `machine/power` | each computer of the machine, by name, and its power as `machine` shows its `<computer>.power`: `[{"computer": "host", "power": "powering-on"}]`, one of `on`, `off`, `powering-on` and `powering-off` (a modelled node only) |
 | `machine` | the state of the machine, by key: `{"now", "life", "seq", "structureDigest", "presentationDigest", "state": [{"key": "host.power", "value": "on"}, ...]}` ([below](#follow-the-machine); a modelled node only) |
-| `machine/changes?after=7` | what changed in it after an event, whole instants of at most 4096 changes together (the same) |
+| `machine/changes?after=7` | what changed in it after an event, whole instants of at most 4096 changes together, which it can [wait for](#wait-for-a-change) (the same) |
 | `machine/identity` | the numbers of the hardware that can be changed, those of its parts and those that a Redfish resource shows and no part has ([below](#change-the-numbers-of-the-hardware); a modelled node only) |
 | `machine/structure` | what the machine is made of, with its state at the same instant ([below](#read-the-structure-of-the-machine); a modelled node only) |
 | `machine/presentation` | how it is shown: the PCI functions a computer's operating system finds, and the places of Redfish and the sensors of IPMI that show each key; and the numbers of its hardware beside [those that it started with](#what-is-not-as-it-was-at-first) (the same) |
@@ -784,13 +785,38 @@ To follow it, read `machine` once, or `machine/structure`, then ask for the chan
 
 ```
 $ curl -s -H "$AUTH" "$O/machine/changes?after=41"
-{"now":"2026-03-04T12:05:00Z","life":0,"seq":42,"structureDigest":"a2d4fd9e7d57bc30546d782ebeeffb16fe1bcbdf5ca6f2176db95c892f911823","presentationDigest":"d7761489950b98e5e7db3c74d98315cce68ea1e96fb94fea355fb39fb935b4e6","whole":true,"more":false,"seed":"4be1c0a2","changes":[{"seq":42,"at":"2026-03-04T12:05:00Z","key":"host.power","value":"off"}]}
+{"now":"2026-03-04T12:05:00Z","life":0,"seq":42,"structureDigest":"a2d4fd9e7d57bc30546d782ebeeffb16fe1bcbdf5ca6f2176db95c892f911823","presentationDigest":"d7761489950b98e5e7db3c74d98315cce68ea1e96fb94fea355fb39fb935b4e6","whole":true,"more":false,"seed":"4be1c0a2","mark":"9f1c40ab.0.0.0.0","changes":[{"seq":42,"at":"2026-03-04T12:05:00Z","key":"host.power","value":"off"}],"runValidity":{}}
 ```
 
 An answer has at most 4096 changes, and never ends inside an instant: of what changed at one `at` it has all that has
 changed so far, or nothing. Where `more` is true, there are later changes that it had no room for, though it may have fewer
 than 4096: ask again at once, as you are behind the machine until `more` is false. Where more than 4096 changes are left of
 the next instant alone, the answer has none of them, and `whole` is false.
+
+`runValidity` has what has gone wrong in the node's run so far, so that a program that follows the machine need not read
+`status` for it: `failures`, `scheduleFailed` and `solCharactersLost`, each as in `status`, and left out where it has nothing.
+
+#### Wait for a change
+
+With `wait`, a length of time up to `1m`, a call that has nothing to tell is held, so that a program need not ask again and
+again:
+
+```
+$ curl -s -H "$AUTH" "$O/machine/changes?after=42&wait=30s&mark=9f1c40ab.0.0.0.0"
+```
+
+It is answered as soon as there is a change after `after`, `runValidity` is another, a restore is done, a new life of the
+machine begins or the node stops, and otherwise once the time is over. The answer is the one that the call without `wait` would
+have then, so it may have no change. A call whose answer would not be whole, or has `more`, is not held. The wait is in real
+time: the node's clock may stand or run fast.
+
+A failure can come between two calls, and a new life, or another run of the node, that numbers its changes just as far. Every
+answer has a `mark`, which differs whenever the run, the life or `runValidity` does. Give the one of the last answer as
+`mark`: the wait then ends at once where the node's is another. The text says nothing else; without `mark`, only what happens
+during the call ends it.
+
+A node holds 32 such calls at once, half of its connections. One more is answered with 503 and `{"reason":"busy"}`, and its
+connection is closed. A node of a tyto that cannot wait answers at once and has no `runValidity` here.
 
 A key that the machine no longer holds has `"gone": true`. [The keys and their values][roost: keys.md] are roost's, and
 hold as its format does. Read `machine` again where `whole` is false, and go on from its `seq`: the node no longer
@@ -833,6 +859,7 @@ platform whose hardware file has a block `physics` has such a model, as the next
 Where the platform has physics, a machine works out what its parts draw, how fast its fans turn, how much air and coolant passes
 and how warm each part gets, and the signals that the block names read that. Each second of the node's clock is one step, whether
 anybody reads or not, so ten minutes come to the same by `clock-advance` as by waiting.
+A block `physics` that names no signal is for a simulator of the site: the machine passes over it and does as it would without one.
 
 The test roost's platform `gpu-node` is a server that does so, with a layout and numbers that are made up. Its scenario
 `heat-throttle` gives the GPUs work by `machine-inputs` of `gpu1.load` and the like, warms the air at `chassis.inlet` so that
@@ -1117,7 +1144,8 @@ in two decimals. Scheduled, the act changes the value at an instant to come.
 ### Change a limit
 
 A [limit][roost: roost.md#limits] has two numbers, which are one until somebody changes it: the metal's, which the hardware file or the
-capture has, and the controller's threshold. `limits-set` changes the threshold. These ran at
+capture has, and the controller's threshold. A signal with none there whose IPMI record compares it with thresholds has those as its
+limits, and the record's numbers are the metal's. `limits-set` changes the threshold. These ran at
 `tyto serve --roost testing/roost --platform limits`:
 
 ```
@@ -1177,8 +1205,9 @@ $ curl -s -H "$AUTH" $O/alarms/gpu1.temp0.upper-critical
 
 It is always on, also with `--alarms=off`: the sensor shows by it that it is past a threshold, in its health and over IPMI. `alarms` in
 the hardware file are what is told beyond that, by the health of a part, by logs and by properties. A sensor with no limit shows
-no health of its own. `alarms-set`, `alarms-clear` and `alarms-enable` refuse a limit, whose number [other acts change](#change-a-limit),
-and `{"all": true}` leaves it as it is.
+no health of its own, and neither does one whose limits are a record's: they show over IPMI and in this list.
+`alarms-set`, `alarms-clear` and `alarms-enable` refuse a limit, whose number [other acts change](#change-a-limit), and
+`{"all": true}` leaves it as it is.
 
 `alarms-set` takes the same form as the other alarms, which is that of the [hardware file][roost: roost.md#alarms]. This one makes a GPU `Warning` once
 it has been too hot for 30 seconds, in place of the platform's own:
@@ -1775,8 +1804,8 @@ answered a query of those collections as if it had none, the family's rules now 
 
 ## Errors
 
-A 400, a 403 and a 409 say why in a body, `{"reason": "<word>"}`, with the content type `application/json`. The word is fixed: it
-is never made of what you sent. Every other refusal is a bare status, with no body and no content type, but for those of
+A 400, a 403, a 409 and a 503 say why in a body, `{"reason": "<word>"}`, with the content type
+`application/json`. The word is fixed: it is never made of what you sent. Every other refusal is a bare status, with no body and no content type, but for those of
 [`graphql`](#ask-in-graphql), which all have a body of their own form. The API judges a
 call in this order, and each step reads nothing the one before refused:
 
@@ -1792,6 +1821,7 @@ call in this order, and each step reads nothing the one before refused:
   member, an empty string, `null`), a value is refused (`25h` to `clock/advance`), or the node does not know the name.
 - **409**: The node's state refuses a sound request.
 - **500**: The node could not answer.
+- **503**: Too many calls [wait](#wait-for-a-change) already.
 
 The reasons a client can meet:
 
@@ -1799,6 +1829,7 @@ The reasons a client can meet:
 |---|---|---|
 | `read-only` | 403 | The token [may only read](#a-token-that-may-only-read), and the call is the admin's alone |
 | `bad-body` | 400 | The body is not the act's shape, or a value in it is out of range or not a word the act knows |
+| `busy` | 503 | Too many calls [wait](#wait-for-a-change) already. Ask without `wait`, or later |
 | `alarm-needed` | 409 | Another alarm that was set waits for the health that this one gives, and for no other. Clear that one first |
 | `alarms-full` | 409 | The machine has 256 alarms, or those that were set would wait for over 16384 of its keys in all |
 | `bad-request` | 400 | Refused, for a cause with no word of its own, such as a scale of the clock that it cannot run at |

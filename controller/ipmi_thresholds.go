@@ -30,6 +30,17 @@ func (i IPMITable) Thresholds(id ipmi.SensorID) (out ipmitable.SensorThresholds,
 	}
 	snap := i.view().Machine
 	out.Positive, out.Negative = s.Full.PositiveHysteresis, s.Full.NegativeHysteresis
+	t := &s.Full.Thresholds
+	stated := [6]uint8{t.LowerNonCritical, t.LowerCritical, t.LowerNonRecoverable, t.UpperNonCritical, t.UpperCritical,
+		t.UpperNonRecoverable}
+	if s.Recorded { // what it compares with none of its masks stays as it reads
+		out.Raw = stated
+		for bit, k := range s.Limits {
+			if k == "" {
+				out.Has |= 1 << bit
+			}
+		}
+	}
 	for bit, k := range s.Limits {
 		if k == "" {
 			continue
@@ -42,7 +53,11 @@ func (i IPMITable) Thresholds(id ipmi.SensorID) (out ipmitable.SensorThresholds,
 		if err != nil {
 			continue // it is taken out
 		}
-		if raw, err := s.raw.Raw(n); err == nil {
+		raw, err := s.raw.Raw(n)
+		if text, ok := platform.ThresholdText(s.Full, stated[bit]); ok && text == v.Text {
+			raw = stated[bit] // which another raw value may stand for too
+		}
+		if err == nil {
 			out.Raw[bit], out.Has = raw, out.Has|1<<bit
 		}
 	}

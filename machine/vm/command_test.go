@@ -33,6 +33,7 @@ func TestCommandLine(t *testing.T) {
 			"-chardev", "socket,id=qmp,fd=3", "-object", "monitor-qmp,id=mon0,chardev=qmp",
 			"-chardev", "socket,id=con,fd=4", "-serial", "chardev:con",
 			"-device", "virtio-rng-pci,addr=0x1e", "-device", "qemu-xhci,id=usb,addr=0x1d",
+			"-global", "ICH9-LPC.noreboot=true",
 		}
 		s := pc(512, 3)
 		s.Code = "/fw/code.fd"
@@ -130,7 +131,8 @@ func TestWholeCommandLine(t *testing.T) {
 			"-drive", "if=pflash,unit=1,format=raw,file=" + r.dir + "/" + vars,
 			"-chardev", "socket,id=qmp,fd=3", "-object", "monitor-qmp,id=mon0,chardev=qmp",
 			"-chardev", "socket,id=con,fd=4", "-serial", "chardev:con",
-			"-device", "virtio-rng-pci,addr=0x1e", "-device", "qemu-xhci,id=usb,addr=0x1d"}
+			"-device", "virtio-rng-pci,addr=0x1e", "-device", "qemu-xhci,id=usb,addr=0x1d",
+			"-global", "ICH9-LPC.noreboot=true"}
 	}
 	devices := func(rule, redirect string) []string {
 		return []string{

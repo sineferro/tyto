@@ -67,6 +67,7 @@ func (n *Node) fire() {
 		if a.err() != nil {
 			e.State = nodeapi.Failed
 			n.failed++
+			ring(&n.stirred)
 		}
 	}
 	if e != nil && n.scale > 0 {

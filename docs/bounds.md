@@ -302,11 +302,13 @@ The operator is trusted: these bounds keep a mistake from exhausting the node.
 - Pins: 256 (`pins.maxPins`), and 64 KiB of values in all (`pins.maxPinBytes`). Past either, 409.
 - What the client in Go reads of one answer, a snapshot included: 16 MiB (`nodeapi.MaxAnswer`). Past it, the error is an
   `ErrTooBig`.
-- What the client waits for the answer to a call whose context has no deadline: 10 s (`nodeapi.defaultLimit`). Past it, the error
-  is an `ErrNoAnswer`.
+- What the client waits for the answer to a call whose context has no deadline: 10 s (`nodeapi.defaultLimit`), and for changes
+  that it waits for, 10 s beyond that wait. Past it, the error is an `ErrNoAnswer`.
 - The connections to a node that the client keeps open for its next requests: 16 (`nodeapi.keptOpen`). More are opened where they
-  are needed, and closed after.
+  are needed, and closed after. One without a request is closed after 20 s.
 - One clock advance: 24 h (`operator.maxAdvance`).
+- The wait of `machine/changes`: 1 min (`nodeapi.MaxWait`), past which it is a 400. Calls that wait take 32 of the connections
+  at most (`net/httpserver`), and one more is a 503.
 - Connections at once: 64. The next waits to be accepted. This limit, that of a head and the deadlines below, but for that of
   a `restore`, are those of libhootl's `net/httpserver`.
 - The head of a request: 64 KiB. Past it, 431.

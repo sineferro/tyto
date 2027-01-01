@@ -322,12 +322,12 @@ func TestReport(t *testing.T) {
 	}
 }
 
-// alone is a copy of tyto's own test roost that holds the platform tree named, the machines of it, and no scenario or rack, with
+// alone is a copy of tyto's own test roost that holds the platform tree named, the machines of it, and no scenario or site, with
 // the changes made, so that a case about one set neither checks nor starts the rest.
 func alone(t *testing.T, tree string, changes ...machines.Change) string {
 	t.Helper()
 	rest := func(dir string) error {
-		for _, d := range []string{"scenarios", "tools", "goldens", "racks", "halls"} {
+		for _, d := range []string{"scenarios", "tools", "goldens", "plants", "halls", "racks", "devices"} {
 			if err := os.RemoveAll(filepath.Join(dir, d)); err != nil {
 				return err
 			}

@@ -1,0 +1,43 @@
+# A small room that loses its utility. A generator starts, a transfer switch turns the room to it, and a UPS bridges the servers
+# and the pumps until then. The chillers have none, and so have to start again. Every value is invented.
+apiVersion: roost/v1
+kind: Plant
+
+kinds:
+  breakers:
+    main: {from: read-off-a-figure, points: [[1.11, 1100], [1.2, 310], [1.395, 100], [1.55, 60], [1.8, 33]]}
+  airHandlers:
+    crah: {from: invented, flow: 180, fan: 2000, passes: 30, coil: {ua: 9000, flow: 180, water: 200}}
+  loops:
+    chilled:
+      from: invented
+      coolant: water
+      volume: 500
+      pumps: 2
+      pump: {head: 200, falls: 80, at: 400, watts: 2500}
+      unit: {flow: 500, drop: 50}
+      chillers: {number: 2, watts: 70000, cop: 4, restart: 180}
+  ups:
+    battery: {from: invented, rated: 60000, runtimes: [[1, 300]], charge: {watts: 15000}}
+
+feeds:
+  utility: {}
+  generator: {generator: {starts: 12}, breaker: main, rating: 85000, from: invented}
+  # It waits for 3 s until it calls for the generator, and goes back once the utility has held for 10 minutes.
+  board: {on: utility, transfer: {other: generator, waits: 3, gap: 0.1, returns: 600}, from: invented}
+  critical: {on: board, ups: battery}
+  mechanical: {on: board, breaker: main, rating: 60000, from: invented}
+
+halls:
+  small:
+    push: 200
+    airHandlers:
+      "crah{1..2}": {kind: crah, set: 20, speed: 0.6, loop: facility, feed: critical}
+
+loops:
+  facility: {kind: chilled, set: 12, feeds: [critical, critical], chillerFeeds: [mechanical, mechanical]}
+
+stands:
+  racks:
+    "r{1..2}": {at: "small/a/{1..2}", feeds: [critical]}
+    "r{3..4}": {at: "small/b/{1..2}", feeds: [critical]}

@@ -1,0 +1,15 @@
+# Trays on a manifold that a unit in the same rack feeds, one of them a device that no machine emulates. Every value is invented.
+apiVersion: roost/v1
+kind: Rack
+from: invented
+size: [600, 2300, 1200]
+units: 48
+foot: 90
+inset: 100
+physics: {from: invented, leak: 0.9, gap: 0.15, hotShare: 0.1}
+slots:
+  cdu: {platform: sealed-cdu, unit: 1}
+  "tray-{1..2}": {platform: liquid-tray, unit: 8}
+  spare: {device: tray, unit: 12, units: 1}
+manifolds:
+  main: {fedBy: cdu, serves: ["tray-{1..2}", spare], drop: {flow: 24, drop: 15}}

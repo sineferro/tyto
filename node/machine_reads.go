@@ -3,7 +3,9 @@
 package node
 
 import (
+	"fmt"
 	"maps"
+	"math"
 	"slices"
 
 	"github.com/sineferro/roost/platform/answerer"
@@ -52,7 +54,29 @@ func (n *Node) machineChanges(after uint64) bodies.MachineChanges {
 	out := pageOf(batches, after)
 	out.Now, out.Life, out.Whole = in.Now(), life.number, out.Whole && kept && after <= in.Seq()
 	out.StructureDigest, out.PresentationDigest = n.digestsOf(mo)
+	w := n.wrong()
+	out.RunValidity = w
+	out.Mark = fmt.Sprintf("%s.%d.%d.%d.%d", n.run, life.number, len(w.Failures), w.ScheduleFailed, w.SOLLost)
 	return out
+}
+
+// wrong is what has gone wrong in the node's run, which Validity tells too, at a fraction of its cost.
+func (n *Node) wrong() bodies.Wrong {
+	w := bodies.Wrong{ScheduleFailed: n.sched.failures(), SOLLost: n.solLost.Load()}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for _, f := range n.failures {
+		w.Failures = append(w.Failures, bodies.Failure(f))
+	}
+	return w
+}
+
+// stirs is what a wait for the changes of the machine wakes by. The node's bell is taken before the model is read, so that a
+// level that replaces the model meanwhile rings it.
+func (n *Node) stirs() (changed, otherwise <-chan struct{}) {
+	otherwise = n.news.heard()
+	_, changed, _ = n.modelNow().m.Events(math.MaxUint64)
+	return changed, otherwise
 }
 
 // pageOf is as many whole instants of batches as an answer has room for. An instant may have several batches: one act can be

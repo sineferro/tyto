@@ -249,6 +249,11 @@ var fieldTexts = map[string]map[string]string{
 		"marker": "The word that finds the line of the node's log that tells of it.",
 		"unit":   "Where in the node: a surface, a controller or a computer.",
 	},
+	"Wrong": {
+		"failures":          "As in `status`. Not here when there are none.",
+		"scheduleFailed":    "As in `status`. Not here when it is 0.",
+		"solCharactersLost": "As in `status`. Not here when it is 0.",
+	},
 	"Fault": {
 		"added":   "When it was added. Its window counts from there.",
 		"applied": anApplied,
@@ -457,8 +462,12 @@ var fieldTexts = map[string]map[string]string{
 		"life":    aLife,
 		"now":     aNow,
 		"seed":    "The seed of the node. Another than before says that this is another run. " + noSeed,
-		"seq":     aSeq,
-		"more":    "True when there are later changes than `seq`, for which this answer had no room.",
+		"mark": "A short text that differs whenever the run of the node, its life or `runValidity` does. Give it to the " +
+			"next call that waits as `mark`.",
+		"seq":  aSeq,
+		"more": "True when there are later changes than `seq`, for which this answer had no room.",
+		"runValidity": "What has gone wrong in the run so far: the members of these names of the `runValidity` of " +
+			"`status`.",
 		"whole": "False when some of the changes asked for are not kept or never were, or when more than 4096 changed at " +
 			"the next instant. Read `machine` again then, and go on from its `seq`.",
 	},

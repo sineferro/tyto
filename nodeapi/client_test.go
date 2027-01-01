@@ -3,7 +3,6 @@
 package nodeapi
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -188,10 +187,10 @@ func TestClientActs(t *testing.T) {
 		{"no body", `POST /admin/v1/clock/scale {}`, func(c *Client) error {
 			return c.Do(t.Context(), Act{Name: "clock-scale"})
 		}},
-		{"restore", `POST /admin/v1/restore {"format": 1, "of": "<a>"}`, func(c *Client) error {
+		{"restore", `POST /admin/v1/restore {"format":1,"of":"<a>"}`, func(c *Client) error {
 			return c.Restore(t.Context(), json.RawMessage(`{"format": 1, "of": "<a>"}`))
 		}},
-		{"check", `POST /admin/v1/restore/check {"format": 1, "of": "<a>"}`, func(c *Client) error {
+		{"check", `POST /admin/v1/restore/check {"format":1,"of":"<a>"}`, func(c *Client) error {
 			return c.Restorable(t.Context(), json.RawMessage(`{"format": 1, "of": "<a>"}`))
 		}},
 		{"cancel", `POST /admin/v1/schedule/clear {"id":7}`, func(c *Client) error { return c.Cancel(t.Context(), 7) }},
@@ -808,21 +807,58 @@ func TestClientBodyNotJSON(t *testing.T) {
 	bad := Act{Name: "clock-scale", Body: func() {}}
 	_, scheduled := c.Schedule(t.Context(), noon, bad)
 	_, never := c.Schedule(t.Context(), time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC), Act{Name: "clock-scale"})
-	for i, err := range []error{c.Do(t.Context(), bad), scheduled, never} {
+	// A body that the node could read in two ways, or not at all, is not sent either.
+	twice := c.Restore(t.Context(), json.RawMessage(`{"a":1,"a":2}`))
+	latin := c.Restorable(t.Context(), json.RawMessage("{\"a\":\"\xff\"}"))
+	for i, err := range []error{c.Do(t.Context(), bad), scheduled, never, twice, latin, c.Restore(t.Context(),
+		json.RawMessage(`{"a":`))} {
 		if err != ErrBody {
 			t.Error(i, err)
 		}
 	}
 }
 
-// sameAnswer is a node with no wire, which gives every request one answer.
-type sameAnswer struct {
-	status int
-	body   []byte
+// A snapshot is the node's own. It comes as the node wrote it, and goes back without its spaces, every member, number and string
+// meaning what it did.
+func TestClientSnapshotReturns(t *testing.T) {
+	t.Parallel()
+	const taken = `{ "format": 1, "z": {"later": null, "count": 18446744073709551617}, "n": [1.0, -0, 1E+2, 1e400,
+		0.1000000000000000055], "s": "\u0061\/<>&\u2028\ud83d\ude00" }`
+	const sent = `{"format":1,"z":{"later":null,"count":18446744073709551617},"n":[1.0,-0,1E+2,1e400,0.1000000000000000055],` +
+		`"s":"a/<>&\u2028\U0001F600"}`
+	var got string
+	c := startNode(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			io.WriteString(w, taken)
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		got = string(body)
+	})
+	snapshot, err := c.Snapshot(t.Context())
+	if err != nil || string(snapshot) != taken {
+		t.Fatalf("got %s, %v", snapshot, err)
+	}
+	// The two characters that are written as escapes above stand for themselves on the wire.
+	want := strings.NewReplacer(`\u2028`, "\u2028", `\U0001F600`, "\U0001F600").Replace(sent)
+	if err := c.Restore(t.Context(), snapshot); err != nil || got != want {
+		t.Errorf("sent %s, %v, want %s", got, err, want)
+	}
 }
 
-func (a sameAnswer) RoundTrip(*http.Request) (*http.Response, error) {
-	return &http.Response{StatusCode: a.status, Body: io.NopCloser(bytes.NewReader(a.body))}, nil
+// A path of the node's document goes on the node's address, so one that does not start with a slash would name another host.
+func TestClientPathOfDocument(t *testing.T) {
+	t.Parallel()
+	for _, path := range []string{"@elsewhere.invalid/x", "00", ""} {
+		asked := 0
+		c := startNode(t, func(w http.ResponseWriter, _ *http.Request) {
+			asked++
+			fmt.Fprintf(w, `{"paths":{%q:{"post":{"operationId":"clock-scale"}},"/b":{"post":{"operationId":"b"}}}}`, path)
+		})
+		if err := c.Do(t.Context(), Act{Name: "clock-scale"}); err != ErrNoAct || asked != 1 {
+			t.Errorf("%q: %v after %d requests", path, err, asked)
+		}
+	}
 }
 
 func FuzzAnswer(f *testing.F) {
@@ -837,14 +873,24 @@ func FuzzAnswer(f *testing.F) {
 		`"changes":[{"seq":1,"at":"2026-03-04T12:00:00Z","key":"a"}],`+
 		`"entries":[{"id":1,"act":"a","due":"2026-03-04T12:00:00Z","state":"fired"}]}`))
 	f.Add(200, []byte(testDocument))
+	f.Add(285, []byte(`{"paths":{"00":{"0":{"operationId":"clock-scale"}}}}`))
 	f.Add(401, []byte("{}"))
 	f.Add(403, []byte(`{"reason":"a-secret"}`))
+	// One node and one client for all inputs: a connection of its own for each would leave the computer without ports.
+	var answer atomic.Pointer[http.HandlerFunc]
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { (*answer.Load())(w, r) }))
+	f.Cleanup(s.Close)
+	node, err := Dial(s.Listener.Addr().String(), func() string { return testToken })
+	if err != nil {
+		f.Fatal(err)
+	}
 	f.Fuzz(func(t *testing.T, status int, body []byte) {
 		if status < 200 || status > 599 {
 			return
 		}
-		node := dialTo(t, "127.0.0.1:1")
-		node.transport = sameAnswer{status, body}
+		h := answering(status, string(body))
+		answer.Store(&h)
+		node.known = nil // the document is of this input too
 		for name, call := range readCalls {
 			got, err := call(t.Context(), node)
 			denied := status == http.StatusUnauthorized || status == http.StatusForbidden

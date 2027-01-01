@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"math"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/sineferro/libhootl/clock"
@@ -1035,6 +1037,50 @@ func TestPhysicsRefused(t *testing.T) {
 	_, _, err := heatedAt("gpu-node", nil, func(p *platform.Platform) { p.Physics.Parts[0].Body.Stores = 0 })
 	if !errors.Is(err, machine.ErrConfig) {
 		t.Errorf("New = %v, want ErrConfig", err)
+	}
+}
+
+// A block that names no signal is for who simulates the machine from outside: the machine starts as it would without it.
+func TestPhysicsSilent(t *testing.T) {
+	tree, disk := fstest.MapFS{}, os.DirFS(filepath.Join("..", "testing", "roost", "platforms", "gpu-node"))
+	if err := fs.WalkDir(disk, ".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, err := fs.ReadFile(disk, path)
+		tree[path] = &fstest.MapFile{Data: data}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	text := string(tree["hardware.yaml"].Data)
+	before, rest, ok := strings.Cut(text, "\nphysics:")
+	_, after, also := strings.Cut(rest, "\nwiring:")
+	if !ok || !also {
+		t.Fatal("no block physics before wiring")
+	}
+	tree["hardware.yaml"] = &fstest.MapFile{Data: []byte(before + `
+physics:
+  from: invented
+  air: {stops: 175, streams: {upper: {full: 30}, lower: {full: 12}}}
+  movers: {"fan{1..10}": {turning: 150}}
+  parts:
+    "gpu{1..8}": {idle: 70, busy: 700, while: host.power, stores: 900, within: 0.02, passes: 40}
+    "cpu{1..2}": {idle: 150, while: host.power, stores: 600, passes: 25}
+    "nic{1..8}": {idle: 20, while: host.power, stores: 200, passes: 7}
+    bmc: {idle: 10, stores: 200, passes: 7}
+  supplies: {"psu{1..6}": {rated: 2700, stores: 2000, passes: 50, loss: [0, 0, 0]}}
+wiring:` + after)}
+	silent, err := platform.Load(tree, platform.Selection{Bundle: "b1"})
+	if err != nil || silent.Physics == nil || !silent.Physics.Silent {
+		t.Fatalf("the block is not a silent one: %v", err)
+	}
+	with, clk := heated(t, "gpu-node", nil, func(p *platform.Platform) { p.Physics = silent.Physics })
+	without, other := heated(t, "gpu-node", nil, func(p *platform.Platform) { p.Physics = nil })
+	clk.Advance(time.Minute)
+	other.Advance(time.Minute)
+	if got, want := saved(t, with), saved(t, without); !bytes.Equal(got, want) {
+		t.Errorf("with a silent block the machine is\n%s\nand without one\n%s", got, want)
 	}
 }
 

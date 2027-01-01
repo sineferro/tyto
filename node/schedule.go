@@ -60,7 +60,9 @@ type schedule struct {
 // scheduling is what a schedule asks of its node.
 type scheduling struct {
 	index int // the node's, for the test's hook
-	clk   clock.Clock
+	// failure is told of each entry that failed, once the schedule counts it.
+	failure func()
+	clk     clock.Clock
 	// make has the operator API do act with body: the status it answers, and the reason it gives with a refusal.
 	make func(act string, body []byte) (status int, reason string)
 	// refuses is why the node never takes act from a schedule, nil where it may.
@@ -376,6 +378,9 @@ func (s *schedule) finish(e *entry, status int, reason string) {
 	s.trim()
 	s.idle.Broadcast()
 	s.mu.Unlock()
+	if status/100 != 2 && s.failure != nil {
+		s.failure()
+	}
 	crashPoint(s.index, "scheduled")
 }
 

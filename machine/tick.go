@@ -9,14 +9,14 @@ import (
 	"time"
 
 	"github.com/sineferro/roost/platform/statekey"
-	"github.com/sineferro/tyto/machine/heat"
 	"github.com/sineferro/tyto/machine/signal"
+	"github.com/sineferro/updraft/device"
 )
 
 var tickCause = Command{From: Source{Kind: Scheduler}, Act: Tick{}}
 
 // signals plans the hardware's signal graph into vals, the initial state, and has every signal there read that may be sampled.
-func (m *Core) signals(g *signal.Graph, dev *heat.Device, vals map[statekey.Key]Value) error {
+func (m *Core) signals(g *signal.Graph, dev *device.Device, vals map[statekey.Key]Value) error {
 	m.sig.graph, m.sig.order, m.sig.moving = g, g.Order(), g.Moving()
 	n := len(m.sig.order)
 	on := func(region string) bool { return lit(m.head.text(statekey.Key(region))) }

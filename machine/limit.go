@@ -19,12 +19,12 @@ var ErrLimitNumber = errors.New("a limit with no number, or with another than it
 
 // limited is a signal that has limits, by its place in order.
 type limited struct {
-	signal     string
-	at         int
-	rule       platform.LimitRule
-	hysteresis int64       // the metal's
-	limits     []limitPlan // the mildest first, the lower ones before the upper
-	tells      *Range      // what the sensors of the signal can tell, nil where none does
+	signal  string
+	at      int
+	rule    platform.LimitRule
+	limits  []limitPlan // the mildest first, the lower ones before the upper
+	tells   *Range      // what the sensors of the signal can tell, nil where none does
+	derived *Derived    // nil for the limits of the hardware
 }
 
 // limitPlan is one limit of a signal. Its fact, the key that is there while the signal is past the threshold that the
@@ -37,6 +37,8 @@ type limitPlan struct {
 	stated              platform.LimitNumber
 	text                string // the metal's number, which the start gives and nothing changes
 	at                  int64  // and that in millionths
+	hysteresis          int64  // and its hysteresis
+	band                string // which this is the text of
 }
 
 // trip is a limit that takes the power of a computer.
@@ -55,11 +57,14 @@ func (m *Core) limitsOf(vals map[statekey.Key]Value) error {
 	rules := m.hw.Limited()
 	m.sig.limits = map[string]*limitPlan{}
 	for i, id := range m.sig.order {
+		l := limited{signal: id, at: i, rule: m.hw.Limits[rules[id]]}
 		if rules[id] == "" {
-			continue
+			if l.derived = m.derived[id]; l.derived == nil {
+				continue
+			}
+			l.rule = l.derived.Rule
 		}
-		rule := m.hw.Limits[rules[id]]
-		l := limited{signal: id, at: i, rule: rule, hysteresis: rule.Hysteresis.Value()}
+		rule := l.rule
 		if r, told := m.ranges[id]; told {
 			l.tells = &r
 		}
@@ -70,7 +75,8 @@ func (m *Core) limitsOf(vals map[statekey.Key]Value) error {
 			}
 			p := limitPlan{word: word, fact: statekey.Limit(id, word), number: statekey.LimitNumber(id, word),
 				metal: statekey.MetalLimit(id, word), slot: len(m.sig.lay.keys),
-				metalSlot: len(m.sig.lay.keys) + 1, stated: stated}
+				metalSlot: len(m.sig.lay.keys) + 1, stated: stated, band: l.band(statekey.HysteresisOf(word))}
+			p.hysteresis, _, _ = signal.Number(p.band)
 			if _, held := vals[p.number]; !held && !stated.Captured() {
 				vals[p.number] = Value{Text: stated.Text, Validity: Valid}
 			}
@@ -143,11 +149,11 @@ func (p *limitPlan) past(in slots) bool {
 // told is what the controller holds the reading to, in millionths, and whether it does.
 func (p *limitPlan) told(l *limited, in slots) (at, hysteresis int64, held bool) {
 	if _, other := in.slot(p.metalSlot); !other {
-		return p.at, l.hysteresis, true
+		return p.at, p.hysteresis, true
 	}
 	v, _ := in.get(p.number)
 	at, _, held = signal.Number(v.Text)
-	hysteresis = l.hysteresis
+	hysteresis = p.hysteresis
 	if v, given := in.get(statekey.LimitHysteresis(l.signal, statekey.HysteresisOf(p.word))); given {
 		hysteresis, _, _ = signal.Number(v.Text)
 	}
@@ -222,11 +228,11 @@ func (l *limited) stands(tx *txn, n int64, reads bool) bool {
 // passed says whether n is past what the controller holds the reading to, and metalPassed what the metal does.
 func (p *limitPlan) passed(l *limited, in slots, n int64, reads, stood bool) bool {
 	at, hysteresis, held := p.told(l, in)
-	return held && reads && platform.Passed(p.word, n, at, hysteresis, stood)
+	return held && reads && l.beyond(p, n, at, hysteresis, stood)
 }
 
 func (p *limitPlan) metalPassed(l *limited, n int64, reads, stood bool) bool {
-	return reads && platform.Passed(p.word, n, p.at, l.hysteresis, stood)
+	return reads && l.beyond(p, n, p.at, p.hysteresis, stood)
 }
 
 func (p *limitPlan) metalValue(past bool) Value {

@@ -1,0 +1,13 @@
+# A switch that takes its air in at the rear and blows it out at its ports. Every value is invented.
+apiVersion: roost/v1
+kind: Layout
+from: invented
+size: [440, 43, 500]
+airflow: rear-to-front  # out at the ports
+parts:
+  asic: {at: [180, 5, 200], size: [80, 30, 80]}
+  "fan{1..4}": {at: [100, 3, 440], size: [40, 36, 50], step: [60, 0, 0]}
+  "psu{1..2}": {at: [10, 3, 270], size: [70, 36, 220], step: [350, 0, 0]}
+air:
+  main: {fans: ["fan{1..4}"], past: [asic]}
+  supplies: {fans: ["psu{1..2}"], past: ["psu{1..2}"]}

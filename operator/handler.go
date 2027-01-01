@@ -3,12 +3,17 @@
 package operator
 
 import (
+	"cmp"
 	"context"
 	"math"
 	"net/http"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/sineferro/libhootl/api/eventlog"
+	"github.com/sineferro/libhootl/clock"
+	htime "github.com/sineferro/libhootl/clock/duration"
+	"github.com/sineferro/libhootl/net/httpserver"
 
 	"github.com/sineferro/tyto/controller/update"
 	"github.com/sineferro/tyto/nodeapi"
@@ -118,10 +123,16 @@ func (bl *builder) machineReads() {
 		})
 	}
 	if b.Changes != nil {
-		add(bl, openRead("machine/changes", http.StatusBadRequest), 0, func(ctx context.Context, in *struct {
-			After uint64 `query:"after"`
-		}) (*reply[bodies.MachineChanges], error) {
-			c := b.Changes(in.After)
+		add(bl, openRead("machine/changes", http.StatusBadRequest, http.StatusServiceUnavailable), 0, func(ctx context.Context,
+			in *struct {
+				After uint64         `query:"after"`
+				Wait  htime.Duration `query:"wait"`
+				Mark  string         `query:"mark"`
+			}) (*reply[bodies.MachineChanges], error) {
+			c, err := bl.awaited(ctx, in.After, in.Mark, in.Wait.Duration)
+			if err != nil {
+				return nil, err
+			}
 			c.Changes = some(changesFor(ctx, c.Changes))
 			c.Seed = bl.seedFor(ctx)
 			return &reply[bodies.MachineChanges]{c}, nil
@@ -148,6 +159,52 @@ func (bl *builder) machineReads() {
 		})
 	}
 }
+
+// awaited is the changes after after, held while there are none until there is one, or something else to tell, or the wait is
+// over, or ctx ends. It is not held where mark is given and is not that of the changes.
+func (bl *builder) awaited(ctx context.Context, after uint64, mark string, wait time.Duration) (
+	bodies.MachineChanges, error) {
+	b := bl.b
+	if wait < 0 || wait > nodeapi.MaxWait {
+		return bodies.MachineChanges{}, ErrBody
+	}
+	if wait == 0 {
+		return b.Changes(after), nil
+	}
+	stirs := b.Stirs
+	if stirs == nil {
+		stirs = func() (<-chan struct{}, <-chan struct{}) { return nil, nil }
+	}
+	changed, otherwise := stirs()
+	c := b.Changes(after)
+	if tells(c) || mark != "" && mark != c.Mark {
+		return c, nil
+	}
+	done, ok := httpserver.MayWait(ctx)
+	if !ok {
+		return c, eventlog.ErrBusy
+	}
+	defer done()
+	ctx, cancel := clock.WithTimeout(ctx, cmp.Or(b.Real, clock.Real()), wait)
+	defer cancel()
+	for {
+		select {
+		case <-otherwise:
+		case <-ctx.Done():
+		case <-changed:
+			// A change of nothing that the operator is told of is none to answer with.
+			changed, _ = stirs()
+			if c = b.Changes(after); !tells(c) {
+				continue
+			}
+			return c, nil
+		}
+		return b.Changes(after), nil
+	}
+}
+
+// tells says whether c has more for a caller than that nothing changed.
+func tells(c bodies.MachineChanges) bool { return len(c.Changes) > 0 || !c.Whole || c.More }
 
 // lists serves the rows that read gives at path, where the node has them.
 func lists[T any](bl *builder, path string, read func() ([]T, error)) {

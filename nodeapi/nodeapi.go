@@ -45,6 +45,12 @@ type Node interface {
 	Machine(ctx context.Context) (Machine, error)
 	// Changes is what changed in the machine after the change numbered after, within the life Machine gave.
 	Changes(ctx context.Context, after uint64) (Changes, error)
+	// ChangesWait is Changes, but where there is no change to tell it answers only once there is one, once Wrong is another,
+	// once a restore is done or a new life begins, once the node stops, or once wait has passed, in real time. With the Mark of
+	// the last answer as mark, it answers at once where the node's is another, so that nothing that happened between the two
+	// calls waits; "" compares nothing. A wait below 0 or above MaxWait is refused, and a node whose tyto cannot wait is
+	// ErrTooOld.
+	ChangesWait(ctx context.Context, after uint64, mark string, wait time.Duration) (Changes, error)
 	// Alarms are the alarms of the machine, by name, and what each stands by. A change at an alarm's key, as statekey has them,
 	// says that they are to be read again. A node that has none to give is a Refusal of 404.
 	Alarms(ctx context.Context) ([]bodies.Alarm, error)
@@ -73,6 +79,7 @@ type Node interface {
 	Restorable(ctx context.Context, snapshot json.RawMessage) error
 	// Restore makes a snapshot the node's state, whole, or refuses and changes nothing. What was pending in it keeps the time
 	// that it had left. It waits for the requests that the node has under way, and may be done after its answer was given up.
+	// The client sends a snapshot, here and to Restorable, as compact JSON: its spaces may go, and nothing that it says.
 	Restore(ctx context.Context, snapshot json.RawMessage) error
 }
 
@@ -151,6 +158,9 @@ const (
 // MaxChanges is the most changes that one Changes has. It has fewer where those of the next instant do not all fit.
 const MaxChanges = 4096
 
+// MaxWait is the longest that ChangesWait holds its answer.
+const MaxWait = time.Minute
+
 // Act is an act of the operator API by its operation id, as machine-ac-loss, and its body.
 type Act struct {
 	Name string
@@ -216,12 +226,14 @@ type Value struct{ Text, Validity string }
 // the machine is to be read again.
 type Changes struct {
 	Seed    string // Status's
+	Mark    string // differs whenever the run, Life or Wrong does, for ChangesWait; none of a tyto that does not tell it
 	Now     time.Time
 	Life    int
 	Seq     uint64
 	Whole   bool
 	More    bool
 	Changes []Change
+	Wrong   map[string]uint64 // as Status.Wrong gives it, of the same read; none of a tyto that does not tell it here
 }
 
 // Change is a key's new value, or that the machine no longer holds the key.

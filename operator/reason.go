@@ -35,7 +35,8 @@ const readOnly = "read-only"
 
 // givesReason says whether a refusal of status may give a reason.
 func givesReason(status int) bool {
-	return status == http.StatusBadRequest || status == http.StatusForbidden || status == http.StatusConflict
+	return status == http.StatusBadRequest || status == http.StatusForbidden || status == http.StatusConflict ||
+		status == http.StatusServiceUnavailable
 }
 
 // reasonBody is the body of a refusal that gives a reason.

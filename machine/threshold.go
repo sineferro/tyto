@@ -3,10 +3,10 @@
 package machine
 
 import (
-	"cmp"
 	"maps"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/sineferro/roost/platform"
 	"github.com/sineferro/roost/platform/signal"
@@ -152,7 +152,7 @@ func (l *limited) first() map[string]string {
 	out := map[string]string{}
 	for _, p := range l.limits {
 		out[p.word] = p.text
-		out[statekey.HysteresisOf(p.word)] = cmp.Or(l.rule.Hysteresis.Text, "0")
+		out[statekey.HysteresisOf(p.word)] = p.band
 	}
 	return out
 }
@@ -171,6 +171,9 @@ func (l *limited) thresholds(get func(statekey.Key) (Value, bool)) map[string]st
 // refusal is the constraint that refuses these thresholds, "" for none. What the metal has is never out of range.
 func (l *limited) refusal(held map[string]string) string {
 	first := l.first()
+	if l.derived != nil && maps.EqualFunc(held, first, sameNumber) {
+		return ""
+	}
 	for i := range l.limits {
 		p := &l.limits[i]
 		side := statekey.HysteresisOf(p.word)
@@ -178,8 +181,8 @@ func (l *limited) refusal(held map[string]string) string {
 		if l.tells != nil && is && !sameNumber(held[p.word], p.text) && (n < l.tells.Low || n > l.tells.High) {
 			return LimitRange
 		}
-		if h, _, _ := signal.Number(held[side]); !sameNumber(held[side], first[side]) &&
-			(l.tells != nil && l.tells.Hysteresis > 0 && h > l.tells.Hysteresis || is && !l.ends(side, n, h)) {
+		if h, _, _ := signal.Number(held[side]); !sameNumber(held[side], first[side]) && (l.derived != nil && l.derived.Uneven ||
+			l.tells != nil && l.tells.Hysteresis > 0 && h > l.tells.Hysteresis || is && !l.ends(side, n, h)) {
 			return LimitRange
 		}
 	}
@@ -198,7 +201,7 @@ func (l *limited) ends(side string, n, hysteresis int64) bool {
 	} else if n > 0 {
 		low = 0
 	}
-	if side == statekey.UpperHysteresis {
+	if (side == statekey.UpperHysteresis) != l.falls() {
 		return n-hysteresis > low
 	}
 	return n+hysteresis < high
@@ -215,6 +218,9 @@ func (l *limited) ordered(held map[string]string) bool {
 	}
 	_, why := r.Disorder(func(s platform.StatedLimit) (int64, bool) {
 		n, _, ok := signal.Number(held[s.Limit])
+		if l.falls() {
+			n = -n // the upper limits are the lesser numbers
+		}
 		return n, ok
 	})
 	return why == ""
@@ -315,10 +321,17 @@ func (m *Core) rethink(l *limited, vals map[statekey.Key]Value) {
 	}
 }
 
-// dropMetals takes from vals, a snapshot's, the thresholds of limits that this machine does not have.
+// dropMetals takes from vals, a snapshot's, the thresholds of limits that this machine does not have. Of a signal with no
+// limits in the hardware, which has those of a record at one level and not at another, it takes all else of them too.
 func (m *Core) dropMetals(vals map[statekey.Key]Value) {
 	for k := range vals {
-		if _, known := m.pl.known[k]; k.Class() != statekey.MetalLimitKey || known {
+		if _, known := m.pl.known[k]; known {
+			continue
+		}
+		if m.ofRecord(k) {
+			delete(vals, k)
+		}
+		if k.Class() != statekey.MetalLimitKey {
 			continue
 		}
 		delete(vals, k)
@@ -328,6 +341,32 @@ func (m *Core) dropMetals(vals map[statekey.Key]Value) {
 			delete(vals, h)
 		}
 	}
+}
+
+// ofRecord says whether k is a fact or a number of a limit that only a record can give a signal.
+func (m *Core) ofRecord(k statekey.Key) bool {
+	id := k.Owner()
+	switch k.Class() {
+	case statekey.LimitKey:
+	case statekey.QuantityKey:
+		var word string
+		if id, word, _ = cutLast(k.Name()); !isHysteresis(word) && !slices.Contains(statekey.Limits, word) {
+			return false
+		}
+	default:
+		return false
+	}
+	_, is := m.hw.Signals[id]
+	_, limited := m.hw.LimitsOf(id)
+	return is && !limited
+}
+
+func cutLast(name string) (before, after string, found bool) {
+	i := strings.LastIndexByte(name, '.')
+	if i < 0 {
+		return name, "", false
+	}
+	return name[:i], name[i+1:], true
 }
 
 // sameNumber says whether two texts are one number, or both none.

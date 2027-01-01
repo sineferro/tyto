@@ -10,6 +10,7 @@ import (
 
 	"github.com/sineferro/roost/start/admission"
 	"github.com/sineferro/roost/testing/machines"
+	"github.com/sineferro/tyto/testing/local"
 )
 
 const (
@@ -57,12 +58,9 @@ func TestCapturesOnSwitches(t *testing.T) {
 	}
 }
 
-// besides is what a check lists beside the notices of the test roost as it is, whose platforms with physics are made up.
+// besides is what a check lists beside what it says of the test roost as it is.
 func besides(report []string, err error) ([]string, error) {
-	const notice = "/hardware.yaml: /physics: every number is invented"
-	return slices.DeleteFunc(report, func(line string) bool {
-		return line == "platforms/gpu-node"+notice || line == "platforms/liquid-tray"+notice
-	}), err
+	return slices.DeleteFunc(local.Fold(report), func(line string) bool { return slices.Contains(local.Remarks, line) }), err
 }
 
 // twoPowers is the pair tree with a capture of it host on and one host off, beside the primary machine.
