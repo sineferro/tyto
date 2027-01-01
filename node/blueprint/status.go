@@ -30,7 +30,7 @@ func (mo *Model) sourced() []profile.Sourced {
 // inventedPhysics are the numbers of the platform's physics that nobody published or measured, by what they are of. After a thing
 // that states some numbers and leaves out others, those it leaves out are named.
 func inventedPhysics(d *physics.Device) []profile.Sourced {
-	if d == nil {
+	if d == nil || d.Silent {
 		return nil
 	}
 	var out []profile.Sourced

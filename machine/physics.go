@@ -76,9 +76,10 @@ func (k known) powered(o known) bool {
 		slices.Equal(k.on.Supplies, o.on.Supplies)
 }
 
-// deviceOf is the device of a hardware's physics, nil where it has none.
+// deviceOf is the device of a hardware's physics, nil where it has none. A block that names no signal is passed over: the
+// machine could neither hear nor tell of what it worked out, which is for who simulates the machine from outside.
 func deviceOf(d *physics.Device) (*device.Device, error) {
-	if d == nil {
+	if d == nil || d.Silent {
 		return nil, nil //nolint:nilnil // most machines have none
 	}
 	return device.New(d)

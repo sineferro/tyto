@@ -129,4 +129,9 @@ func TestInventedPhysics(t *testing.T) {
 	if got := inventedPhysics(d); !slices.Equal(got, want) {
 		t.Errorf("the status names %+v, want %+v", got, want)
 	}
+	// Of a block that the machine passes over, nothing is made up.
+	d.Silent = true
+	if got := inventedPhysics(d); got != nil {
+		t.Errorf("of a silent block the status names %+v", got)
+	}
 }

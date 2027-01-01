@@ -859,6 +859,7 @@ platform whose hardware file has a block `physics` has such a model, as the next
 Where the platform has physics, a machine works out what its parts draw, how fast its fans turn, how much air and coolant passes
 and how warm each part gets, and the signals that the block names read that. Each second of the node's clock is one step, whether
 anybody reads or not, so ten minutes come to the same by `clock-advance` as by waiting.
+A block `physics` that names no signal is for a simulator of the site: the machine passes over it and does as it would without one.
 
 The test roost's platform `gpu-node` is a server that does so, with a layout and numbers that are made up. Its scenario
 `heat-throttle` gives the GPUs work by `machine-inputs` of `gpu1.load` and the like, warms the air at `chassis.inlet` so that
