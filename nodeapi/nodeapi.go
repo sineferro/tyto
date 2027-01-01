@@ -79,6 +79,7 @@ type Node interface {
 	Restorable(ctx context.Context, snapshot json.RawMessage) error
 	// Restore makes a snapshot the node's state, whole, or refuses and changes nothing. What was pending in it keeps the time
 	// that it had left. It waits for the requests that the node has under way, and may be done after its answer was given up.
+	// The client sends a snapshot, here and to Restorable, as compact JSON: its spaces may go, and nothing that it says.
 	Restore(ctx context.Context, snapshot json.RawMessage) error
 }
 

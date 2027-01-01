@@ -16,8 +16,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
+	"github.com/sineferro/libhootl/api/client"
 	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/libhootl/clock/duration"
 	"github.com/sineferro/libhootl/files/bounded"
@@ -34,8 +36,9 @@ var (
 	ErrTooOld     = errors.New("nodeapi: the node's tyto is too old")
 	errOldChanges = fmt.Errorf("%w: it has no seed or no 'more' with the changes of its machine", ErrTooOld)
 	errOldWait    = fmt.Errorf("%w: it does not wait for the changes of its machine", ErrTooOld)
-	// ErrBody is an act whose body or instant has no JSON form. Nothing was sent.
-	ErrBody = errors.New("nodeapi: the act cannot be written as JSON")
+	// ErrBody is an act whose body or instant has no JSON form, or a snapshot or a question that is not JSON that can be sent:
+	// one value, no name twice in an object, and UTF-8. Nothing was sent.
+	ErrBody = errors.New("nodeapi: what is to be sent cannot be written as JSON")
 )
 
 const (
@@ -91,10 +94,8 @@ type Client struct {
 	// the first request, or stays nil.
 	Reader func(context.Context) string
 
-	host      string
-	token     func() string
-	transport http.RoundTripper
-	clock     clock.Clock
+	api   *client.Client
+	clock clock.Clock
 
 	reading chan struct{}    // held while known is read or written, so that a caller can give up its wait
 	known   map[string]known // by operation id, nil until the node's document is read
@@ -105,15 +106,26 @@ var _ Node = (*Client)(nil)
 // Dial is a client of the node whose operator API is at address, host:port or unix:/path. It does not connect yet. The token may
 // be another by the next request: it is asked for at each, from many goroutines.
 func Dial(address string, token func() string) (*Client, error) {
-	host, transport, err := Transport(address)
-	if err != nil {
+	return dial(address, token, clock.Real())
+}
+
+func dial(address string, token func() string, clk clock.Clock) (*Client, error) {
+	if _, _, err := Transport(address); err != nil {
 		return nil, err
 	}
-	return &Client{host: host, token: token, transport: transport, clock: clock.Real(), reading: make(chan struct{}, 1)}, nil
+	at := address
+	if !strings.HasPrefix(at, "unix:") {
+		at = "http://" + at
+	}
+	api, err := client.Dial(client.Config{Address: at, Token: token, MaxAnswer: MaxAnswer, Clock: clk})
+	if err != nil {
+		return nil, ErrAddress
+	}
+	return &Client{api: api, clock: clk, reading: make(chan struct{}, 1)}, nil
 }
 
 // Close ends the connections that no request uses.
-func (c *Client) Close() { (&http.Client{Transport: c.transport}).CloseIdleConnections() }
+func (c *Client) Close() { c.api.Close() }
 
 // Transport reaches the operator API at address, in either form that Dial takes, whatever a request names. The host is for the
 // requests' URLs.
@@ -255,8 +267,9 @@ func (c *Client) changes(ctx context.Context, after uint64, mark string, wait ti
 			query += "&mark=" + url.QueryEscape(mark)
 		}
 	}
-	if err := c.within(ctx, max(wait, 0)+defaultLimit, func(ctx context.Context) error {
-		return c.send(ctx, getMachineChanges, query, nil, &w)
+	limit := max(wait, 0) + defaultLimit
+	if err := c.within(ctx, limit, func(ctx context.Context) error {
+		return inWords(ctx, c.ask(ctx, "", getMachineChanges, query, nil, &w, limit))
 	}); err != nil {
 		return Changes{}, false, err
 	}
@@ -404,14 +417,11 @@ func (c *Client) readToken(ctx context.Context) (string, error) {
 }
 
 func (c *Client) askAsReader(ctx context.Context, token string, op operation, query string, body []byte, out any) error {
-	status, got, err := c.ask(ctx, token, op, query, body)
-	switch {
-	case err != nil:
-		return err
-	case status == http.StatusForbidden:
-		return refusal(status, got)
+	err := c.ask(ctx, token, op, query, body, out, 0)
+	if no, is := errors.AsType[*client.Refusal](err); is && no.Status == http.StatusForbidden {
+		return &Refusal{Status: no.Status, Reason: word(no.Reason)}
 	}
-	return answer(op, status, got, out)
+	return inWords(ctx, err)
 }
 
 func (c *Client) read(ctx context.Context, id string, send func(context.Context, operation, any) error) (
@@ -555,6 +565,10 @@ func (c *Client) operations(ctx context.Context, anew bool) (map[string]known, e
 func operationsOf(w documentBody) map[string]known {
 	all := map[string]known{}
 	for path, item := range w.Paths {
+		// A path goes on the address as it is: any other would change the host, and take the token there.
+		if !strings.HasPrefix(path, "/") {
+			continue
+		}
 		for method, raw := range item {
 			var op struct {
 				ID        string                     `json:"operationId"`
@@ -598,73 +612,62 @@ func (c *Client) within(caller context.Context, limit time.Duration, f func(cont
 }
 
 func (c *Client) send(ctx context.Context, op operation, query string, body []byte, out any) error {
-	status, got, err := c.ask(ctx, c.token(), op, query, body)
+	return inWords(ctx, c.ask(ctx, "", op, query, body, out, 0))
+}
+
+// ask reads what the node answers to a token, "" for that of the client, into out, nil for an answer that nobody reads. The
+// api client limits each request too where the context tells no deadline, as that of within does not: a limit of 0 is its usual
+// one, and no limit here may be shorter than that of within.
+func (c *Client) ask(ctx context.Context, token string, op operation, query string, body []byte, out any,
+	limit time.Duration) error {
+	with, err := url.ParseQuery(query)
 	if err != nil {
+		return errNotAPI
+	}
+	call := client.Call{Method: op.method, Path: op.path, Query: with, Token: token, Limit: limit}
+	if body != nil {
+		v := jsontext.Value(body)
+		if !v.IsValid() { // it would not be written, and the node be blamed
+			return ErrBody
+		}
+		call.Body = v
+	}
+	if out == nil {
+		return c.api.Do(ctx, call, nil)
+	}
+	var got jsontext.Value
+	if err := c.api.Do(ctx, call, &got); err != nil {
 		return err
 	}
-	return answer(op, status, got, out)
+	if json.Unmarshal(got, out) != nil || !op.gives.met(got) {
+		return errNotAPI
+	}
+	return nil
 }
 
-// ask gives the status and the body of what the node answers to a token.
-func (c *Client) ask(ctx context.Context, token string, op operation, query string, body []byte) (int, []byte, error) {
-	u := url.URL{Scheme: "http", Host: c.host, Path: op.path, RawQuery: query}
-	req, err := http.NewRequestWithContext(ctx, op.method, u.String(), bytes.NewReader(body))
-	if err != nil { // the method is of the node's document
-		return 0, nil, errNotAPI
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	// The transport and no http.Client: a redirect is no answer of this API.
-	resp, err := c.transport.RoundTrip(req)
-	if err != nil {
-		return 0, nil, unanswered(ctx, err)
-	}
-	defer resp.Body.Close()
-	got, err := bounded.Read(resp.Body, MaxAnswer)
-	if errors.Is(err, bounded.ErrTooLong) {
-		return 0, nil, ErrTooBig
-	} else if err != nil {
-		return 0, nil, unanswered(ctx, err)
-	}
-	return resp.StatusCode, got, nil
-}
-
-// unanswered is why a request got no answer, without the text of err, which may have the node's own words.
-func unanswered(ctx context.Context, err error) error {
-	var on *net.OpError
+// inWords is the error of this package for one of the client.
+func inWords(ctx context.Context, err error) error {
+	no, refused := errors.AsType[*client.Refusal](err)
+	on, unreached := errors.AsType[syscall.Errno](err)
 	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, ErrBody):
+		return ErrBody
+	case refused && (no.Status == http.StatusUnauthorized || no.Status == http.StatusForbidden):
+		return ErrToken
+	case refused:
+		return &Refusal{Status: no.Status, Reason: word(no.Reason)}
+	case errors.Is(err, bounded.ErrTooLong):
+		return ErrTooBig
+	case !errors.Is(err, client.ErrNoAnswer): // also a method that the node's document has wrong
+		return errNotAPI
 	case ctx.Err() != nil:
 		return errLate
-	case errors.As(err, &on) && on.Op == "dial":
-		return fmt.Errorf("%w: %w", errUnreachable, on.Err) // the words of this computer, or of its resolver
+	case unreached:
+		return fmt.Errorf("%w: %w", errUnreachable, on)
 	}
 	return ErrNoAnswer
-}
-
-// answer reads what a node answered to op into out, nil for an answer that nobody reads.
-func answer(op operation, status int, body []byte, out any) error {
-	switch {
-	case status >= 200 && status < 300:
-		if out != nil && (json.Unmarshal(body, out) != nil || !op.gives.met(body)) {
-			return errNotAPI
-		}
-		return nil
-	case status == http.StatusUnauthorized, status == http.StatusForbidden:
-		return ErrToken
-	case status >= 400:
-		if no := refusal(status, body); no.Reason != "" || status < 500 {
-			return no
-		}
-	}
-	return errNotAPI
-}
-
-func refusal(status int, body []byte) *Refusal {
-	var w bodies.Refused
-	_ = json.Unmarshal(body, &w)
-	return &Refusal{Status: status, Reason: word(w.Reason)}
 }
 
 var reasonWord = regexp.MustCompile("^" + bodies.ReasonForm + "$")
@@ -679,8 +682,8 @@ func word(reason string) string {
 
 // met says whether body, which is JSON, has what is needed. A list may be null, which is an empty one.
 func (n needs) met(body []byte) bool {
-	// encoding/json has read it, and takes these too. It also takes a name in other letter case, which is a missing member here.
-	d := jsontext.NewDecoder(bytes.NewBuffer(body), jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true))
+	// encoding/json has read it, and takes a name in other letter case, which is a missing member here.
+	d := jsontext.NewDecoder(bytes.NewBuffer(body))
 	if row, is := n.rows[""]; is {
 		return allHave(d, row)
 	}

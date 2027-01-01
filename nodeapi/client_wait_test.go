@@ -7,10 +7,13 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
+	"github.com/sineferro/libhootl/clock"
 	"github.com/sineferro/libhootl/clock/clocktest"
+	"github.com/sineferro/libhootl/testing/await"
 )
 
 const changesAnswer = `{"now":"2026-03-04T12:00:00Z","life":0,"seq":3,"whole":true,"more":false,"seed":"s","changes":[]`
@@ -30,7 +33,7 @@ func TestClientChangesWait(t *testing.T) {
 		if err != nil || got.Mark != "m" || got.Wrong[ScheduleFailed] != 2 || got.Wrong["failures"] != 1 {
 			t.Errorf("got %+v, %v", got, err)
 		}
-		if want := "GET /admin/v1/machine/changes?after=3&wait=1m&mark=a.1+%26"; *asked != want {
+		if want := "GET /admin/v1/machine/changes?after=3&mark=a.1+%26&wait=1m"; *asked != want {
 			t.Errorf("asked %s, want %s", *asked, want)
 		}
 		if _, err := c.ChangesWait(t.Context(), 3, "a", 0); err != nil || *asked != "GET /admin/v1/machine/changes?after=3" {
@@ -44,6 +47,35 @@ func TestClientChangesWait(t *testing.T) {
 		}
 		if got, err := c.Changes(t.Context(), 3); err != nil || got.Seq != 3 || got.Wrong != nil {
 			t.Errorf("got %+v, %v", got, err)
+		}
+	})
+	t.Run("no usual limit ends a wait before its time", func(t *testing.T) {
+		asked, release := make(chan struct{}), make(chan struct{})
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			asked <- struct{}{}
+			<-release
+			io.WriteString(w, changesAnswer+`,"runValidity":{}}`)
+		}))
+		t.Cleanup(s.Close)
+		driven := clock.NewDriven(noon)
+		c, err := dial(s.Listener.Addr().String(), func() string { return testToken }, driven)
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() {
+			_, err := c.ChangesWait(context.WithoutCancel(t.Context()), 3, "", time.Minute)
+			done <- err
+		}()
+		await.Within(t, asked, "the request")
+		driven.Advance(time.Minute + defaultLimit - 1)
+		// A limit that had ended the call would have taken its timer with it.
+		if n := driven.Waiters(); n != 2 {
+			t.Errorf("%d limits hold the call, want its own and that of the request", n)
+		}
+		close(release)
+		if err := await.Within(t, done, "the answer"); err != nil {
+			t.Errorf("it is %v", err)
 		}
 	})
 	t.Run("the usual limit runs from the end of the wait", func(t *testing.T) {
