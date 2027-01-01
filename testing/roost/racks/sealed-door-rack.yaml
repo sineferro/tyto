@@ -1,0 +1,19 @@
+# The servers of sealed-rack with a cooled door, whose coil takes what they blow out. Every value is invented.
+apiVersion: roost/v1
+kind: Rack
+from: invented
+size: [600, 2300, 1200]
+units: 48
+foot: 90
+inset: 100
+physics: {from: invented, leak: 0.9, gap: 0.15, hotShare: 0.1}
+door:
+  depth: 130
+  from: invented
+  coil: {ua: 1500, flow: 60, water: 40, exponent: 0.5, waterExponent: 0.8, waterPart: 0.25}
+  stores: 40000
+  drag: [2.5, 6]
+  passes: 6
+slots:
+  "node-{1..2}": {platform: gpu-node, unit: 2}
+  leaf: {platform: sealed-leaf, unit: 40, faces: rear}

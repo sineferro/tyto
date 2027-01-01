@@ -1,0 +1,61 @@
+# What feeds and cools the hall `sealed`, and the trip curve of its breaker. Every value is invented but the curve, read off a
+# published figure, and the coil of the doors, which is in their racks' files.
+apiVersion: roost/v1
+kind: Plant
+
+kinds:
+  breakers:
+    main: {from: read-off-a-figure, points: [[1.11, 1100], [1.2, 310], [1.395, 100], [1.55, 60], [1.8, 33]],
+      testedFrom: [0, 1], runsOn: early}
+  airHandlers:
+    unit: {from: invented, flow: 120, fan: 1200, coil: {watts: 30000, difference: 25, flow: 120, water: 80}}
+  loops:
+    plates:
+      from: invented
+      coolant: pg25
+      volume: 40
+      pumps: 2
+      pump: {head: 120, falls: 40, at: 60, watts: 400}
+      unit: {flow: 50, drop: 20}
+      common: {flow: 50, drop: 15}
+      exchanger: {watts: 55000, difference: 19, flow: 50, water: 80}
+    chilled:
+      from: invented
+      coolant: water
+      volume: 200
+      pumps: 1
+      pump: {head: 150, falls: 60, at: 200, watts: 900}
+      unit: {flow: 150, drop: 30}
+      exchanger: {watts: 60000, difference: 18, flow: 150, water: 200}
+
+feeds:
+  power: {breaker: main, rating: 90000, from: invented}
+  cooling: {}                   # with a generator behind it, so it stays
+
+halls:
+  sealed:
+    push: 200
+    dewPoint: 10
+    airHandlers:
+      "unit-{1..2}": {kind: unit, set: 22, feed: cooling, water: {temperature: 8, flow: 80}}
+
+loops:
+  trays: {kind: plates, water: {temperature: 30, flow: 80}, set: 36, hold: pressure, held: 60}
+  own-loop: {kind: plates, water: {temperature: 30, flow: 80}, set: 36, hold: pressure, held: 60}
+  doors: {kind: chilled, water: {temperature: 8, flow: 200}, set: 18, feeds: [cooling]}
+
+# What stands there, to run it without a site. The leaf's slot of each rack of servers is empty.
+stands:
+  racks:
+    "n{1..3}": {at: "sealed/row-1/{1..3}", feeds: [power], slots: {"node-{1..2}": {}}}
+    "t{1..2}": {at: "sealed/row-2/{1..2}", feeds: [power]}
+    pumps: {at: sealed/row-2/3, feeds: [power]}
+    "d{1..2}": {at: "sealed/row-3/{1..2}", feeds: [power], slots: {"node-{1..2}": {}}}
+    own: {at: sealed/row-3/3, feeds: [power]}
+  loops:
+    trays: {from: [pumps/cdu], serves: ["t{1..2}/main"]}
+    own-loop: {serves: [own/main]}
+    doors: {serves: [n3/door, "d{1..2}/door"]}
+
+jobs:
+  training: {from: invented, of: ["t1/tray-{1..4}", "t2/tray-{1..4}"], high: 1, low: 0.1, period: 2}

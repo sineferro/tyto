@@ -1,0 +1,12 @@
+apiVersion: roost/v1
+kind: Device
+# A tray of 5.2 kW on cold plates, that is no emulated machine. Every number is invented.
+from: invented
+parts:
+  "gpu{1..4}": {idle: 100, busy: 1200, stores: 300, within: 0.005, passes: 50, toAir: 0.7, limit: 85}
+  rest: {idle: 100, busy: 300}
+supplies:
+  psu1: {cord: 1, rated: 6000, efficiency: [[0.1, 0.9], [0.5, 0.96], [1, 0.95]]}
+  psu2: {cord: 2, rated: 6000, efficiency: [[0.1, 0.9], [0.5, 0.96], [1, 0.95]]}
+coolant:
+  main: {full: 6, passes: 0.6, capacity: 4.053e6, past: ["gpu{1..4}"]}

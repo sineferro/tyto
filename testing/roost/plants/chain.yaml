@@ -1,0 +1,57 @@
+# A small room whose cooling is one chain: chillers cool the facility's water, and that cools the air handlers and, through a
+# CDU, the cold plates. The power goes from the mains through a switchboard and a PDU. Every value is invented.
+apiVersion: roost/v1
+kind: Plant
+
+kinds:
+  breakers:
+    main: {from: read-off-a-figure, points: [[1.11, 1100], [1.2, 310], [1.395, 100], [1.55, 60], [1.8, 33]]}
+  airHandlers:
+    crah: {from: invented, flow: 180, fan: 2000, passes: 30, coil: {ua: 9000, flow: 180, water: 200}}
+  loops:
+    cdu:
+      from: invented
+      coolant: pg25
+      volume: 60
+      pumps: 2
+      pump: {head: 150, falls: 50, at: 60, watts: 400}
+      passes: 15
+      exchanger: {watts: 60000, difference: 15, flow: 60, water: 100}
+    chilled:
+      from: invented
+      coolant: water
+      volume: 500
+      pumps: 2
+      pump: {head: 200, falls: 80, at: 400, watts: 2500}
+      unit: {flow: 500, drop: 50}
+      chillers: {number: 2, watts: 90000, cop: 4, restart: 300}
+
+feeds:
+  board: {breaker: main, rating: 200000, from: invented}
+  pdu: {on: board, breaker: main, rating: 90000, from: invented}
+  mechanical: {on: board, breaker: main, rating: 60000, from: invented}
+  pumps: {}                     # behind a UPS that is not shown, so they go on
+
+halls:
+  small:
+    push: 200
+    airHandlers:
+      "crah{1..2}": {kind: crah, set: 20, speed: 0.6, loop: facility, feed: pumps}
+
+loops:
+  plates: {kind: cdu, loop: facility, set: 32, feeds: [pumps, pumps]}
+  facility: {kind: chilled, set: 12, feeds: [pumps, pumps], chillerFeeds: [mechanical, mechanical]}
+
+# What is plugged into the PDU reads nothing once that is dark.
+probes:
+  "r{1..4}-front": {rack: "r{1..4}", side: front, unit: 18, feed: pdu, lag: 60}
+  "r{1..4}-rear": {rack: "r{1..4}", side: rear, unit: 18, offset: [0, 50, 0], feed: pdu, lag: 60}
+  under-floor: {hall: small, side: floor, feed: pdu, lag: 60}
+
+stands:
+  racks:
+    "r{1..2}": {at: "small/a/{1..2}", feeds: [pdu]}
+    "r{3..4}": {at: "small/b/{1..2}", feeds: [pdu]}
+    liquid: {at: small/c/1, feeds: [pdu]}
+  loops:
+    plates: {serves: [liquid/main]}

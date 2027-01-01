@@ -1,0 +1,20 @@
+# Two rows of racks face a closed cold aisle, and one of liquid-cooled trays stands apart. Every value is invented.
+apiVersion: roost/v1
+kind: Hall
+from: invented
+size: [5000, 3000, 9000]
+rows:
+  a: {at: [1200, 1200], faces: north, racks: {"{1..2}": small-server-rack}}
+  b: {at: [1200, 3600], faces: south, racks: {"{1..2}": small-server-rack}}
+  c: {at: [1200, 6000], faces: south, racks: {"1": small-tray-rack}}
+aisles:
+  cold: {contains: cold, rows: [a, b]}
+physics:
+  from: invented
+  volume: 300
+  structure: {stores: 6000000, passes: 3000}
+  floor: {volume: 60, leak: 1.2}
+  aisles:
+    cold: {leak: 3, opening: 120}
+    "a/rear": {opening: 120}
+    "b/rear": {opening: 120}

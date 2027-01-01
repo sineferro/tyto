@@ -1,0 +1,11 @@
+# Eight servers that no machine emulates. Every value is invented.
+apiVersion: roost/v1
+kind: Rack
+from: invented
+size: [600, 2300, 1200]
+units: 48
+foot: 90
+inset: 100
+physics: {from: invented, leak: 0.96, gap: 0.18, hotShare: 0.1}
+slots:
+  "node-{1..8}": {device: node, unit: 3, units: 2, step: 2}

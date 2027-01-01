@@ -1,0 +1,18 @@
+# The platform cdu with physics that names no signal, for the plants: a release of tyto from before that refuses such a block.
+apiVersion: roost/v1
+kind: Hardware
+sku: synth
+computers:
+  host: {}
+components:
+  pump1: {kind: pump}
+  pump2: {kind: pump}
+  exchanger: {kind: exchanger}
+  controls: {kind: board}
+power:
+  sources: {feed-a: {external: true}}
+wiring:
+  bmc: {power: host}
+statechart:
+  host: {regions: [power, boot-progress], parentEvents: {ac-loss: propagate, ac-restore: propagate}}
+physics: {from: invented, parts: {controls: {idle: 60, busy: 60}}}

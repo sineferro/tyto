@@ -1017,7 +1017,8 @@ Print where things are at PLACE of the roost, with every range of names written 
   platforms/NAME  the parts of a machine as boxes, and what its air and its coolant pass in which order, from the
                   layout.yaml of the platform
   racks/NAME      what stands in which units of a rack, on which manifold, and whether there is a cooled door behind it
-  halls/NAME      where the racks of a hall stand, and which contained aisle each has in front of it and behind it
+  halls/NAME      where the racks of a hall stand, which contained aisle each has in front of it and behind it, and
+                  the pods of rows or racks that the hall names
 
 All lengths are millimetres: across to the right, up, and away from who looks at the front, from the lower left front corner.
 A hall is seen from its south side.

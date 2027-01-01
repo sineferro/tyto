@@ -1,0 +1,21 @@
+# A row of air-cooled servers and one of liquid-cooled ones stand back to back with the aisle between them closed, which is a
+# pod, and a third row is in the open room. With the air of the hall, by which its heat can be worked out. Every value is invented.
+apiVersion: roost/v1
+kind: Hall
+from: invented
+size: [5000, 3500, 9000]
+rows:
+  row-1: {at: [1200, 1200], faces: south, racks: {"{1..2}": sealed-rack, "3": sealed-door-rack}}
+  row-2: {at: [1200, 3600], faces: north, racks: {"{1..2}": sealed-tray-rack, "3": sealed-cdu-rack}}
+  row-3: {at: [1200, 6000], faces: south, racks: {"{1..2}": sealed-door-rack, "3": sealed-own-rack}}
+aisles:
+  hot-1: {contains: hot, rows: [row-1, row-2]}
+pods:
+  p1: {rows: [row-1, row-2], aisle: hot-1}
+  p2: {racks: [row-3/3]}           # the rack that cools its trays by a unit of its own
+physics:
+  from: invented
+  volume: 110
+  structure: {stores: 4000000, passes: 1500}
+  ceiling: {volume: 20, leak: 60}
+  aisles: {hot-1: {leak: 1.8, opening: 120}}

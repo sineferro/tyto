@@ -1,0 +1,10 @@
+# A cabinet with nothing in it but a unit that sends coolant to other racks. Every value is invented.
+apiVersion: roost/v1
+kind: Rack
+from: invented
+size: [600, 2300, 1200]
+units: 48
+foot: 90
+inset: 100
+slots:
+  cdu: {platform: sealed-cdu, unit: 1}

@@ -1,0 +1,11 @@
+# A unit that sends coolant round a rack and gives its heat to a loop of the building. Every value is invented.
+apiVersion: roost/v1
+kind: Layout
+from: invented
+size: [440, 176, 800]   # 4 units
+parts:
+  "pump{1..2}": {at: [20, 10, 100], size: [180, 150, 200], step: [210, 0, 0]}
+  exchanger: {at: [20, 10, 400], size: [390, 150, 300]}
+liquid:
+  rack: {pumps: ["pump{1..2}"], cooledBy: exchanger}    # what it sends round
+  facility: {past: [exchanger]}                         # what takes the heat away
