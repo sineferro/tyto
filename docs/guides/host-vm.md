@@ -96,6 +96,9 @@ that is killed from outside, or crashes, is a power loss to the computer, and th
 with the node, whichever way the node ends, on Linux. It can also stop the guest by itself and stay, as after an error of KVM: the
 log says so, the computer stays on, and the guest goes on at the next reset.
 
+The watchdog of a PC's chipset never resets the guest, though Linux finds one and says it runs. That of the program goes on through a
+reset, and would reset a system that is slow to boot.
+
 ### Orders from another program
 
 A device that you serve in a [slot](#devices-in-pcie-slots) may have a say in the computer that it is in, as a management card

@@ -24,16 +24,20 @@ const (
 // architecture is what the program's machine is for one: its type, and the firmware's files beside the program.
 type architecture struct {
 	machine, code, vars string
-	kcs                 string // the device of its KCS interface
-	native              string // the architecture as Go names it
-	emulated            string // the processor where it is sure to be emulated in software
-	onePort             bool   // the firmware has its console on the first serial port, whatever the platform says
-	noE1000E            bool   // the firmware does not boot from an e1000e
+	kcs                 string   // the device of its KCS interface
+	native              string   // the architecture as Go names it
+	emulated            string   // the processor where it is sure to be emulated in software
+	onePort             bool     // the firmware has its console on the first serial port, whatever the platform says
+	noE1000E            bool     // the firmware does not boot from an e1000e
+	more                []string // arguments for this type alone
 }
 
 var architectures = map[string]architecture{
 	ArchitectureX86: {machine: "q35", code: "edk2-x86_64-code.fd", vars: "edk2-i386-vars.fd", kcs: "isa-ipmi-kcs",
-		native: "amd64", emulated: "max"},
+		native: "amd64", emulated: "max",
+		// The program's chipset watchdog runs on through a reset, and Linux starts it at each boot. So it would reset a
+		// guest once more, a minute after its BMC did, where the next system is slow to come up.
+		more: []string{"-global", "ICH9-LPC.noreboot=true"}},
 	// Its KCS interface is in the slot that a PC has its chipset in, which no other device of ours takes. All that
 	// max has for Arm costs twice the time of this processor in emulation.
 	// The interrupt controller that it has by default gives all PCI devices 64 message interrupts between them, and the
@@ -87,6 +91,7 @@ func (s Settings) commandLine(vars string, disks []drive) []string {
 		"-device", "virtio-rng-pci" + guestPCI.option(rngDevice, 0),
 		"-device", "qemu-xhci,id=usb" + guestPCI.option(mediaUSB, 0),
 	}
+	args = append(args, architectures[s.Architecture].more...)
 	if !s.NoSandbox {
 		// Nothing the program is given has to spawn: a tap is opened with no script, and a rule connects to a socket.
 		args = append(args, "-sandbox", child.Sandbox)
