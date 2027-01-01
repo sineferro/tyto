@@ -230,8 +230,8 @@ its timer with `BlockUntil`; advancing first is the classic flake.
   - `functional / emulation: flash`, `cpld`, `sdk` and `boards`, a machine each: the journeys of `make emulation`, by a target
     `emulation-<journey>` for each one, two at a time but for `cpld`, which is alone. An emulated board has two processors and
     the machine four. `make` names each journey that failed.
-- `integration.yml` runs the released neighbours on this tyto, all on one machine: on a pull request, and at each push to
-  `main`. It may be red for good reason, so nothing requires it.
+- `integration.yml` runs the released neighbours on this tyto, a job on a machine of its own for each, named by its project: on
+  a pull request, and at each push to `main`. It may be red for good reason, so nothing requires it.
 - On a pull request that changes documentation alone (`scripts/docs-alone.sh`: files in `docs/`, or named `*.md`), the race run,
   the journeys and the neighbours are left out within their jobs, which then pass. On `main` everything runs.
 - `make dist` builds each release binary (no tags, `CGO_ENABLED=0`, `-trimpath`) and checks it with
