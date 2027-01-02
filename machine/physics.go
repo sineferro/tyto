@@ -27,6 +27,7 @@ type metal struct {
 	edge                   []int                   // the places in tells of what crosses the edge of the machine
 	fouls                  map[string]statekey.Key // of a part, where somebody says how dirty it is
 	sensors                []int                   // of each part, then each supply, its temperature by place in tells, or -1
+	curved                 []int                   // the movers that a curve drives, by their places in movers
 
 	warmth
 	last  known // what the last step went by or, while the start stands, what the machine started with
@@ -109,6 +110,14 @@ func (m *Core) metals(dev *device.Device) {
 	names, feeds := dev.Supplies()
 	for i, p := range names {
 		c.sources = append(c.sources, thingOf(p, "", feeds[i]))
+	}
+	// Which movers no signal tells a speed, and a curve drives instead: what the device is told says so.
+	none := func(things []thing) []bool { return make([]bool, len(things)) }
+	off := device.On{Parts: none(c.parts), Movers: none(c.movers), Supplies: none(c.sources)}
+	for i, speed := range dev.Input(off, func(string) float64 { return 0 }, func(string) bool { return false }).Speed {
+		if speed == inside.ByCurve {
+			c.curved = append(c.curved, i)
+		}
 	}
 	for i, id := range dev.Reads() {
 		at := m.sig.ix[id]
@@ -276,7 +285,7 @@ func (m *Core) rest(drawn map[int]int) (meant bool, err error) {
 		}
 		c.told[i] = signal.Told{Value: n, Scale: scale}
 		if body := slices.Index(c.sensors, i); body >= 0 {
-			*c.body(body) = c.dev.Seen(body, float64(n)/grammar.Unit, &c.bodies, &out)
+			c.dev.Seen(body, float64(n)/grammar.Unit, &in, &c.bodies, &out)
 		}
 	}
 	return !out.OutOfRange, nil
@@ -432,7 +441,8 @@ func (m *Core) goOn(tx *txn) {
 	}
 	was := c.bodies
 	c.bodies = bodies
-	c.still = slices.Equal(bodies.Parts, was.Parts) && slices.Equal(bodies.Supplies, was.Supplies)
+	c.still = slices.Equal(bodies.Parts, was.Parts) && slices.Equal(bodies.Supplies, was.Supplies) &&
+		slices.Equal(bodies.Dies, was.Dies) && slices.Equal(bodies.Speeds, was.Speeds)
 	if out.OutOfRange {
 		c.beyond++
 		c.still = false // each such second counts
@@ -454,7 +464,11 @@ func (m *Core) renewMetal(parts []string) {
 	}
 	for i, t := range slices.Concat(c.parts, c.sources) {
 		if slices.Contains(parts, t.name) {
-			*c.body(i) = c.input(now).Edge.Air.Temperature
+			air := c.input(now).Edge.Air.Temperature
+			*c.body(i) = air
+			if i < len(c.bodies.Dies) {
+				c.bodies.Dies[i] = air
+			}
 			c.stands, c.still = false, false
 		}
 	}
@@ -468,6 +482,8 @@ func (m *Core) OutOfRange() uint64 { return m.pub.beyond.Load() }
 type snapMetal struct {
 	Parts      map[string]float64 `json:"parts"`
 	Supplies   map[string]float64 `json:"supplies"`
+	Dies       map[string]float64 `json:"dies,omitempty"`   // of each part, where any has a die
+	Speeds     map[string]float64 `json:"speeds,omitempty"` // of each mover that a curve drives
 	Told       map[string]string  `json:"told"`
 	Stands     bool               `json:"stands"`
 	OutOfRange uint64             `json:"outOfRange"`
@@ -479,11 +495,17 @@ func (m *Core) snapMetal() *snapMetal {
 	if c == nil {
 		return nil
 	}
-	s := &snapMetal{Parts: map[string]float64{}, Supplies: map[string]float64{}, Told: map[string]string{},
-		OutOfRange: c.beyond}
+	s := &snapMetal{Parts: map[string]float64{}, Supplies: map[string]float64{}, Dies: map[string]float64{},
+		Speeds: map[string]float64{}, Told: map[string]string{}, OutOfRange: c.beyond}
 	s.Stands = c.stands && !c.changed(m.known(&txn{base: m.head, alarms: m.head.alarms, lostFeeds: m.lostFeeds}))
 	for i, p := range c.parts {
 		s.Parts[p.name] = c.bodies.Parts[i]
+		if c.bodies.Dies != nil {
+			s.Dies[p.name] = c.bodies.Dies[i]
+		}
+	}
+	for i, at := range c.curved {
+		s.Speeds[c.movers[at].name] = c.bodies.Speeds[i]
 	}
 	for i, p := range c.sources {
 		s.Supplies[p.name] = c.bodies.Supplies[i]
@@ -505,19 +527,29 @@ func (m *Core) warmthOf(s *snapMetal) (*warmth, bool) {
 	}
 	w := &warmth{bodies: c.dev.Start(0), stands: s.Stands, beyond: s.OutOfRange}
 	bad := false
+	// take reads into to the number that from has of name.
+	take := func(to *float64, from map[string]float64, name string, least, most float64) {
+		at, ok := from[name]
+		*to, bad = at, bad || !ok || !(at >= least && at <= most)
+	}
 	for i, p := range c.parts {
-		at, ok := s.Parts[p.name]
-		w.bodies.Parts[i], bad = at, bad || !ok || math.Abs(at) > hottestBody
+		take(&w.bodies.Parts[i], s.Parts, p.name, -hottestBody, hottestBody)
+		if w.bodies.Dies != nil {
+			take(&w.bodies.Dies[i], s.Dies, p.name, -hottestBody, hottestBody)
+		}
 	}
 	for i, p := range c.sources {
-		at, ok := s.Supplies[p.name]
-		w.bodies.Supplies[i], bad = at, bad || !ok || math.Abs(at) > hottestBody
+		take(&w.bodies.Supplies[i], s.Supplies, p.name, -hottestBody, hottestBody)
+	}
+	for i, at := range c.curved {
+		take(&w.bodies.Speeds[i], s.Speeds, c.movers[at].name, 0, 1)
 	}
 	for _, at := range c.tells {
 		n, scale, ok := grammar.Number(s.Told[m.sig.order[at]])
 		w.told, bad = append(w.told, signal.Told{Value: n, Scale: scale}), bad || !ok
 	}
-	return w, !bad && len(s.Parts) == len(c.parts) && len(s.Supplies) == len(c.sources) && len(s.Told) == len(c.tells)
+	return w, !bad && len(s.Parts) == len(c.parts) && len(s.Supplies) == len(c.sources) && len(s.Told) == len(c.tells) &&
+		len(s.Dies) == len(w.bodies.Dies) && len(s.Speeds) == len(c.curved)
 }
 
 // restoreMetal has the metal be as w was, once the machine is as the snapshot of w, or where that had none start as the machine
@@ -535,8 +567,9 @@ func (m *Core) restoreMetal(w *warmth) {
 		return
 	}
 	told := c.told
-	c.warmth = warmth{bodies: inside.State{Parts: slices.Clone(w.bodies.Parts), Supplies: slices.Clone(w.bodies.Supplies)},
-		told: told, stands: w.stands, beyond: w.beyond}
+	bodies := inside.State{Parts: slices.Clone(w.bodies.Parts), Supplies: slices.Clone(w.bodies.Supplies),
+		Dies: slices.Clone(w.bodies.Dies), Speeds: slices.Clone(w.bodies.Speeds)}
+	c.warmth = warmth{bodies: bodies, told: told, stands: w.stands, beyond: w.beyond}
 	for i, is := range w.told {
 		m.toldAt(i, is)
 	}

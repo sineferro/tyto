@@ -139,7 +139,7 @@ var _ Machine = (*Core)(nil)
 //
 // A snapshot Save writes, and Restore reads, is one JSON object:
 //
-//	{"format": 3, "sku": "<id>", "seed": <uint64>, "now": "<RFC 3339>",
+//	{"format": 4, "sku": "<id>", "seed": <uint64>, "now": "<RFC 3339>",
 //	 "state": {"<key>": {"text": "<text>", "validity": "<validity>"}},
 //	 "scheduled": [{"due": "<RFC 3339>", "target": "<computer or component>", "event": "<what the transition ends>"}],
 //	 "lostFeeds": ["<feed>"], "setup": true, "baseline": {"<key>": "<text>"},

@@ -101,8 +101,9 @@ A snapshot comes from the node, and a restore takes one back through the operato
   `machine.maxHistBytes`). Past any, the oldest go. The logs of the controllers have taken each before it goes, so an advance of the
   clock loses no entry of them, however far it goes.
 - The sensors of IPMI past a threshold, of each controller: as many as a set may have records (`platform.MaxSDRs`).
-- The physics of a machine's snapshot: a temperature for each part and supply and a text for each signal told, all by name and
-  none more or fewer; each counts as a state entry, and a temperature is at most 1e12 C from 0.
+- The physics of a machine's snapshot: a temperature for each part and supply, one for each die where any part has one, a speed
+  from 0 to 1 for each fan or pump on a curve, and a text for each signal told, all by name and none more or fewer; each counts as
+  a state entry, and a temperature is at most 1e12 C from 0.
 - The controllers' durable state beside the machine's snapshot: 16 MiB (`node.maxDurable`), checked entry by entry.
 - A controller's id: 8 KiB (`node.maxID`). The snapshot's format number: 32 bytes (`node.maxFormat`).
 

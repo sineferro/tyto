@@ -881,6 +881,11 @@ run as [run-scenarios.md](run-scenarios.md) says, and are a place to start from.
   they speed up as it warms, draw more by the cube of their speed, and come to rest with it within some minutes. They wait until it
   is 2 degrees cooler before they slow down. While a part that they go by is out, or its sensor has no reading, they turn as fast
   as they can. Hold the sensor at a low number instead and you have one that lies: the fans believe it, and the part gets hot.
+- **A fan that no signal tells a speed goes by its curve**, [of the `physics` block][roost: roost.md#the-curve-of-a-mover] or
+  the default one, as on `liquid-tray`: by what the sensor at the inlet shows and by the temperatures of the parts, up and down
+  no faster than the curve says. It starts at the speed at which it and the parts rest.
+- **A part with a `die` in the block shows the temperature of the die**, which follows a load within seconds, while the sink
+  behind it takes minutes. Without one the sensor jumps by what the draw does over `within`.
 - **A server takes a cap from outside** where its hardware file has an input for it, `chassis.gpu-cap` on `gpu-node`: what each of its
   GPUs may draw, in W. A GPU obeys the lesser of that and what its own limit leaves it when it is hot. `machine-input` of the signal
   without a `value` lifts it.
@@ -905,7 +910,7 @@ run as [run-scenarios.md](run-scenarios.md) says, and are a place to start from.
   limit, which is the hardware file's. A GPU of `gpu-node` with a clean sink stays throttled until its air is cooler; with a sink
   fouled by 1.5 or more and the right air it is throttled again and again, a minute or so apart, with an entry in the log each time.
 - **Without AC** the fans stand and the parts cool, with their sensors unread. A reset of a controller, a level move and a restore
-  leave every part as warm as it was. A part that was removed comes back as warm as the air at the inlet, and so does a new one that
+  leave every part as warm as it was, and every fan on a curve at its speed. A part that was removed comes back as warm as the air at the inlet, and so does a new one that
   `machine-replace` puts in its place. One that is only seated again keeps its heat.
   A new part is clean, whatever its `foul` was given.
 - **A machine that is off tells what crosses its edge**: `machine` and its changes go on giving what the device, its coolant and its
@@ -1926,3 +1931,4 @@ A call that is refused changes nothing. A scenario's operator step may expect on
 [roost: roost.md#limits]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#limits
 [roost: roost.md#pcicomputernameyaml]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#pcicomputernameyaml
 [roost: roost.md#profiles-defaults-and-imagesprofile]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#profiles-defaults-and-imagesprofile
+[roost: roost.md#the-curve-of-a-mover]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#the-curve-of-a-mover

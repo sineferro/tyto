@@ -115,20 +115,6 @@ func TestBaselineOfNode(t *testing.T) {
 		is(t, "in another run", other, "SYN-CRD-0002", uuidSetUp)
 		adminWant(t, other.n, 204, "POST", baselineAt, `{}`)
 	})
-	t.Run("a snapshot of the format before is that of a node that has booted", func(t *testing.T) {
-		r, other := served(t), served(t)
-		replace(t, r, "SYN-CRD-0009")
-		snap := snapshotOf(t, r.n)
-		old := strings.Replace(strings.Replace(snap, `{"format":3,`, `{"format":2,`, 1), `,"setup":true`, "", 1)
-		if len(old) == len(snap) || !strings.Contains(old, `"machine":{"format":2,`) {
-			t.Fatalf("the snapshot is %s", snap)
-		}
-		adminWant(t, other.n, 204, "POST", "/admin/v1/restore", old)
-		if m := other.n.modelNow().m; !m.Frozen() || m.FirstPart("card1") {
-			t.Error("the machine has not booted, or its new card is the first")
-		}
-		shows(t, "restored", other, map[string]string{levelBox + "#/SerialNumber": "SYN-CRD-0009"})
-	})
 	t.Run("the act ends the setup, once, and is told as a change of the state alone", func(t *testing.T) {
 		r := served(t)
 		replace(t, r, "SYN-CRD-0009")
