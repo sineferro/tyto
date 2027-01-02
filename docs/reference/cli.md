@@ -14,6 +14,14 @@ code and their guides are.
 ```text
 usage: tyto capture [flags], tyto capture sanitize|fill|tag|verify [flags], tyto record [flags], tyto record verify|sanitize|summarize|ipmi [flags], tyto serve [flags], tyto roost init|check|compare|scaffold|gaps|pci|layout|device|gpus [flags], tyto fw probe [flags], or tyto --version
 
+All of these are off unless set. Nothing is sent to anybody without them.
+  TYTO_TELL        the URL that is told how the program ended, http:// only for a loopback address
+  TYTO_TELL_TOKEN  the bearer token for it
+  TYTO_TELL_CA     a PEM file to trust for that URL, in place of what the system trusts
+  TYTO_SENTRY_DSN  the DSN of a Sentry, which gets crashes and internal errors, without their words
+  TYTO_SENTRY_ENVIRONMENT  program, lab or test
+  TYTO_PROFILES    yes: Go's profiles at /debug/pprof/ of the operator API, for its full token alone
+
 Usage:
   tyto [flags]
   tyto [command]

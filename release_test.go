@@ -155,13 +155,13 @@ func TestReleaseLinksNoTestCode(t *testing.T) {
 	}
 }
 
-// The release build reads the process environment in four places only: the command line entry, which hands it on as
-// a list, and the git runner, the emulator's and a host program's, which pass it to a child. Everything else is given what
-// it reads, so a variable no setting names is never read.
+// The release build reads the process environment in five places only: the command line entry, which hands it on as
+// a list, the git runner, the emulator's and a host program's, which pass it to a child, and what tells how tyto ended, whose
+// switches are of the environment alone. Everything else is given what it reads, so a variable no setting names is never read.
 func TestReleaseReadsNoEnvironment(t *testing.T) {
 	const org = "github.com/sineferro/"
 	allowed := []string{"roost/internal/atrest", "roost/internal/record", "tyto/internal/command",
-		"tyto/internal/qemu", "tyto/machine/software"}
+		"tyto/internal/qemu", "tyto/machine/software", "libhootl/process/watch"}
 	reads := regexp.MustCompile(`\bos\.(Getenv|LookupEnv|Environ|ExpandEnv|Expand)\(|\bsyscall\.Getenv\(`)
 	list := func(pkg string) []string {
 		out, err := exec.CommandContext(t.Context(), "go", "list", "-deps", "-f", "{{.ImportPath}} {{.Dir}} {{.GoFiles}}",
