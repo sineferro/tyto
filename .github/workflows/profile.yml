@@ -23,5 +23,5 @@ jobs:
           cache-dependency-path: go.sum
       - run: make profile
       # What was profiled is written also if a test failed.
-      - uses: sineferro/libhootl/actions/profile@0000000000000000000000000000000000000000 # v0.5.0
+      - uses: sineferro/libhootl/actions/profile@b962e6c65f478ba5c4e9225e5d3adeeeac485d79 # v0.5.0
         if: ${{ !cancelled() }}
