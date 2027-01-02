@@ -1,0 +1,27 @@
+name: profile
+# Where the CPU time of the tests goes, on every push to main and by hand. It is no check: nothing waits for it, and no number
+# fails it. A run is compared with the last one on main.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read # for the profile of the last run on main
+jobs:
+  profile:
+    name: profile
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - run: make profile
+      # What was profiled is written also if a test failed.
+      - uses: sineferro/libhootl/actions/profile@0000000000000000000000000000000000000000 # v0.5.0
+        if: ${{ !cancelled() }}
