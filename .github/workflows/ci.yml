@@ -34,7 +34,7 @@ jobs:
       - run: make lint
       - run: make lint-config
         if: ${{ !cancelled() }}
-      - run: make spdx
+      - run: make spdx JSONDIR=timings
         if: ${{ !cancelled() }}
       - run: make test-image-names test-docs-alone
         if: ${{ !cancelled() }}
@@ -43,6 +43,13 @@ jobs:
       # needs none of it: the tests build every package with the hooks, and lint type-checks both sets.
       - run: make cross CROSS_OS="darwin freebsd netbsd openbsd" CROSSVET=testhooks
         if: ${{ !cancelled() }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: timings-lint
+          path: timings/
+          retention-days: 14
+          overwrite: true
   unit:
     name: unit / tests
     runs-on: ubuntu-26.04
@@ -71,7 +78,7 @@ jobs:
       - run: make gate-ci FROM=timings/test-hooks.json
         if: ${{ !cancelled() }}
       # The tests that run QEMU, once more under the reaper of the systems that are not Linux.
-      - run: make reaper COUNT=1
+      - run: make reaper COUNT=1 JSONDIR=timings
         if: ${{ !cancelled() }}
       # Every test's events, for the job "ci", which records where the time went: also when the run fails.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -162,6 +169,7 @@ jobs:
       - run: make journeys
         if: ${{ !cancelled() && steps.change.outputs.docs != 'yes' }}
         env:
+          JSONDIR: timings
           KERNELDIR: ${{ runner.temp }}/guest-kernel
           TYTO_TEST_RECORD: ${{ runner.temp }}/recordings
           # The load that the check of a quiet host would see is of the builds that have just ended.
@@ -174,6 +182,13 @@ jobs:
           path: ${{ runner.temp }}/recordings/
           if-no-files-found: ignore
           retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && steps.change.outputs.docs != 'yes' }}
+        with:
+          name: timings-functional-e2e-release-amd64
+          path: timings/
+          retention-days: 14
+          overwrite: true
       - run: make test-action
         if: ${{ !cancelled() }}
         id: built
@@ -254,6 +269,7 @@ jobs:
       - run: make -k -j2 -O ${{ matrix.journeys }}
         if: steps.change.outputs.docs != 'yes'
         env:
+          JSONDIR: timings
           TYTO_TEST_RECORD: ${{ runner.temp }}/consoles
           # The second of two journeys starts beside the first, which the check of a quiet host would take for a busy one.
           TYTO_TEST_ANY_LOAD: 1
@@ -264,6 +280,13 @@ jobs:
           path: ${{ runner.temp }}/consoles/
           if-no-files-found: ignore
           retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && steps.change.outputs.docs != 'yes' }}
+        with:
+          name: timings-functional-emulation-${{ matrix.machine }}
+          path: timings/
+          retention-days: 14
+          overwrite: true
   # A job that was skipped would count as passed, so this one runs whatever became of the others, a run that was cancelled too,
   # and fails unless all passed.
   ci:

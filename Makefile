@@ -42,6 +42,10 @@ RELEASEPASS  = $(SHARD) $(PARTARG) -untagged-only testhooks $(call JSONOUT,test-
 	-- -timeout 20m $(TESTFLAGS)
 # JSONDIR=<dir> also keeps each run's events as go test -json in that directory, for their times.
 JSONOUT      = $(if $(JSONDIR),-json-out $(JSONDIR)/$(1).json)
+# The same for a target that runs go test itself. Call keep ends the command: $(call keep,NAME).
+JSONDIR     ?=
+asjson       = $(if $(JSONDIR),-json)
+keep         = $(if $(JSONDIR),| $(GO) run github.com/sineferro/libhootl/cmd/timings record $(JSONDIR)/$(1).json)
 # COUNT=1 runs every test again; without it a test whose package and inputs are unchanged keeps Go's cached result.
 COUNT       ?=
 # PART=k/N runs only part k of N balanced parts of test and race, so that N jobs together run everything once.
@@ -225,8 +229,12 @@ test-v:
 ## that every system but Linux runs it under, so that a Linux run tests that path too. Of node/e2e only the tests of a
 ## host run, as no other starts a program there; one that does must be named TestHost*
 reaper:
-	TYTO_TEST_REAPER=1 $(GO) test -tags testhooks -timeout 20m $(TESTFLAGS) ./internal/qemu ./machine/vm ./emulated ./serve ./node
-	TYTO_TEST_REAPER=1 $(GO) test -tags testhooks -timeout 20m $(TESTFLAGS) -run '^TestHost' ./node/e2e
+	set -o pipefail; TYTO_TEST_REAPER=1 $(GO) test $(asjson) -tags testhooks -timeout 20m $(TESTFLAGS) \
+		./internal/qemu ./machine/vm ./emulated ./serve ./node \
+		$(call keep,reaper)
+	set -o pipefail; TYTO_TEST_REAPER=1 $(GO) test $(asjson) -tags testhooks -timeout 20m $(TESTFLAGS) \
+		-run '^TestHost' ./node/e2e \
+		$(call keep,reaper-host)
 
 ## race: tests under the race detector, with the testhooks build tag, of the packages whose test binaries start goroutines
 ## and RACESKIP does not name, and those RACEALSO names, sharded as test is; the timeout covers the slowest
@@ -277,7 +285,7 @@ cross:
 
 ## spdx: every source file names its license
 spdx:
-	$(GO) test -count=1 -run '^TestEveryFileNamesItsLicense$$' .
+	set -o pipefail; $(GO) test $(asjson) -count=1 -run '^TestEveryFileNamesItsLicense$$' . $(call keep,spdx)
 
 ## gate-ci: the gate over every gates file CI judges, as CI runs it; FROM=<file> as for gate
 gate-ci:
@@ -352,6 +360,7 @@ journeys:
 	$(GUESTKERNEL) { $(GO) test -tags testhooks -count=1 -p 1 -timeout 30m -json \
 		-run '^(TestHost.*|TestBoot)$$' ./node/e2e ./testing/guest > "$$tmp/run.json" || \
 		{ rc=1; $(GATECHECK) -failed < "$$tmp/run.json" || :; }; } || exit 2; \
+	$(if $(JSONDIR),mkdir -p '$(JSONDIR)' && cp "$$tmp/run.json" '$(JSONDIR)/journeys.json';) \
 	$(GATECHECK) testing/gates/host-vm.txt < "$$tmp/run.json" || rc=1; \
 	test $$rc -eq 0 || exit $$rc; \
 	$(MAKE) scenarios HOST=vm
@@ -381,6 +390,7 @@ emulation:
 	$(if $(OTHERIMAGES),unset $(OTHERIMAGES);) \
 	$(GO) test -tags testhooks -count=1 -p 1 -timeout $(LIVETIMEOUT) -json -run '$(LIVERUN)' $$pkgs \
 		> "$$tmp/run.json" || { rc=1; $(GATECHECK) -failed < "$$tmp/run.json" || :; }; \
+	$(if $(JSONDIR),mkdir -p '$(JSONDIR)' && cp "$$tmp/run.json" '$(JSONDIR)/emulation$(if $(JOURNEY),-$(JOURNEY)).json';) \
 	$(GATECHECK) $(LIVESUITES) $(LIVEGATES) < "$$tmp/run.json" || rc=1; \
 	exit $$rc
 	$(if $(WITHSCENARIOS),$(MAKE) scenarios EMULATE=bmc)

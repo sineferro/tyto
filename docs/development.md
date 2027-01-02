@@ -212,7 +212,8 @@ its timer with `BlockUntil`; advancing first is the classic flake.
   since a third would only wait and start its own test binary again. `testing/clients` runs in a process of its own so
   that its long build of a pinned client starts early. `make times` rewrites the times from a full run here;
   `make times FROM=<file>` takes them from a run already made, such as `test-hooks.json` from the
-  `test-timings` artifact of a CI run, which weighs the shards as CI's runner runs them. `JSONDIR=<dir>` keeps a test or race
+  `timings-unit-tests` artifact of a CI run, which weighs the shards as CI's runner runs them.
+  `JSONDIR=<dir>` keeps a test or race
   run's events, as `go test -json`, in that directory; CI keeps them for two weeks as each job's timings artifact, on a
   pull request too. `PART=k/N` runs one of N balanced parts of the whole.
 - CI has two workflows, whose steps are make targets, but for setup and the checks with other projects. Both run on a pull
