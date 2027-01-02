@@ -64,7 +64,9 @@ that hold them.
 - **Node.** One machine, its controllers, its surfaces and its operator listener, composed and served.
 - **Operator API.** A separate listener, off the tool under test's network, that observes and steers a run: run
   validity, pinned values, injected faults, the clock and, on a modelled node, physical acts and snapshots. A restore is
-  all-or-nothing: every part is checked before any changes, so a refused restore leaves the node as it was.
+  all-or-nothing: every part is checked before any changes, so a refused restore leaves the node as it was. Its listener
+  also serves the [edge calls](guides/operator.md#a-plant-drives-the-machine), by which a plant gives a machine its air,
+  coolant and power, and keeps the operator off those while it does.
 - **Capture, record, sanitize.** The tools that turn a real unit into data. They are roost's; tyto's command line has
   them too.
 - **Roost tooling.** Checking a roost's starts, and comparing what they serve with their captures. What writes a roost from a

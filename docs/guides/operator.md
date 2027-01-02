@@ -1146,6 +1146,36 @@ the one saved, or none where none was. `machine` lists it at `i:<signal>` as you
 taken back, so `310.50` after `310.5` is a change, and the signal is then written
 in two decimals. Scheduled, the act changes the value at an instant to come.
 
+### A plant drives the machine
+
+A program that simulates a hall, a plant, can give a machine its air, coolant and power itself. The plant of updraft does so
+with `updraft serve --link`. The operator listener serves its three calls below `/v0/edge`, not below `/admin/v1/`, with the
+operator's address, token and TLS: `GET /v0/edge` says what the machine is and who drives it, `POST /v0/edge/step` gives it
+what it is given and answers what it does, and `POST /v0/edge/leave` lets go. Their bodies and refusals are the
+[edge API of updraft](https://github.com/sineferro/updraft), and `GET /v0/edge/openapi.json` describes them. The token that may
+only read may read the edge, and not drive.
+
+A machine can be driven where the `physics` block of its hardware file tells what a plant has to know: its draw, the heat
+that leaves with its air, and of each coolant its heat and what it lets pass. Any other, and a node that replays a capture,
+answers 409 `no-edge`.
+
+- **What a step gives** goes in by the inputs that the block names, as `machine-inputs` does. An input is set again only where
+  it moved by more than 0.2 C, or a flow by more than 1 %, from what the machine has. A flow that the plant no longer tells
+  is taken back. A step that says what the machine has writes nothing.
+- **A dark cord is a lost feed**, as `machine-ac-loss`, and it comes back with the cord. Where the supplies of a machine do
+  not tell its feeds apart, it has one cord with no name, and that stands for all of them.
+- **The answer** is what the signals read at the last tick, those without power too: what each cord draws, the heat into the
+  air and into each coolant, and how fast the fans turn. A dark cord draws nothing. The machine takes no cap from a plant.
+- **The plant's scale is the node's.** 0 holds its clock. A node whose computer runs in a virtual machine, or whose BMC runs
+  in an emulator, keeps its own and says `setsScale: false`.
+- **One driver at a time.** While there is one, `machine-input` and `machine-inputs` of what it gives, `machine-ac-loss` and
+  `machine-ac-restore` of its cords, and `clock-scale` are refused 409 `linked`: act on the plant. A hold, a fault and all else
+  stay yours. So a second program that would drive the same facts is refused too.
+- **A driver that leaves, or is not heard for 10 s of real time,** leaves the machine with what it was told last, and you
+  may say it again.
+- **A snapshot has no link.** A restore gives the machine what the snapshot holds, and the next step of the plant gives it
+  what the plant says again.
+
 ### Change a limit
 
 A [limit][roost: roost.md#limits] has two numbers, which are one until somebody changes it: the metal's, which the hardware file or the
@@ -1877,6 +1907,7 @@ The reasons a client can meet:
 | `install` | 409 | An image is being installed on the computer |
 | `applying` | 409 | A part that the image is for is being flashed |
 | `dark` | 409 | A flash left a part that the image is for dead, and it has to be replaced first |
+| `linked` | 409 | A plant drives the machine over [the edge calls](#a-plant-drives-the-machine) and says this itself: an input that it gives, a feed of one of its cords, or the clock's scale. Act on the plant |
 | `host-vm-clock` | 409 | The host runs in a virtual machine, whose clock the node's scale and advance cannot move |
 | `bmc-emulator-clock` | 409 | The BMC runs from its firmware image in an emulator, on wall time, which the node's scale and advance cannot move |
 | `bmc-emulated-request` | 409 | The BMC runs from its firmware image in an emulator, whose requests and answers the node never reads or rewrites: a fault that needs them, a pin or a desync |

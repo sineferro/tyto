@@ -272,6 +272,9 @@ The operator is trusted: these bounds keep a mistake from exhausting the node.
   certificate stays in use.
 - The tokens that may only read: 64 (`secret.MaxTokens`), as each request is compared with all of them. Past it, the same.
 - A request body, for an act, a pin or a clock advance: 4 KiB (`operator.maxActBytes`). Past it, 413.
+- A call of [the edge](guides/operator.md#a-plant-drives-the-machine): a body of 16 KiB (`edgeapi.MaxBody` of updraft), with
+  64 cords, 16 circuits and 16 layers of air at most, and a driver's name of 64 bytes. A driver that is not heard for 10 s of
+  real time (`edgeapi.Lease`) loses the machine.
 - The links one `machine-links` sets: 256 (`nodeapi.MaxLinks`), past which it is a 400, in a body of 16 KiB
   (`nodeapi.MaxLinksBody`, 64 bytes a link). Past it, 413.
 - The inputs one `machine-inputs` sets: 256 (`nodeapi.MaxInputs`), past which it is a 400, in a body of
