@@ -163,7 +163,7 @@ check: lint lint-config spdx test-image-names test-docs-alone test-action test g
 	@echo '  make emulation          needs a QEMU and firmware images, as TYTO_TEST_QEMU_ARM and the names in its help'
 	@echo '  make profile            measures where the CPU time of the tests goes, and judges nothing'
 	@echo '  the action, action.yml, used in a job of GitHub, where make test-action has a stand-in for that'
-	@echo '  integration.yml         needs checkouts of owlet, cuckoo and parliament: scripts/check-owlet.sh and so on'
+	@echo '  integration.yml         needs checkouts of owlet, cuckoo, updraft and parliament: scripts/check-owlet.sh and so on'
 	@echo '  make verdict            judges how the other jobs of a run ended'
 
 # gate-ci judges the run that test makes here.

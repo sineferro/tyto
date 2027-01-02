@@ -1155,6 +1155,29 @@ what it is given and answers what it does, and `POST /v0/edge/leave` lets go. Th
 [edge API of updraft](https://github.com/sineferro/updraft), and `GET /v0/edge/openapi.json` describes them. The token that may
 only read may read the edge, and not drive.
 
+To try it, take the example `gpu` of updraft: a room with one rack of four servers of the platform `gpu-server`, which tyto
+serves. With `updraft` and `tyto` installed, in a new directory, one terminal runs the servers:
+
+    roost=$HOME/updraft/examples/roost    # examples/roost of your checkout of updraft
+    tyto serve --roost $roost --platform gpu-server --count 4 --deployment-id lab --addr 127.0.0.1:10443 \
+        --admin-addr 127.0.0.1:9443 --admin-token-file lab.token
+
+A second one, with `roost` set in the same way, runs the plant:
+
+    updraft serve --roost $roost gpu --listen 127.0.0.1:9600 --token-file plant.token \
+        --link 'r1/n{1..4}=http://127.0.0.1:{9443..9446}' --link-token-file lab.token
+
+And a third one asks the first server who drives it, tries to set its inlet, which is refused with `linked`, and reads from the
+plant what the server draws:
+
+    node() { curl -s -H "Authorization: Bearer $(cat lab.token)" http://127.0.0.1:9443/"$@"; echo; }
+    node v0/edge
+    node admin/v1/machine/input -d '{"signal":"chassis.inlet","value":"20"}'
+    curl -s -H "Authorization: Bearer $(cat plant.token)" http://127.0.0.1:9600/v0/plant | jq -c '.told["r1/n1"]'
+
+[Machines in other programs](https://github.com/sineferro/updraft/blob/main/docs/guides/links.md) of updraft goes on from
+here: load that warms the hall, a lost air handler, and the server's cords switched off on two PDUs.
+
 A machine can be driven where the `physics` block of its hardware file tells what a plant has to know: its draw, the heat
 that leaves with its air, and of each coolant its heat and what it lets pass. Any other, and a node that replays a capture,
 answers 409 `no-edge`.

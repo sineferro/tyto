@@ -126,6 +126,9 @@ release of roost: add it here, and to the list in `testing/local/local_test.go`.
 - **The real ipmitool** is optional here. `TestIpmitool` in `testing/clients` runs the one on the path against nodes of the
   test roost, and is skipped where there is none. `TYTO_TEST_IPMITOOL=<path>` names another, and fails the test if that does not
   run, as CI's unit job does with Ubuntu's package.
+- **updraft in front of a node**: `TestStoryWithUpdraft` in `testing/clients` runs the two programs, tyto as it is here and
+  updraft built from the source that `TYTO_TEST_UPDRAFT=<dir>` names, and switches an outlet with `snmpset` of net-snmp, which
+  it then needs. It is skipped where the variable is unset; `scripts/check-updraft.sh DIR` runs it.
 - **The pinned clients**, `redfishtool`, `bmclib` and go-ipmi, are fetched by the tests of `testing/clients` that run them,
   which are skipped where that fails. `TYTO_TEST_FETCH=1` has them fail instead, as CI's unit and race jobs do.
 - **The test guest**, `testing/guest`, is a small Linux system that boots from a disk image under UEFI and answers one-line
@@ -284,6 +287,8 @@ its timer with `BlockUntil`; advancing first is the classic flake.
   and [cuckoo](https://github.com/sineferro/cuckoo), whose card is in a slot of the virtual machine. Each takes the other's latest
   release and its main branch, and `scripts/check-owlet.sh DIR` and `scripts/check-cuckoo.sh DIR` run the test that the project at
   DIR has for its own side. The scripts' headers list what they need.
+- For [updraft](https://github.com/sineferro/updraft), in whose hall a tyto can stand, `scripts/check-updraft.sh DIR` runs the
+  story of `TestStoryWithUpdraft` with DIR's program and example roost, its latest release and its main branch.
 - `make cross` builds and vets every package, in both tag sets, for each unix tyto targets; `CROSS_OS=<os>` narrows
   it to one, and `CROSSVET=testhooks` vets the tagged set alone.
 
