@@ -61,16 +61,7 @@ const kvmDevice = "/dev/kvm"
 // accelerators is the list the machine is asked to try where the settings state none, best first, with software emulation
 // always last, and alone on a computer of another architecture.
 func (a architecture) accelerators(goos, goarch string) string {
-	if goarch != a.native {
-		return AcceleratorTCG
-	}
-	switch goos {
-	case "linux":
-		return "kvm:tcg"
-	case "darwin":
-		return "hvf:tcg"
-	}
-	return "tcg"
+	return child.Accelerators(goos, goarch, a.native)
 }
 
 func quote(s string) string { return child.Quote(s) }
@@ -80,17 +71,16 @@ func quote(s string) string { return child.Quote(s) }
 // guest has shut down, and sandboxed if asked. Each disk is an NVMe controller of its own, whose file gives back what the
 // guest discards or writes zeros over: a tool that wipes it would fill the file to the size of the disk.
 func (s Settings) commandLine(vars string, disks []drive) []string {
-	args := []string{
+	args := append([]string{
 		"-machine", architectures[s.Architecture].machine + ",accel=" + s.Accelerator, "-cpu", s.processor,
 		"-m", strconv.Itoa(s.Memory), "-smp", strconv.Itoa(s.Processors),
 		"-nodefaults", "-no-user-config", "-display", "none", "-no-shutdown", "-S",
 		"-drive", "if=pflash,unit=0,format=raw,readonly=on,file=" + quote(s.Code),
 		"-drive", "if=pflash,unit=1,format=raw,file=" + quote(vars),
-		"-chardev", "socket,id=qmp,fd=" + strconv.Itoa(child.MonitorFD), "-object", "monitor-qmp,id=mon0,chardev=qmp",
-		"-chardev", "socket,id=con,fd=" + strconv.Itoa(child.ConsoleFD), "-serial", "chardev:con",
-		"-device", "virtio-rng-pci" + guestPCI.option(rngDevice, 0),
-		"-device", "qemu-xhci,id=usb" + guestPCI.option(mediaUSB, 0),
-	}
+	}, child.Streams()...)
+	args = append(args,
+		"-device", "virtio-rng-pci"+guestPCI.option(rngDevice, 0),
+		"-device", "qemu-xhci,id=usb"+guestPCI.option(mediaUSB, 0))
 	args = append(args, architectures[s.Architecture].more...)
 	if !s.NoSandbox {
 		// Nothing the program is given has to spawn: a tap is opened with no script, and a rule connects to a socket.

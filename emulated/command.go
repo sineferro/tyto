@@ -166,8 +166,6 @@ func commandLine(r *platform.Recipe, parts []Part, dir string, macs map[string][
 	if err != nil {
 		return nil, err
 	}
-	args = append(append(append(append(args, played...), bus...), usb...),
-		"-chardev", "socket,id=qmp,fd="+strconv.Itoa(child.MonitorFD), "-object", "monitor-qmp,id=mon0,chardev=qmp",
-		"-chardev", "socket,id=con,fd="+strconv.Itoa(child.ConsoleFD), "-serial", "chardev:con")
+	args = append(append(append(append(args, played...), bus...), usb...), child.Streams()...)
 	return uartArgs(r, dir, args)
 }

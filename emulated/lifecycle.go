@@ -268,7 +268,7 @@ func (c *Controller) freshConsole() error {
 // spawn starts the emulator on the controller's arguments and brings its monitor up. The run is the controller's current one
 // from before the emulator runs, so that interrupt reaches it; the caller ends it where an error comes back.
 func (c *Controller) spawn(console bool, number uint64) (*run, error) {
-	r := &run{refused: &refusal{}, ring: &ring{}, number: number,
+	r := &run{refused: &refusal{}, ring: newRing(), number: number,
 		posts: &posts{wake: make(chan struct{}, 1)}, reset: make(chan struct{}, 1), rebooted: make(chan struct{}, 1)}
 	r.ctx, r.cancel = context.WithCancel(context.Background())
 	c.mu.Lock()

@@ -239,7 +239,7 @@ linters:
         machine:
           list-mode: lax
           files: ["${base-path}/machine/**"]
-          allow: [github.com/sineferro/libhootl/net/unixsocket]
+          allow: [github.com/sineferro/libhootl/net/unixsocket, github.com/sineferro/libhootl/net/tap]
           deny:
             - pkg: github.com/sineferro/tyto/controller
               desc: the machine knows nothing that observes or acts on it
