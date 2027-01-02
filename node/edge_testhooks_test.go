@@ -5,6 +5,7 @@
 package node
 
 import (
+	"net/http/httptest"
 	"slices"
 	"testing"
 
@@ -12,6 +13,23 @@ import (
 
 	"github.com/sineferro/tyto/machine"
 )
+
+// Most nodes never have a plant, and pay nothing for one: the edge calls are made when somebody asks for them.
+func TestEdgeIsMadeWhenAskedFor(t *testing.T) {
+	n := modelServed(t, levelRig(t, "gpu-node")).n
+	ask := func(path string) {
+		n.adminHandler().ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", path, nil))
+	}
+	if ask("/admin/v1/status"); n.edges.server != nil {
+		t.Error("it has the edge calls before anybody asked")
+	}
+	ask("/v0/edge")
+	if first := n.edges.server; first == nil {
+		t.Error("it has none after they were asked for")
+	} else if ask("/v0/edge"); n.edges.server != first {
+		t.Error("each request makes them anew")
+	}
+}
 
 // A hall at rest writes nothing: a step that says what the machine already has makes no act on it. A node whose clock cannot
 // be moved takes no scale from its plant.

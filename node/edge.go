@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	grammar "github.com/sineferro/roost/platform/signal"
@@ -92,25 +93,46 @@ func (n *Node) linkOf() *plantLink {
 	return l
 }
 
-// serveEdge makes the server of the edge calls, which refuses them where the machine has no edge.
-func (n *Node) serveEdge() {
-	var log *slog.Logger
-	if n.cfg.Log != nil {
-		log = slog.New(slog.NewTextHandler(n.cfg.Log, nil))
+// edgeCalls is the server of the edge calls. It is made when somebody first asks for one, as most nodes never have a plant.
+type edgeCalls struct {
+	mu     sync.Mutex
+	server *edgeserver.Server
+	calls  http.Handler
+}
+
+func (n *Node) edgeHandler() http.Handler {
+	e := &n.edges
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.server == nil {
+		var log *slog.Logger
+		if n.cfg.Log != nil {
+			log = slog.New(slog.NewTextHandler(n.cfg.Log, nil))
+		}
+		var device edgeserver.Device // left nil where the machine has no edge, not a nil of the link's type
+		if n.edge != nil {
+			device = n.edge
+		}
+		e.server = operator.EdgeServer(device, n.base, log)
+		e.calls = n.guarded(e.server.Handler(n.admin.Tokens()))
 	}
-	var device edgeserver.Device // left nil, not a nil of the link's type
-	if n.edge = n.linkOf(); n.edge != nil {
-		device = n.edge
+	return e.calls
+}
+
+func (e *edgeCalls) Close() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.server != nil {
+		e.server.Close()
 	}
-	n.edges = operator.EdgeServer(device, n.base, log)
 }
 
 // adminHandler is all that the operator listener serves: the operator API, and the edge beside it.
 func (n *Node) adminHandler() http.Handler {
-	operated, edges := n.handler(), n.guarded(n.edges.Handler(n.admin.Tokens()))
+	operated := n.handler()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v0/edge" || strings.HasPrefix(r.URL.Path, "/v0/edge/") {
-			edges.ServeHTTP(w, r)
+			n.edgeHandler().ServeHTTP(w, r)
 			return
 		}
 		operated.ServeHTTP(w, r)

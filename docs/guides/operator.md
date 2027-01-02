@@ -1151,8 +1151,8 @@ in two decimals. Scheduled, the act changes the value at an instant to come.
 A program that simulates a hall, a plant, can give a machine its air, coolant and power itself. The plant of updraft does so
 with `updraft serve --link`. The operator listener serves its three calls below `/v0/edge`, not below `/admin/v1/`, with the
 operator's address, token and TLS: `GET /v0/edge` says what the machine is and who drives it, `POST /v0/edge/step` gives it
-what it is given and answers what it does, and `POST /v0/edge/leave` lets go. Their bodies and refusals are the
-[edge API of updraft](https://github.com/sineferro/updraft), and `GET /v0/edge/openapi.json` describes them. The token that may
+what it is given and answers what it does, and `POST /v0/edge/leave` lets go. Their bodies and refusals are in updraft's
+[reference of the edge API](https://github.com/sineferro/updraft/blob/main/docs/reference/edge-api.json). The token that may
 only read may read the edge, and not drive.
 
 To try it, take the example `gpu` of updraft: a room with one rack of four servers of the platform `gpu-server`, which tyto
