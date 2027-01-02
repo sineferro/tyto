@@ -357,7 +357,7 @@ func (s *Sim) disallowed(method, allow string, now time.Time) Answer {
 func (s *Sim) changePassword(r *Request, a *account, now time.Time) Answer {
 	f := s.writeRules.Forms
 	shown, tag := s.accountShown(a)
-	if tags, n := joined(r.Header, "If-Match"); n > 0 && f.Precondition.V != (profile.Refusal{}) && !names(tags, tag) {
+	if tags, n := joined(r.Header, "If-Match"); n > 0 && f.Precondition.V != (profile.Refusal{}) && !redfish.TagNamed(tags, tag) {
 		return s.reply(f.Precondition.V, now, "")
 	}
 	body := setProps(r.Write)

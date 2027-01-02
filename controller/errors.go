@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -23,15 +22,6 @@ func message(id string) dmtf.Message {
 	return m
 }
 
-// places is how many arguments text has places for.
-func places(text string) int {
-	n := 0
-	for strings.Contains(text, "%"+strconv.Itoa(n+1)) {
-		n++
-	}
-	return n
-}
-
 // said is how a Base message's text says the arguments that a form's args tag names.
 var said = map[string]string{"property": "property '%1'", "action": "action '%1'",
 	"value,property":      "value '%1' for the property '%2'",
@@ -39,11 +29,11 @@ var said = map[string]string{"property": "property '%1'", "action": "action '%1'
 
 // fills says whether args, the arguments of a refusal, are those the message id takes.
 func fills(id, args string) bool {
-	text, as := message(id).Text, said[args]
-	return places(text) == 0 || as != "" && strings.Contains(text, as) && places(text) == places(as)
+	m, as := message(id), said[args]
+	return m.Args() == 0 || as != "" && strings.Contains(m.Text, as) && m.Args() == dmtf.Message{Text: as}.Args()
 }
 
-// wrappedInfo and directInfo are one extended entry in each envelope, fields in the order each writes them.
+// wrappedInfo is the extended entry of the wrapped envelope, fields in the order it writes them.
 type wrappedInfo struct {
 	MessageID         string   `json:"MessageId"`
 	Severity          string   `json:"Severity"`
@@ -51,15 +41,6 @@ type wrappedInfo struct {
 	Message           string   `json:"Message"`
 	MessageArgs       []string `json:"MessageArgs"`
 	RelatedProperties []string `json:"RelatedProperties"`
-}
-
-type directInfo struct {
-	Type            string   `json:"@odata.type"`
-	Message         string   `json:"Message"`
-	MessageArgs     []string `json:"MessageArgs"`
-	MessageID       string   `json:"MessageId"`
-	MessageSeverity string   `json:"MessageSeverity"`
-	Resolution      string   `json:"Resolution"`
 }
 
 type wrapped struct {
@@ -70,35 +51,19 @@ type wrapped struct {
 	} `json:"error"`
 }
 
-type direct struct {
-	Error struct {
-		Info    []directInfo `json:"@Message.ExtendedInfo"`
-		Code    string       `json:"code"`
-		Message string       `json:"message"`
-	} `json:"error"`
-}
-
 // errorBody is the error object for message id with its arguments, in the controller's envelope; arguments past
 // those the message takes are left out.
 func errorBody(e profile.Errors, id string, args ...string) []byte {
 	m := message(id)
-	args = append([]string{}, args[:min(len(args), places(m.Text))]...)
-	text := m.Fill(args...)
-	var v any
-	if e.Envelope.V == profile.Wrapped {
-		var w wrapped
-		w.Error.Code, w.Error.Message = e.Code.V+"GeneralError", message("GeneralError").Text
-		w.Error.Info = []wrappedInfo{{MessageID: e.MessageID.V + id, Severity: m.Severity, Resolution: m.Resolution,
-			Message: text, MessageArgs: args, RelatedProperties: []string{}}}
-		v = w
-	} else {
-		var d direct
-		d.Error.Info = []directInfo{{Type: "#Message.v1_3_1.Message", Message: text, MessageArgs: args,
-			MessageID: e.MessageID.V + id, MessageSeverity: m.Severity, Resolution: m.Resolution}}
-		d.Error.Code, d.Error.Message = e.Code.V+id, text
-		v = d
+	args = append([]string{}, args[:min(len(args), m.Args())]...)
+	if e.Envelope.V != profile.Wrapped {
+		return m.ErrorBody(e.Code.V+id, e.MessageID.V+id, args)
 	}
-	b, _ := json.Marshal(v) // strings and slices of strings only
+	var w wrapped
+	w.Error.Code, w.Error.Message = e.Code.V+"GeneralError", message("GeneralError").Text
+	w.Error.Info = []wrappedInfo{{MessageID: e.MessageID.V + id, Severity: m.Severity, Resolution: m.Resolution,
+		Message: m.Fill(args...), MessageArgs: args, RelatedProperties: []string{}}}
+	b, _ := json.Marshal(w) // strings and slices of strings only
 	return b
 }
 
@@ -132,7 +97,7 @@ func (s *Sim) absent(form profile.Form, path string) Answer {
 	case profile.Page:
 		a.Body = []byte(s.errs.Page.V)
 	case profile.Redfish:
-		parent, name := segments(path)
+		parent, name := redfish.LastSegments(path)
 		a.Body = errorBody(s.errs, "ResourceNotFound", parent, name)
 	}
 	if ex, ok := s.src.Example(form); ok && form != profile.Redfish {
@@ -155,18 +120,6 @@ func (s *Sim) errorHeadOf(f profile.Form) []wire.Header {
 		return out
 	}
 	return typed(s.src.Head(), f)
-}
-
-// segments are the last two segments of path: the collection and the member it names.
-func segments(path string) (parent, name string) {
-	path = strings.Trim(path, "/")
-	i := strings.LastIndexByte(path, '/')
-	name = path[i+1:]
-	if i > 0 {
-		rest := path[:i]
-		parent = rest[strings.LastIndexByte(rest, '/')+1:]
-	}
-	return parent, name
 }
 
 func (s *Sim) notAllowed(method string, res Resource) Answer {
