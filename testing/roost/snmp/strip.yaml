@@ -1,0 +1,48 @@
+# A strip with switched outlets. Every number is invented, and so is every object: this is no maker's MIB. 32473 is the
+# number that RFC 5612 keeps for examples.
+apiVersion: roost/v1
+kind: SNMPTable
+from: invented
+objects:
+  1.3.6.1.2.1.1.1.0: {name: sysDescr, type: text, value: "Example Strip-24"}
+  1.3.6.1.2.1.1.2.0: {name: sysObjectID, type: oid, value: 1.3.6.1.4.1.32473.1.1}
+  1.3.6.1.2.1.1.3.0: {name: sysUpTime, type: ticks, value: "{uptime}"}
+  1.3.6.1.2.1.1.5.0: {name: sysName, type: text, value: "{name}"}
+  1.3.6.1.4.1.32473.1.1.1.1.0: {name: pduWatts, type: gauge, read: /feed/watts}
+  1.3.6.1.4.1.32473.1.1.1.2.0: {name: pduPower, type: integer, read: /feed/live, words: {true: 1, false: 2}}
+  1.3.6.1.4.1.32473.1.1.1.3.0: {name: pduOutlets, type: integer, count: /pdu/outlets}
+tables:
+  1.3.6.1.4.1.32473.1.1.2:
+    name: bank
+    each: /pdu/banks
+    columns:
+      1: {name: bankIndex, type: integer, value: "{index}"}
+      2: {name: bankWatts, type: gauge, read: watts}
+      3: {name: bankMilliamps, type: gauge, read: amps, times: 1000}
+      4: {name: bankTenthsOfVolts, type: gauge, read: volts, times: 10}
+      5: {name: bankLoadPercent, type: gauge, read: breaker/load, times: 100}
+      6:
+        name: bankBreaker
+        type: integer
+        read: breaker/open
+        words: {false: 1, true: 2}
+        write: {1: [{do: breaker-close, body: {of: "{name}/bank{index}"}}]}
+  1.3.6.1.4.1.32473.1.1.3:
+    name: outlet
+    each: /pdu/outlets
+    columns:
+      1: {name: outletIndex, type: integer, value: "{index}"}
+      2: {name: outletBank, type: integer, read: bank}
+      3: {name: outletPower, type: integer, read: live, words: {true: 1, false: 2}}
+      4: {name: outletWatts, type: gauge, read: watts}
+      5: {name: outletMilliamps, type: gauge, read: amps, times: 1000}
+      6:
+        # Reads as what was asked for, and column 3 as what came of it.
+        name: outletCommand
+        type: integer
+        read: "on"
+        words: {true: 1, false: 2}
+        write:
+          1: [{do: feed-on, body: {of: "{name}/{index}"}}]
+          2: [{do: feed-off, body: {of: "{name}/{index}"}}]
+          3: [{do: feed-off, body: {of: "{name}/{index}"}}, {after: "{cycle}", do: feed-on, body: {of: "{name}/{index}"}}]
