@@ -42,6 +42,10 @@ RELEASEPASS  = $(SHARD) $(PARTARG) -untagged-only testhooks $(call JSONOUT,test-
 	-- -timeout 20m $(TESTFLAGS)
 # JSONDIR=<dir> also keeps each run's events as go test -json in that directory, for their times.
 JSONOUT      = $(if $(JSONDIR),-json-out $(JSONDIR)/$(1).json)
+# The same for a target that runs go test itself. Call keep ends the command: $(call keep,NAME).
+JSONDIR     ?=
+asjson       = $(if $(JSONDIR),-json)
+keep         = $(if $(JSONDIR),| $(GO) run github.com/sineferro/libhootl/cmd/timings record $(JSONDIR)/$(1).json)
 # COUNT=1 runs every test again; without it a test whose package and inputs are unchanged keeps Go's cached result.
 COUNT       ?=
 # PART=k/N runs only part k of N balanced parts of test and race, so that N jobs together run everything once.
@@ -130,6 +134,10 @@ PLATFORMS   ?= linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 freebsd/amd64 n
 # Tests spend much of their time collecting short-lived garbage, so test lets more of it gather between collections. A
 # test that measures peak memory sets its own. race keeps Go's setting: the detector's memory is many times a test's own.
 test test-release: export GOGC ?= 400
+# What make profile runs, and where it puts the CPU profiles. PROFILE_BENCH=<packages> also profiles the benchmarks of those.
+PROFILE       ?= ./...
+PROFILE_BENCH ?=
+PROFILEDIR    ?= local/profile
 
 .PHONY: all build check test test-release test-fast test-full test-v reaper race fuzz fmt lint lint-config cross \
 	spdx gate gate-ci scenarios journeys emulation times dist licenses test-container test-image-names test-docs-alone test-action \
@@ -153,8 +161,9 @@ check: lint lint-config spdx test-image-names test-docs-alone test-action test g
 	@echo '  make test-container     needs docker, or nerdctl by ENGINE=nerdctl. CI runs it on arm64 too'
 	@echo '  make journeys           needs a QEMU, as TYTO_TEST_QEMU'
 	@echo '  make emulation          needs a QEMU and firmware images, as TYTO_TEST_QEMU_ARM and the names in its help'
+	@echo '  make profile            measures where the CPU time of the tests goes, and judges nothing'
 	@echo '  the action, action.yml, used in a job of GitHub, where make test-action has a stand-in for that'
-	@echo '  integration.yml         needs checkouts of owlet, cuckoo and parliament: scripts/check-owlet.sh and so on'
+	@echo '  integration.yml         needs checkouts of owlet, cuckoo, updraft and parliament: scripts/check-owlet.sh and so on'
 	@echo '  make verdict            judges how the other jobs of a run ended'
 
 # gate-ci judges the run that test makes here.
@@ -165,6 +174,24 @@ endif
 ## build: the tyto binary, ./tyto, stamped with its version (plain go build falls back to Go's VCS stamp)
 build:
 	$(GO) build -ldflags '$(LDFLAGS)' -o tyto .
+
+# go test takes the profile of one package at a time. Each is named after its package, with __ for each slash.
+## profile: a CPU profile of the tests of each package, and of the benchmarks of PROFILE_BENCH, into local/profile
+.PHONY: profile
+profile:
+	@mkdir -p $(PROFILEDIR)/tests $(PROFILEDIR)/benchmarks; \
+	module=$$($(GO) list -m) || exit 1; failed=""; \
+	take() { kind=$$1; pkg=$$2; shift 2; name=$${pkg#"$$module"}; name=$${name#/}; name=$${name:-$${module##*/}}; \
+		$(GO) test -tags testhooks -timeout 20m -count=1 "$$@" \
+			-cpuprofile $(PROFILEDIR)/$$kind/$${name//\//__}.pb.gz -o $(PROFILEDIR)/test.bin $$pkg || \
+			failed="$$failed $$pkg"; }; \
+	tested=$$($(GO) list -tags testhooks -f '{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}' $(PROFILE)) || exit 1; \
+	for pkg in $$tested; do take tests $$pkg; done; \
+	if [ -n "$(PROFILE_BENCH)" ]; then \
+		measured=$$($(GO) list $(PROFILE_BENCH)) || exit 1; \
+		for pkg in $$measured; do take benchmarks $$pkg -run '^$$' -bench .; done; \
+	fi; \
+	if [ -n "$$failed" ]; then echo "profile: failed:$$failed"; exit 1; fi
 
 ## test: run all tests, with the testhooks build tag the tool suites need, then without it, as the release build is
 ## compiled, only the tests that the tag leaves out of the build (make test-release); the slow
@@ -202,8 +229,12 @@ test-v:
 ## that every system but Linux runs it under, so that a Linux run tests that path too. Of node/e2e only the tests of a
 ## host run, as no other starts a program there; one that does must be named TestHost*
 reaper:
-	TYTO_TEST_REAPER=1 $(GO) test -tags testhooks -timeout 20m $(TESTFLAGS) ./internal/qemu ./machine/vm ./emulated ./serve ./node
-	TYTO_TEST_REAPER=1 $(GO) test -tags testhooks -timeout 20m $(TESTFLAGS) -run '^TestHost' ./node/e2e
+	set -o pipefail; TYTO_TEST_REAPER=1 $(GO) test $(asjson) -tags testhooks -timeout 20m $(TESTFLAGS) \
+		./internal/qemu ./machine/vm ./emulated ./serve ./node \
+		$(call keep,reaper)
+	set -o pipefail; TYTO_TEST_REAPER=1 $(GO) test $(asjson) -tags testhooks -timeout 20m $(TESTFLAGS) \
+		-run '^TestHost' ./node/e2e \
+		$(call keep,reaper-host)
 
 ## race: tests under the race detector, with the testhooks build tag, of the packages whose test binaries start goroutines
 ## and RACESKIP does not name, and those RACEALSO names, sharded as test is; the timeout covers the slowest
@@ -254,7 +285,7 @@ cross:
 
 ## spdx: every source file names its license
 spdx:
-	$(GO) test -count=1 -run '^TestEveryFileNamesItsLicense$$' .
+	set -o pipefail; $(GO) test $(asjson) -count=1 -run '^TestEveryFileNamesItsLicense$$' . $(call keep,spdx)
 
 ## gate-ci: the gate over every gates file CI judges, as CI runs it; FROM=<file> as for gate
 gate-ci:
@@ -329,6 +360,7 @@ journeys:
 	$(GUESTKERNEL) { $(GO) test -tags testhooks -count=1 -p 1 -timeout 30m -json \
 		-run '^(TestHost.*|TestBoot)$$' ./node/e2e ./testing/guest > "$$tmp/run.json" || \
 		{ rc=1; $(GATECHECK) -failed < "$$tmp/run.json" || :; }; } || exit 2; \
+	$(if $(JSONDIR),mkdir -p '$(JSONDIR)' && cp "$$tmp/run.json" '$(JSONDIR)/journeys.json';) \
 	$(GATECHECK) testing/gates/host-vm.txt < "$$tmp/run.json" || rc=1; \
 	test $$rc -eq 0 || exit $$rc; \
 	$(MAKE) scenarios HOST=vm
@@ -358,6 +390,7 @@ emulation:
 	$(if $(OTHERIMAGES),unset $(OTHERIMAGES);) \
 	$(GO) test -tags testhooks -count=1 -p 1 -timeout $(LIVETIMEOUT) -json -run '$(LIVERUN)' $$pkgs \
 		> "$$tmp/run.json" || { rc=1; $(GATECHECK) -failed < "$$tmp/run.json" || :; }; \
+	$(if $(JSONDIR),mkdir -p '$(JSONDIR)' && cp "$$tmp/run.json" '$(JSONDIR)/emulation$(if $(JOURNEY),-$(JOURNEY)).json';) \
 	$(GATECHECK) $(LIVESUITES) $(LIVEGATES) < "$$tmp/run.json" || rc=1; \
 	exit $$rc
 	$(if $(WITHSCENARIOS),$(MAKE) scenarios EMULATE=bmc)
@@ -411,7 +444,7 @@ verdict:
 	@for r in $$RESULTS; do [ "$$r" = success ] || { echo "a run ended $$r"; exit 1; }; done
 
 ## times: rewrite the recorded test times that balance the shards and parts of test and race, from a run of every test;
-## FROM=<file> takes them from a run already made instead, the test-hooks.json of a CI unit run's test-timings artifact
+## FROM=<file> takes them from a run already made instead, the test-hooks.json of a CI unit run's timings-unit-tests artifact
 times:
 	$(SHARD) $(if $(FROM),-record-from $(FROM),-record -- -tags testhooks -count=1)
 

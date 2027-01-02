@@ -231,7 +231,7 @@ func (s *Sim) booting(r *Request) Answer {
 }
 
 func (s *Sim) authorised(ctx context.Context, r *Request, c credentials, view View) Answer {
-	if r.Method == http.MethodGet && open[r.Path] {
+	if r.Method == http.MethodGet && redfish.NeedsNoLogin(r.Path) {
 		if c.kind == "none" || !s.known(c) {
 			// Without credentials an open path is read alone: a query must not reach what credentials guard.
 			alone := *r

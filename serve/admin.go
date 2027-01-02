@@ -6,13 +6,14 @@ import (
 	"strconv"
 
 	"github.com/sineferro/libhootl/api/endpoint"
+	"github.com/sineferro/libhootl/process/watch"
 	"github.com/sineferro/roost/program/config"
 	"github.com/sineferro/roost/program/exit"
 )
 
 // adminSettings are what the user gave for the operator API. The rules for them are package endpoint's.
 func adminSettings(eff config.Effective) (endpoint.Config, error) {
-	c := endpoint.Config{Address: eff["admin-addr"].Val}
+	c := endpoint.Config{Address: eff["admin-addr"].Val, Profiles: watch.Profiles()}
 	for _, of := range []struct {
 		name, called string
 		to           *string

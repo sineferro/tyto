@@ -1487,3 +1487,22 @@ made.
 [roost: roost.md#emulationcontrolleryaml]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#emulationcontrolleryaml
 [roost: roost.md#hardwareyaml]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#hardwareyaml
 [roost: roost.md#placementyaml]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#placementyaml
+
+## Learn how it ended
+
+tyto can tell a URL of yours how it ended: by itself, with an error, by a crash or without a word. It can also tell a
+Sentry of its errors, without their words. All is off unless a variable of the environment asks for it.
+
+| Variable | Holds |
+|---|---|
+| `TYTO_TELL` | The URL that is told, `http://` only for a loopback address |
+| `TYTO_TELL_TOKEN` | The bearer token for it, of 16 or more printable characters |
+| `TYTO_TELL_CA` | A PEM file to trust for that URL, in place of what the system trusts |
+| `TYTO_SENTRY_DSN` | The DSN of a Sentry |
+| `TYTO_SENTRY_ENVIRONMENT` | `program` (also if not given), `lab` or `test` |
+| `TYTO_PROFILES` | `yes`: Go's profiles at `/debug/pprof/` of the operator API, for its full token alone |
+
+tyto takes them out of its environment, so no program that it starts gets them. With `TYTO_TELL` or
+`TYTO_SENTRY_DSN` it starts a second process of itself, which sends once the first has ended. To try it, send SIGQUIT.
+[libhootl's guide on watching](https://github.com/sineferro/libhootl/blob/main/docs/guides/watching.md) says what is sent, and
+what never is.

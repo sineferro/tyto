@@ -107,6 +107,8 @@ func reasoning(err error) refusal {
 // package variables. A status Huma reports as 408 (a stalled body), 422 (a schema) or 500 (a body that failed mid-read)
 // is a 400, as a body this API cannot read always was. answer builds its own 500, so none reaches here from a handler.
 var installErrors = sync.OnceFunc(func() {
+	// Other APIs of the process, as the edge beside this one, keep Huma's own errors, which they make their refusals of.
+	plain := huma.NewError
 	huma.NewError = func(status int, _ string, _ ...error) huma.StatusError {
 		switch status {
 		case http.StatusRequestTimeout, http.StatusUnprocessableEntity, http.StatusInternalServerError:
@@ -114,10 +116,19 @@ var installErrors = sync.OnceFunc(func() {
 		}
 		return refuse(status, "bad-body")
 	}
-	huma.NewErrorWithContext = func(_ huma.Context, status int, msg string, errs ...error) huma.StatusError {
+	huma.NewErrorWithContext = func(ctx huma.Context, status int, msg string, errs ...error) huma.StatusError {
+		if ctx != nil && !underAPI(ctx) {
+			return plain(status, msg, errs...)
+		}
 		return huma.NewError(status, msg, errs...)
 	}
 })
+
+// underAPI says whether a request is of this API.
+func underAPI(ctx huma.Context) bool {
+	u := ctx.URL()
+	return strings.HasPrefix(u.Path, apiPrefix)
+}
 
 var errNull = errors.New("operator: null where a value is taken")
 

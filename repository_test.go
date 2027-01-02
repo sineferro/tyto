@@ -19,6 +19,7 @@ func TestWorkflows(t *testing.T) {
 			"release.yml":     "it only publishes a release",
 		},
 		Except: map[string]string{
+			"make profile":                          "it measures, and judges nothing",
 			"make -k -j2 -O ${{ matrix.journeys }}": "it needs virtual machines and firmware images",
 			"make journeys":                         "it needs a virtual machine",
 			"make test-container":                   "it needs containers",

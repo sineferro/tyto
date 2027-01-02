@@ -24,6 +24,7 @@ var (
 	errSnapshot   = operator.Invalid("not-snapshot", errors.New("node: not a snapshot this node could have saved"))
 	errComputer   = operator.Invalid("no-computer", errors.New("node: no such computer"))
 	errCall       = operator.Invalid("call-not-taken", errors.New("node: a controller that does not take the call"))
+	errLinked     = errors.New("node: a plant drives the machine")
 	errUnstated   = operator.Invalid("unstated-apply", errors.New("node: a failed apply the controller's set does not state"))
 )
 
@@ -370,7 +371,7 @@ func (n *Node) backend() operator.Backend {
 		}
 		b.Replace = n.replace
 		b.Alarms, b.AlarmAct = n.alarms, n.actOnAlarms
-		b.Act, b.Controller, b.Snapshot, b.Restore, b.Log = n.act, n.call, n.snapshot, n.restore, n.appendLog
+		b.Act, b.Controller, b.Snapshot, b.Restore, b.Log = n.operatorAct, n.call, n.snapshot, n.restore, n.appendLog
 		b.RestoreCheck = n.restoreCheck
 		b.ApplyFails = n.applyFails
 		b.Console = n.console
@@ -464,10 +465,13 @@ func (c acted) Advance(d time.Duration) error {
 	return err
 }
 
-// SetScale is refused for a node whose host the guest's RTC runs.
+// SetScale is refused for a node whose host the guest's RTC runs, and while a plant says the scale.
 func (c acted) SetScale(f float64) error {
 	if err := c.n.hostTime(); err != nil {
 		return err
+	}
+	if c.n.edge != nil && c.n.edge.linked.Load() {
+		return operator.Conflict("linked", errLinked)
 	}
 	return c.Scaled.SetScale(f)
 }

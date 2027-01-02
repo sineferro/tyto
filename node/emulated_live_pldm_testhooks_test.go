@@ -248,14 +248,16 @@ func TestEmulatedLivePLDM(t *testing.T) {
 			return bmc.Dial(ctx, 22)
 		}}
 		t.Cleanup(kept.close)
-		try := func(command string, stdin []byte) ([]byte, error) {
-			ctx, cancel := context.WithTimeout(ctx, time.Minute)
+		within := func(bound time.Duration, command string, stdin []byte) ([]byte, error) {
+			ctx, cancel := context.WithTimeout(ctx, bound)
 			defer cancel()
 			return kept.run(ctx, command, stdin)
 		}
+		try := func(command string, stdin []byte) ([]byte, error) { return within(time.Minute, command, stdin) }
+		// The BMC takes a login before its boot is over, and what restarts services then waits behind the boot's own.
 		run := func(what, command string, stdin []byte) []byte {
 			t.Helper()
-			out, err := try(command, stdin)
+			out, err := within(liveBoot, command, stdin)
 			if err != nil {
 				t.Fatalf("%s: %v", what, err)
 			}

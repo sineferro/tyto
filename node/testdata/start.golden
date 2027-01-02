@@ -1626,7 +1626,7 @@ state: {
  "q:gpu4.temp0": {"text":"38.1","validity":"valid"}
  "q:gpu4.temp0.upper-critical": {"text":"70","validity":"valid"}
  "q:host.draw": {"text":"690.0","validity":"valid"}
- "q:host.exhaust": {"text":"108.1","validity":"valid"}
+ "q:host.exhaust": {"text":"48.2","validity":"valid"}
  "q:host.flow-left": {"text":"3","validity":"valid"}
  "q:host.flow-right": {"text":"3","validity":"valid"}
  "q:host.heat-left": {"text":"261.8","validity":"valid"}
@@ -1635,8 +1635,8 @@ state: {
  "q:host.passes-left": {"text":"1.00","validity":"valid"}
  "q:host.passes-right": {"text":"1.00","validity":"valid"}
  "q:host.return": {"text":"36.3","validity":"valid"}
- "q:host.shed": {"text":"58.4","validity":"valid"}
- "q:host.speed": {"text":"1.000","validity":"valid"}
+ "q:host.shed": {"text":"59.3","validity":"valid"}
+ "q:host.speed": {"text":"0.256","validity":"valid"}
  "q:host.supply": {"text":"35","validity":"valid"}
 }
 scheduled: []

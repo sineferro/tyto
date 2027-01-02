@@ -32,7 +32,7 @@ func answersUpdates(u *update.Config) bool {
 		if r.Now == nil {
 			continue
 		}
-		filled := len(r.Args) == places(message(r.Now.Message).Text) ||
+		filled := len(r.Args) == message(r.Now.Message).Args() ||
 			len(r.Args) == 0 && slices.Contains(updateUnfilled, r.Now.Message)
 		if !answerable(*r.Now) || !filled {
 			return false

@@ -23,12 +23,8 @@ import (
 // The deepest nesting a snapshot may have: the object, its state, and one entry.
 const maxDepth = 3
 
-// snapshotFormat is the format Save writes. Restore reads it and formatBefore, which has neither setup nor baseline: its machine
-// counts as one that has booted.
-const (
-	snapshotFormat = 3
-	formatBefore   = 2
-)
+// snapshotFormat is the format Save writes, and the only one that Restore reads.
+const snapshotFormat = 4
 
 type snap struct {
 	Format    int                        `json:"format"`
@@ -240,9 +236,8 @@ func (m *Core) read(r io.Reader) (*Image, error) {
 	if err == nil {
 		err = w.w.End()
 	}
-	before := w.format == strconv.Itoa(formatBefore)
 	switch {
-	case w.format != "" && w.format != strconv.Itoa(snapshotFormat) && !before:
+	case w.format != "" && w.format != strconv.Itoa(snapshotFormat):
 		return nil, ErrFormat
 	case errors.Is(err, jsonwalk.ErrBound):
 		return nil, ErrTooLarge
@@ -250,7 +245,7 @@ func (m *Core) read(r io.Reader) (*Image, error) {
 		return nil, ErrSnapshot
 	case w.format == "":
 		return nil, ErrFormat
-	case w.bad || before && (w.setup || w.set != nil) || w.sku == nil || w.seed == nil || w.now == nil || w.sched == nil:
+	case w.bad || w.sku == nil || w.seed == nil || w.now == nil || w.sched == nil:
 		return nil, ErrSnapshot
 	case *w.sku != m.id:
 		return nil, ErrPlatform
@@ -569,7 +564,8 @@ func (w *walker) first(k string) error {
 // physics walks a member of the physics. Its names count as entries, and each is there once.
 func (w *walker) physics(k string) error {
 	kind := w.w.Kind()
-	numbers := map[string]*map[string]float64{"parts": &w.metal.Parts, "supplies": &w.metal.Supplies}
+	numbers := map[string]*map[string]float64{"parts": &w.metal.Parts, "supplies": &w.metal.Supplies,
+		"dies": &w.metal.Dies, "speeds": &w.metal.Speeds}
 	switch {
 	case numbers[k] != nil && *numbers[k] == nil && kind == '{':
 		*numbers[k] = map[string]float64{}

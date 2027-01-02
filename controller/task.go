@@ -29,7 +29,7 @@ type taskMessage struct {
 func (s *Sim) says(id string) update.Said {
 	known, ok := s.writeRules.Update.Says[id]
 	name, family := strings.CutPrefix(id, s.errs.MessageID.V)
-	if m, base := dmtf.BaseMessage(name); !ok && family && base && places(m.Text) == 0 {
+	if m, base := dmtf.BaseMessage(name); !ok && family && base && m.Args() == 0 {
 		return update.Said{Text: m.Text, Args: []string{}}
 	}
 	return known

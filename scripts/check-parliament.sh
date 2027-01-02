@@ -13,6 +13,12 @@ if [ $# -ne 1 ]; then
 	exit 2
 fi
 tyto=$(cd "$(dirname "$0")/.." && pwd -P)
+[[ -z ${JSONDIR:-} ]] || { mkdir -p "$JSONDIR" && JSONDIR=$(cd "$JSONDIR" && pwd); }
+# Where JSONDIR is set, the events of the tests go there too, as go test -json, for their times.
+tests() {
+  if [[ -z ${JSONDIR:-} ]]; then "${GO:-go}" test "$@"; return; fi
+  "${GO:-go}" test -json "$@" | tee "$JSONDIR/parliament.json" | jq -j '.Output // empty'
+}
 cd "$1"
 if [ "$(go list -m)" != github.com/sineferro/parliament ]; then
 	echo "check-parliament.sh: $1 is not parliament's source" >&2
@@ -28,7 +34,7 @@ trap 'rm -rf "$work"' EXIT
 export PARLIAMENT_TYTO=$work/tyto PARLIAMENT_ROOST=$tyto/testing/roost
 # One package at a time, as its nodes have deadlines to meet.
 # shellcheck disable=SC2086 # one word for each package
-go test -count=1 -p 1 -timeout 10m -v $packages 2>&1 | tee "$work/said"
+tests -count=1 -p 1 -timeout 10m -v $packages 2>&1 | tee "$work/said"
 # What a test says that found no tyto to run.
 if grep -F 'name no node to run' "$work/said"; then
 	echo "check-parliament.sh: tests with real nodes were skipped" >&2

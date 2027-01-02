@@ -881,6 +881,11 @@ run as [run-scenarios.md](run-scenarios.md) says, and are a place to start from.
   they speed up as it warms, draw more by the cube of their speed, and come to rest with it within some minutes. They wait until it
   is 2 degrees cooler before they slow down. While a part that they go by is out, or its sensor has no reading, they turn as fast
   as they can. Hold the sensor at a low number instead and you have one that lies: the fans believe it, and the part gets hot.
+- **A fan that no signal tells a speed goes by its curve**, [of the `physics` block][roost: roost.md#the-curve-of-a-mover] or
+  the default one, as on `liquid-tray`: by what the sensor at the inlet shows and by the temperatures of the parts, up and down
+  no faster than the curve says. It starts at the speed at which it and the parts rest.
+- **A part with a `die` in the block shows the temperature of the die**, which follows a load within seconds, while the sink
+  behind it takes minutes. Without one the sensor jumps by what the draw does over `within`.
 - **A server takes a cap from outside** where its hardware file has an input for it, `chassis.gpu-cap` on `gpu-node`: what each of its
   GPUs may draw, in W. A GPU obeys the lesser of that and what its own limit leaves it when it is hot. `machine-input` of the signal
   without a `value` lifts it.
@@ -905,7 +910,7 @@ run as [run-scenarios.md](run-scenarios.md) says, and are a place to start from.
   limit, which is the hardware file's. A GPU of `gpu-node` with a clean sink stays throttled until its air is cooler; with a sink
   fouled by 1.5 or more and the right air it is throttled again and again, a minute or so apart, with an entry in the log each time.
 - **Without AC** the fans stand and the parts cool, with their sensors unread. A reset of a controller, a level move and a restore
-  leave every part as warm as it was. A part that was removed comes back as warm as the air at the inlet, and so does a new one that
+  leave every part as warm as it was, and every fan on a curve at its speed. A part that was removed comes back as warm as the air at the inlet, and so does a new one that
   `machine-replace` puts in its place. One that is only seated again keeps its heat.
   A new part is clean, whatever its `foul` was given.
 - **A machine that is off tells what crosses its edge**: `machine` and its changes go on giving what the device, its coolant and its
@@ -1140,6 +1145,59 @@ one that was given, and the signal reads its `from` again from the next tick. A 
 the one saved, or none where none was. `machine` lists it at `i:<signal>` as you wrote it, once one was given and until it is
 taken back, so `310.50` after `310.5` is a change, and the signal is then written
 in two decimals. Scheduled, the act changes the value at an instant to come.
+
+### A plant drives the machine
+
+A program that simulates a hall, a plant, can give a machine its air, coolant and power itself. The plant of updraft does so
+with `updraft serve --link`. The operator listener serves its three calls below `/v0/edge`, not below `/admin/v1/`, with the
+operator's address, token and TLS: `GET /v0/edge` says what the machine is and who drives it, `POST /v0/edge/step` gives it
+what it is given and answers what it does, and `POST /v0/edge/leave` lets go. Their bodies and refusals are in updraft's
+[reference of the edge API](https://github.com/sineferro/updraft/blob/main/docs/reference/edge-api.json). The token that may
+only read may read the edge, and not drive.
+
+To try it, take the example `gpu` of updraft: a room with one rack of four servers of the platform `gpu-server`, which tyto
+serves. With `updraft` and `tyto` installed, in a new directory, one terminal runs the servers:
+
+    roost=$HOME/updraft/examples/roost    # examples/roost of your checkout of updraft
+    tyto serve --roost $roost --platform gpu-server --count 4 --deployment-id lab --addr 127.0.0.1:10443 \
+        --admin-addr 127.0.0.1:9443 --admin-token-file lab.token
+
+A second one, with `roost` set in the same way, runs the plant:
+
+    updraft serve --roost $roost gpu --listen 127.0.0.1:9600 --token-file plant.token \
+        --link 'r1/n{1..4}=http://127.0.0.1:{9443..9446}' --link-token-file lab.token
+
+And a third one asks the first server who drives it, tries to set its inlet, which is refused with `linked`, and reads from the
+plant what the server draws:
+
+    node() { curl -s -H "Authorization: Bearer $(cat lab.token)" http://127.0.0.1:9443/"$@"; echo; }
+    node v0/edge
+    node admin/v1/machine/input -d '{"signal":"chassis.inlet","value":"20"}'
+    curl -s -H "Authorization: Bearer $(cat plant.token)" http://127.0.0.1:9600/v0/plant | jq -c '.told["r1/n1"]'
+
+[Machines in other programs](https://github.com/sineferro/updraft/blob/main/docs/guides/links.md) of updraft goes on from
+here: load that warms the hall, a lost air handler, and the server's cords switched off on two PDUs.
+
+A machine can be driven where the `physics` block of its hardware file tells what a plant has to know: its draw, the heat
+that leaves with its air, and of each coolant its heat and what it lets pass. Any other, and a node that replays a capture,
+answers 409 `no-edge`.
+
+- **What a step gives** goes in by the inputs that the block names, as `machine-inputs` does. An input is set again only where
+  it moved by more than 0.2 C, or a flow by more than 1 %, from what the machine has. A flow that the plant no longer tells
+  is taken back. A step that says what the machine has writes nothing.
+- **A dark cord is a lost feed**, as `machine-ac-loss`, and it comes back with the cord. Where the supplies of a machine do
+  not tell its feeds apart, it has one cord with no name, and that stands for all of them.
+- **The answer** is what the signals read at the last tick, those without power too: what each cord draws, the heat into the
+  air and into each coolant, and how fast the fans turn. A dark cord draws nothing. The machine takes no cap from a plant.
+- **The plant's scale is the node's.** 0 holds its clock. A node whose computer runs in a virtual machine, or whose BMC runs
+  in an emulator, keeps its own and says `setsScale: false`.
+- **One driver at a time.** While there is one, `machine-input` and `machine-inputs` of what it gives, `machine-ac-loss` and
+  `machine-ac-restore` of its cords, and `clock-scale` are refused 409 `linked`: act on the plant. A hold, a fault and all else
+  stay yours. So a second program that would drive the same facts is refused too.
+- **A driver that leaves, or is not heard for 10 s of real time,** leaves the machine with what it was told last, and you
+  may say it again.
+- **A snapshot has no link.** A restore gives the machine what the snapshot holds, and the next step of the plant gives it
+  what the plant says again.
 
 ### Change a limit
 
@@ -1872,6 +1930,7 @@ The reasons a client can meet:
 | `install` | 409 | An image is being installed on the computer |
 | `applying` | 409 | A part that the image is for is being flashed |
 | `dark` | 409 | A flash left a part that the image is for dead, and it has to be replaced first |
+| `linked` | 409 | A plant drives the machine over [the edge calls](#a-plant-drives-the-machine) and says this itself: an input that it gives, a feed of one of its cords, or the clock's scale. Act on the plant |
 | `host-vm-clock` | 409 | The host runs in a virtual machine, whose clock the node's scale and advance cannot move |
 | `bmc-emulator-clock` | 409 | The BMC runs from its firmware image in an emulator, on wall time, which the node's scale and advance cannot move |
 | `bmc-emulated-request` | 409 | The BMC runs from its firmware image in an emulator, whose requests and answers the node never reads or rewrites: a fault that needs them, a pin or a desync |
@@ -1926,3 +1985,4 @@ A call that is refused changes nothing. A scenario's operator step may expect on
 [roost: roost.md#limits]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#limits
 [roost: roost.md#pcicomputernameyaml]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#pcicomputernameyaml
 [roost: roost.md#profiles-defaults-and-imagesprofile]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#profiles-defaults-and-imagesprofile
+[roost: roost.md#the-curve-of-a-mover]: https://github.com/sineferro/roost/blob/main/docs/reference/roost.md#the-curve-of-a-mover

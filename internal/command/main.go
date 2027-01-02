@@ -5,12 +5,16 @@ package command
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"strings"
+	"sync"
 
 	"github.com/spf13/cobra"
 
+	"github.com/sineferro/libhootl/api/ended"
+	"github.com/sineferro/libhootl/process/watch"
 	"github.com/sineferro/roost/program/cli"
 	"github.com/sineferro/roost/program/commands"
 	"github.com/sineferro/tyto/serve"
@@ -48,7 +52,59 @@ func Run(ctx context.Context, args, environ []string, stdin io.Reader, stdout, s
 
 // newRoot is tyto's command tree, run with the environment environ lists.
 func newRoot(environ []string) *cobra.Command {
-	return cli.New(serve.Program, usage(tools()), tools(), environ)
+	root := cli.New(serve.Program, usage(tools()), tools(), environ)
+	root.Long += "\n\n" + watch.Help("tyto")
+	return root
+}
+
+// Watched is Main for watch.Run, which takes TYTO_TELL, so it is made before. Only where somebody is told is stderr not the
+// file itself to what tyto starts: its last line is the error then.
+func Watched() func() (int, error) {
+	told := os.Getenv("TYTO_TELL") != ""
+	return func() (int, error) {
+		if !told {
+			return Main(os.Args[1:], os.Stdout, os.Stderr), nil
+		}
+		last := &lastLine{to: os.Stderr}
+		code := Main(os.Args[1:], os.Stdout, last)
+		return code, last.failure(code)
+	}
+}
+
+// lastLine writes to to, and keeps the last line that was written, as far as a message of an end takes it.
+type lastLine struct {
+	to   io.Writer
+	mu   sync.Mutex
+	line []byte
+	over bool // the line has ended, so that the next byte begins another
+}
+
+func (l *lastLine) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	for _, b := range p {
+		if b == '\n' {
+			l.over = true
+			continue
+		}
+		if l.over {
+			l.line, l.over = l.line[:0], false
+		}
+		if len(l.line) < ended.MaxError {
+			l.line = append(l.line, b)
+		}
+	}
+	l.mu.Unlock()
+	return l.to.Write(p)
+}
+
+// failure is the error with which a run of exit code code ended, nil for code 0.
+func (l *lastLine) failure(code int) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if code == 0 || len(l.line) == 0 {
+		return nil
+	}
+	return errors.New(string(l.line))
 }
 
 // tools are tyto's commands, which the references are drawn from too.

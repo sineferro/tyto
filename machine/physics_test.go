@@ -12,6 +12,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -477,6 +478,7 @@ func TestPhysicsDark(t *testing.T) {
 
 type physical struct {
 	Parts, Supplies map[string]float64
+	Dies, Speeds    map[string]float64
 	Told            map[string]string
 	Stands          bool
 	OutOfRange      uint64
@@ -1037,6 +1039,166 @@ func TestPhysicsRefused(t *testing.T) {
 	_, _, err := heatedAt("gpu-node", nil, func(p *platform.Platform) { p.Physics.Parts[0].Body.Stores = 0 })
 	if !errors.Is(err, machine.ErrConfig) {
 		t.Errorf("New = %v, want ErrConfig", err)
+	}
+}
+
+// withDies gives each GPU a die, whose sensor then warms before its sink does.
+func withDies(p *platform.Platform) {
+	for i := range 8 {
+		part(p, "gpu"+strconv.Itoa(i+1)).Die = 25
+	}
+}
+
+// curved leaves the fans to a curve of the inlet and of the GPUs, as those are that no signal of a controller tells a speed.
+func curved(p *platform.Platform) {
+	curve := &physics.Curve{Inlet: []physics.CurvePoint{{Temperature: 23, Speed: 0.2}, {Temperature: 41, Speed: 0.7}},
+		Parts: []physics.CurvePoint{{Temperature: 35, Speed: 0.2}, {Temperature: 60, Speed: 1}}, Rises: 0.02, Falls: 0.005}
+	for i := range 8 {
+		curve.Of = append(curve.Of, "gpu"+strconv.Itoa(i+1))
+	}
+	for i := range p.Physics.Movers {
+		p.Physics.Movers[i].Speed, p.Physics.Movers[i].Curve = "", curve
+	}
+}
+
+func TestPhysicsDie(t *testing.T) {
+	m, clk := heated(t, "gpu-node", nil, withDies)
+	without, other := heated(t, "gpu-node", nil)
+	loaded(t, m)
+	loaded(t, without)
+	clk.Advance(2 * time.Second)
+	other.Advance(2 * time.Second)
+	at := physicsOf(t, m)
+	if die, sink := at.Dies["gpu1"], at.Parts["gpu1"]; die < sink+3 || math.Abs(reads(t, m, "gpu1.temp0")-die) > 0.05 {
+		t.Errorf("two seconds into a load the sensor reads %v, the die is at %v and the sink at %v",
+			reads(t, m, "gpu1.temp0"), die, sink)
+	}
+	if die, jumped := reads(t, m, "gpu1.temp0"), reads(t, without, "gpu1.temp0"); die > jumped-1 {
+		t.Errorf("a die warms in its own time: %v C, and %v of a part without one", die, jumped)
+	}
+	clk.Advance(2 * time.Hour)
+	other.Advance(2 * time.Hour)
+	if die, rest := reads(t, m, "gpu1.temp0"), reads(t, without, "gpu1.temp0"); math.Abs(die-rest) > 0.1 {
+		t.Errorf("at rest a GPU with a die reads %v C, and one without %v", die, rest)
+	}
+}
+
+// A captured reading of a part with a die is that of the die, and a part from outside is cold all through.
+func TestPhysicsDieStarts(t *testing.T) {
+	m, _ := heated(t, "gpu-node", map[string]string{"gpu1.temp0": "51.0"}, withDies)
+	if at := physicsOf(t, m); at.Dies["gpu1"] != 51 || math.Abs(at.Parts["gpu1"]-(51-0.02*70)) > 0.05 {
+		t.Errorf("captured at 51 C, the die is at %v and the sink at %v", at.Dies["gpu1"], at.Parts["gpu1"])
+	}
+	applied(t, m, cmd(operator, machine.Replace{Component: "gpu1", Serial: "SN-2"}))
+	if at := physicsOf(t, m); at.Dies["gpu1"] != 25 || at.Parts["gpu1"] != 25 {
+		t.Errorf("a new GPU has a die at %v C and a sink at %v, want the air's 25", at.Dies["gpu1"], at.Parts["gpu1"])
+	}
+}
+
+func TestPhysicsCurve(t *testing.T) {
+	m, clk := heated(t, "gpu-node", nil, curved)
+	idle := physicsOf(t, m).Speeds["fan1"]
+	if idle < 0.2 || idle > 0.5 {
+		t.Fatalf("at rest and idle the fans turn at %v", idle)
+	}
+	loaded(t, m)
+	last := idle
+	for range 20 {
+		clk.Advance(time.Second)
+		now := physicsOf(t, m).Speeds["fan1"]
+		if now < last || now > last+0.02+1e-9 {
+			t.Fatalf("a fan went from %v to %v in a second", last, now)
+		}
+		last = now
+	}
+	if last < idle+0.1 || reads(t, m, "fan1.speed") <= idle*12000 {
+		t.Errorf("under load the fans are at %v from %v, and read %v rpm", last, idle, reads(t, m, "fan1.speed"))
+	}
+}
+
+// The curve goes by what the sensor at the inlet is told, and fans on their way are no rest, also where nothing gets warmer.
+func TestPhysicsFansByTheSensor(t *testing.T) {
+	m, clk := heated(t, "gpu-node", nil, curved, func(p *platform.Platform) {
+		p.Hardware.Signals["chassis.probe"] = platform.Signal{From: "25", Kind: "temperature", Input: true}
+		p.Physics.Air.Sensor = "chassis.probe"
+		for i := range p.Physics.Parts {
+			p.Physics.Parts[i].Idle, p.Physics.Parts[i].Busy = 0, 0
+		}
+		for i := range p.Physics.Movers {
+			p.Physics.Movers[i].Still, p.Physics.Movers[i].Turning = 0, 0
+		}
+		for i := range p.Physics.Supplies {
+			p.Physics.Supplies[i].Efficiency, p.Physics.Supplies[i].Loss = nil, [3]float64{}
+		}
+	})
+	idle := physicsOf(t, m).Speeds["fan1"]
+	applied(t, m, give("chassis.probe", "41"))
+	clk.Advance(time.Minute)
+	if now := physicsOf(t, m); math.Abs(now.Speeds["fan1"]-0.7) > 0.021 || now.Parts["gpu1"] != 25 {
+		t.Errorf("with a sensor at 41 C the fans went from %v to %v, and a GPU is at %v",
+			idle, now.Speeds["fan1"], now.Parts["gpu1"])
+	}
+}
+
+// A snapshot from the middle of a warm-up goes on as the run that was not stopped, dies and fans on their way included.
+func TestPhysicsSnapshotWarming(t *testing.T) {
+	m, clk := heated(t, "gpu-node", nil, withDies, curved)
+	loaded(t, m)
+	clk.Advance(15 * time.Second)
+	blob := saved(t, m)
+	again, other := heated(t, "gpu-node", nil, withDies, curved)
+	other.Advance(15 * time.Second)
+	mustRestore(t, again, blob)
+	for _, after := range []time.Duration{time.Second, 30 * time.Second, 5 * time.Minute} {
+		clk.Advance(after)
+		other.Advance(after)
+		if want, got := physicsOf(t, m), physicsOf(t, again); !reflect.DeepEqual(got, want) {
+			t.Fatalf("%v on, restored it is %+v, and not stopped %+v", after, got, want)
+		}
+	}
+}
+
+// A snapshot has the die of every part and the speed of every fan on a curve, and of no other.
+func TestPhysicsSnapshotDiesAndSpeeds(t *testing.T) {
+	m, clk := heated(t, "gpu-node", nil, withDies, curved)
+	loaded(t, m)
+	clk.Advance(15 * time.Second)
+	blob := saved(t, m)
+	in := func(f func(p map[string]any)) []byte {
+		return mutate(t, blob, func(s map[string]any) { f(s["physics"].(map[string]any)) })
+	}
+	of := func(p map[string]any, member string) map[string]any { return p[member].(map[string]any) }
+	for name, bad := range map[string][]byte{
+		"no dies":            in(func(p map[string]any) { delete(p, "dies") }),
+		"no die of a part":   in(func(p map[string]any) { delete(of(p, "dies"), "gpu1") }),
+		"a die too many":     in(func(p map[string]any) { of(p, "dies")[canary] = 20 }),
+		"a die past any":     in(func(p map[string]any) { of(p, "dies")["gpu1"] = json.Number("1e13") }),
+		"no speeds":          in(func(p map[string]any) { delete(p, "speeds") }),
+		"no speed of a fan":  in(func(p map[string]any) { delete(of(p, "speeds"), "fan1") }),
+		"a speed too many":   in(func(p map[string]any) { of(p, "speeds")[canary] = 0.5 }),
+		"a speed over full":  in(func(p map[string]any) { of(p, "speeds")["fan1"] = 1.5 }),
+		"a speed below 0":    in(func(p map[string]any) { of(p, "speeds")["fan1"] = -0.5 }),
+		"dies that are text": in(func(p map[string]any) { p["dies"] = canary }),
+		"dies twice":         bytes.Replace(blob, []byte(`"dies":{`), []byte(`"dies":{},"dies":{`), 1),
+	} {
+		err := m.Restore(bytes.NewReader(bad))
+		if !errors.Is(err, machine.ErrSnapshot) || strings.Contains(err.Error(), canary) {
+			t.Errorf("%s: Restore = %v", name, err)
+		}
+		if !bytes.Equal(saved(t, m), blob) {
+			t.Fatalf("%s: a refused snapshot changed the machine", name)
+		}
+	}
+	plain, _ := heated(t, "gpu-node", nil)
+	was := saved(t, plain)
+	if bytes.Contains(was, []byte(`"dies"`)) || bytes.Contains(was, []byte(`"speeds"`)) {
+		t.Errorf("a machine without dies and curves is saved as %s", was)
+	}
+	for _, member := range []string{"dies", "speeds"} {
+		bad := mutate(t, was, func(s map[string]any) { s["physics"].(map[string]any)[member] = map[string]any{"gpu1": 0.5} })
+		if err := plain.Restore(bytes.NewReader(bad)); !errors.Is(err, machine.ErrSnapshot) {
+			t.Errorf("%s of a machine that has none: Restore = %v", member, err)
+		}
 	}
 }
 

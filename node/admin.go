@@ -28,7 +28,7 @@ func (n *Node) openAdmin() (*endpoint.Server, error) {
 }
 
 // serveAdmin serves the operator API until ctx ends and each of its calls has.
-func (n *Node) serveAdmin(ctx context.Context) error { return n.admin.Serve(ctx, n.handler()) }
+func (n *Node) serveAdmin(ctx context.Context) error { return n.admin.Serve(ctx, n.adminHandler()) }
 
 // tokensNow are those that the operator API takes now.
 func (n *Node) tokensNow() operator.Tokens {

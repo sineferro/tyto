@@ -125,9 +125,10 @@ func TestPhysicsEdge(t *testing.T) {
 	if draw < 2000 || math.Abs(draw-out) > 0.5 || of("exhaust") <= 0 {
 		t.Errorf("%v W are drawn and %v W leave", draw, out)
 	}
-	if of("speed") != 1 || of("passes-left") != 1 || of("passes-right") != 1 {
-		t.Errorf("the fans are at %v and the branches pass %v and %v l/min at 1 kPa, want 1 of each", of("speed"),
-			of("passes-left"), of("passes-right"))
+	// Nothing tells these fans a speed, so they turn by the default curve of their file: above its least, and not all out.
+	if of("speed") <= 0.2 || of("speed") >= 1 || of("passes-left") != 1 || of("passes-right") != 1 {
+		t.Errorf("the fans are at %v and the branches pass %v and %v l/min at 1 kPa, want between 0.2 and 1, and 1 of each",
+			of("speed"), of("passes-left"), of("passes-right"))
 	}
 	was := signalOf(t, r, "gpu1.temp0")
 	signalGiven(t, r, "host.supply", "40")
@@ -190,7 +191,7 @@ func TestPhysicsEdgeOffShowsLast(t *testing.T) {
 	last := servedLiteral(t, r, heatSensors+"Total_Power", "/Reading")
 	operated(t, r.n, "button-hold", `{"computer":"host"}`)
 	r.clk.Advance(time.Minute)
-	if got := servedLiteral(t, r, heatSensors+"Total_Power", "/Reading"); got != last || last != "1320.0" {
+	if got := servedLiteral(t, r, heatSensors+"Total_Power", "/Reading"); got != last || last != "1263.2" {
 		t.Errorf("Total_Power reads %s with the host off, want the %s that it read last", got, last)
 	}
 }

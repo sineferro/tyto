@@ -172,6 +172,8 @@ type Node struct {
 	news           bell          // rung where the changes of the machine are answered with another thing than changes
 	base           clock.Clock   // real time, which the node's clock scales: fixed once the node is built
 	apiOnce        sync.Once
+	edge           *plantLink // nil for a machine that no plant can drive
+	edges          edgeCalls
 	api            http.Handler
 
 	turn *turn
@@ -294,6 +296,7 @@ func start(r *admission.Resolved, cfg Config, clk clock.Clock) (*Node, error) {
 		}
 		n.att = n.model.made.Attesting
 	}
+	n.edge = n.linkOf()
 	if cfg.TestCA != nil && !n.attestsAny() {
 		n.Close()
 		return nil, ErrTestCA
@@ -387,6 +390,7 @@ func faultSeed(seed []byte, index int) []byte {
 // Close releases a node that will not be served, one that New could not finish among them.
 func (n *Node) Close() {
 	n.sched.stop()
+	n.edges.Close()
 	if n.admin != nil {
 		n.admin.Close()
 	}

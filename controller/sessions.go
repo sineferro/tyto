@@ -42,10 +42,6 @@ func (s *Sim) writing(r *Request) bool {
 	return s.pinWrites && r.Method == http.MethodPatch || s.writeRules != nil && (writes[r.Method] || r.Unread)
 }
 
-// open are the paths a GET may read without credentials.
-var open = map[string]bool{"/redfish": true, "/redfish/v1": true, "/redfish/v1/": true, "/redfish/v1/$metadata": true,
-	"/redfish/v1/odata": true}
-
 var (
 	errRules   = errors.New("controller: a session rule is not one a controller can keep")
 	errClock   = errors.New("controller: a controller needs the node's clock")

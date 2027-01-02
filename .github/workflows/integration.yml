@@ -1,8 +1,8 @@
 name: integration
-# The projects beside this one, on the tyto at hand, a job for each: cuckoo and owlet, each its latest release and its main
-# branch, and the latest release of parliament. On a pull request, at each push to it, and at each push to main. A change may
-# break one of them on purpose, so branch protection does not require this run, and no release waits for it. Red says what that
-# project must change next. No job ends because another failed.
+# The projects beside this one, on the tyto at hand, a job for each: cuckoo, owlet and updraft, each its latest release
+# and its main branch, and the latest release of parliament. On a pull request, at each push to it, and at each push to
+# main. A change may break one of them on purpose, so branch protection does not require this run, and no release waits
+# for it. Red says what that project must change next. No job ends because another failed.
 on:
   pull_request:
   push:
@@ -34,6 +34,10 @@ jobs:
           - project: parliament
             does: its tests with real nodes on this tyto
             main: false
+            guest: false
+          - project: updraft
+            does: this tyto in its hall, on its switched PDUs
+            main: true
             guest: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -73,6 +77,12 @@ jobs:
           cache-dependency-path: |
             go.sum
             ${{ matrix.project }}/go.sum
+      # For the outlet that the story switches by SNMP. Its test fails without it.
+      - name: install net-snmp
+        if: steps.change.outputs.docs != 'yes' && matrix.project == 'updraft'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends snmp
       # The packages of the guest's kernel alone, not what the script unpacks: a tree it finds unpacked it does not check again.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: steps.change.outputs.docs != 'yes' && matrix.guest
@@ -99,7 +109,32 @@ jobs:
       # What parliament compiles of tyto stays that of its own go.mod.
       - name: ${{ matrix.project }}, the latest release, ${{ matrix.does }}
         if: steps.change.outputs.docs != 'yes'
+        env:
+          JSONDIR: timings
         run: scripts/check-${{ matrix.project }}.sh ${{ matrix.project }}
       - name: ${{ matrix.project }}, main, ${{ matrix.does }}
-        if: ${{ !cancelled() && matrix.main && steps.guest.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.main && steps.change.outputs.docs != 'yes' &&
+          (steps.guest.outcome == 'success' || !matrix.guest && steps.latest.outcome == 'success') }}
         run: scripts/check-${{ matrix.project }}.sh ${{ matrix.project }}-main
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: >-
+          ${{ !cancelled() && (matrix.project == 'parliament' || matrix.project == 'updraft') &&
+          steps.change.outputs.docs != 'yes' }}
+        with:
+          name: timings-${{ matrix.project }}
+          path: timings/
+          retention-days: 14
+          overwrite: true
+  # Where the time of the tests of the jobs above went.
+  timings:
+    needs: [neighbour]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    # actions: to read the jobs and artifacts of this run, for the test timings.
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: sineferro/libhootl/actions/timings@b962e6c65f478ba5c4e9225e5d3adeeeac485d79 # v0.5.0
+        if: ${{ !cancelled() }}

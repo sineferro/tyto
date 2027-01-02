@@ -101,8 +101,9 @@ A snapshot comes from the node, and a restore takes one back through the operato
   `machine.maxHistBytes`). Past any, the oldest go. The logs of the controllers have taken each before it goes, so an advance of the
   clock loses no entry of them, however far it goes.
 - The sensors of IPMI past a threshold, of each controller: as many as a set may have records (`platform.MaxSDRs`).
-- The physics of a machine's snapshot: a temperature for each part and supply and a text for each signal told, all by name and
-  none more or fewer; each counts as a state entry, and a temperature is at most 1e12 C from 0.
+- The physics of a machine's snapshot: a temperature for each part and supply, one for each die where any part has one, a speed
+  from 0 to 1 for each fan or pump on a curve, and a text for each signal told, all by name and none more or fewer; each counts as
+  a state entry, and a temperature is at most 1e12 C from 0.
 - The controllers' durable state beside the machine's snapshot: 16 MiB (`node.maxDurable`), checked entry by entry.
 - A controller's id: 8 KiB (`node.maxID`). The snapshot's format number: 32 bytes (`node.maxFormat`).
 
@@ -271,6 +272,9 @@ The operator is trusted: these bounds keep a mistake from exhausting the node.
   certificate stays in use.
 - The tokens that may only read: 64 (`secret.MaxTokens`), as each request is compared with all of them. Past it, the same.
 - A request body, for an act, a pin or a clock advance: 4 KiB (`operator.maxActBytes`). Past it, 413.
+- A call of [the edge](guides/operator.md#a-plant-drives-the-machine): a body of 16 KiB (`edgeapi.MaxBody` of updraft), with
+  64 cords, 16 circuits and 16 layers of air at most, and a driver's name of 64 bytes. A driver that is not heard for 10 s of
+  real time (`edgeapi.Lease`) loses the machine.
 - The links one `machine-links` sets: 256 (`nodeapi.MaxLinks`), past which it is a 400, in a body of 16 KiB
   (`nodeapi.MaxLinksBody`, 64 bytes a link). Past it, 413.
 - The inputs one `machine-inputs` sets: 256 (`nodeapi.MaxInputs`), past which it is a 400, in a body of

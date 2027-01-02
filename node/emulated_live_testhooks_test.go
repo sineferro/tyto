@@ -8,6 +8,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"math"
 	"os"
@@ -362,17 +364,52 @@ func (f *liveBMC) wentOff(seq uint64) bool {
 
 func (f *liveBMC) orders(act machine.Act) int { return ordersOf(f.e, act) }
 
-// inband is a request of the firmware over the interface that its recipe gives the host, which must answer with completion code
-// 0 and the data's length at least min.
-func (f *liveBMC) inband(t *testing.T, netFn, cmd uint8, data []byte, min int) []byte {
-	t.Helper()
+// asks is how often a request whose answer was lost is made again.
+const asks = 4
+
+// askAgain makes a request until its answer is not lost, asks times at most. The second board's kernel drops an answer over
+// SMBus that its firmware takes more than half a second to give, which on a loaded machine may happen to every send of a
+// request: a host then asks again.
+func askAgain(ask func() (ipmi.Answer, error)) (r ipmi.Answer, asked int, err error) {
+	for asked = 1; ; asked++ {
+		if r, err = ask(); asked == asks || !errors.Is(err, emulated.ErrStalled) {
+			return r, asked, err
+		}
+	}
+}
+
+// ask is one request of the firmware over the interface that its recipe gives the host.
+func (f *liveBMC) ask(netFn, cmd uint8, data []byte) (ipmi.Answer, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	r, err := f.e.n.bmc.(*emulatedBMC).Emulator().Ask(ctx, ipmi.Request{NetFn: netFn, Command: cmd, Data: data}, false)
+	return f.e.n.bmc.(*emulatedBMC).Emulator().Ask(ctx, ipmi.Request{NetFn: netFn, Command: cmd, Data: data}, false)
+}
+
+// inband is a request that must answer with completion code 0 and the data's length at least min. It is one that may be
+// carried out more than once.
+func (f *liveBMC) inband(t *testing.T, netFn, cmd uint8, data []byte, min int) []byte {
+	t.Helper()
+	r, asked, err := askAgain(func() (ipmi.Answer, error) { return f.ask(netFn, cmd, data) })
+	if asked > 1 {
+		t.Logf("request %#x of netfn %#x was asked %d times", cmd, netFn, asked)
+	}
 	if err != nil || r.Completion != 0 || len(r.Data) < min {
 		t.Fatalf("request %#x of netfn %#x: code %#x, %d bytes, %v", cmd, netFn, r.Completion, len(r.Data), err)
 	}
 	return r.Data
+}
+
+// control is a Chassis Control. The firmware may act on it and its answer be lost, so the caller waits for what it does.
+func (f *liveBMC) control(t *testing.T, action byte) {
+	t.Helper()
+	r, err := f.ask(0, 0x02, []byte{action})
+	if errors.Is(err, emulated.ErrStalled) {
+		t.Logf("the answer to chassis control %d was lost", action)
+		return
+	}
+	if err != nil || r.Completion != 0 {
+		t.Fatalf("chassis control %d: code %#x, %v", action, r.Completion, err)
+	}
 }
 
 func TestEmulatedLive(t *testing.T) {
@@ -623,7 +660,7 @@ func TestEmulatedLive(t *testing.T) {
 		f.reset(t, "On")
 		f.follows(t, "On", "On")
 		f.booted(t)
-		f.inband(t, 0, 0x02, []byte{5}, 0) // Chassis Control: soft shutdown
+		f.control(t, 5) // soft shutdown
 		f.off(t, "the soft shutdown")
 	})
 	t.Run("T-EMUC-122", func(t *testing.T) {
@@ -830,6 +867,32 @@ func TestLiveRig(t *testing.T) {
 		if !present || got.On || got.Valid != [i2c.Readings]bool{i2c.VIN: true, i2c.TEMP: true} {
 			t.Errorf("%s with its load off shows %+v: want its input volts and temperature alone", x.Of, got)
 		}
+	}
+}
+
+func TestAskAgain(t *testing.T) {
+	lost := fmt.Errorf("%w: as one over SMBus", emulated.ErrStalled)
+	for _, c := range []struct {
+		name  string
+		errs  []error // of the asks, in turn; the last is that of every later one
+		asked int
+		want  error
+	}{
+		{"an answer that came", []error{nil}, 1, nil},
+		{"a lost answer is asked for again", []error{lost, lost, nil}, 3, nil},
+		{"but not for ever", []error{lost}, asks, emulated.ErrStalled},
+		{"a firmware that does not run is not asked again", []error{emulated.ErrNotRunning}, 1, emulated.ErrNotRunning},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			calls := 0
+			_, asked, err := askAgain(func() (ipmi.Answer, error) {
+				calls++
+				return ipmi.Answer{}, c.errs[min(calls, len(c.errs))-1]
+			})
+			if calls != c.asked || asked != c.asked || !errors.Is(err, c.want) {
+				t.Errorf("asked %d times, counted %d, with %v; want %d and %v", calls, asked, err, c.asked, c.want)
+			}
+		})
 	}
 }
 

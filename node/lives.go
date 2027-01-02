@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/sineferro/libhootl/clock"
+	panics "github.com/sineferro/libhootl/process/caught"
 	"github.com/sineferro/roost/platform/answerer"
 	"github.com/sineferro/tyto/controller"
 	"github.com/sineferro/tyto/operator"
@@ -211,7 +212,8 @@ func (n *Node) serveLife(ctx context.Context, gates []*gate, l *life, lim https.
 // caught has told tell of a panic in the function that defers it, which ends there. Each unit of the node defers it at its
 // boundary.
 func caught(tell func()) {
-	if recover() != nil {
+	if r := recover(); r != nil {
+		panics.Panic(r)
 		tell()
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"github.com/sineferro/libhootl/process/group"
+	"github.com/sineferro/libhootl/process/watch"
 	"github.com/sineferro/roost/program/version"
 	"github.com/sineferro/tyto/internal/command"
 	"github.com/sineferro/tyto/machine/software"
@@ -19,5 +20,6 @@ func main() {
 	group.Reaper() // before anything else: a reaper is this binary run again
 	software.Reaper()
 	version.Set(stamped)
-	os.Exit(command.Main(os.Args[1:], os.Stdout, os.Stderr))
+	// With TYTO_TELL set, a second process tells that URL how this one ended.
+	os.Exit(watch.Run("tyto", stamped, command.Watched()))
 }

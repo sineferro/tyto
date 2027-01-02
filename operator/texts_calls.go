@@ -61,7 +61,7 @@ var callTexts = map[string]callText{
 		text: "Sets how many seconds pass on the node's clock in each real second. At 0 the clock stands still, and " +
 			"moves only by `clock-advance`.",
 		example: `{"scale":60}`,
-		refuses: []string{"bad-body", "bad-request", "host-vm-clock", "bmc-emulator-clock"},
+		refuses: []string{"bad-body", "bad-request", "host-vm-clock", "bmc-emulator-clock", "linked"},
 		means:   map[string]string{"bad-request": "The scale is neither 0 nor from 0.001 to 1000."},
 	},
 	"schedule": {
@@ -174,13 +174,13 @@ var callTexts = map[string]callText{
 		text: "Cuts an external feed of the machine. The parts that it alone feeds, such as its power supplies, lose their " +
 			"power, and the rest runs on. The last feed takes the AC with it: every computer and part goes off, " +
 			"controllers too, which answer nothing, and their sessions end.",
-		example: `{"feed":"feed-a"}`, refuses: []string{"bad-body", "invalid"},
+		example: `{"feed":"feed-a"}`, refuses: []string{"bad-body", "invalid", "linked"},
 	},
 	"machine-ac-restore": {
 		group: groupMachine, summary: "Bring an AC feed back",
 		text: "Brings back a feed that was cut, and the parts that it feeds have power again. Where the machine had no AC, " +
 			"the controllers boot. A computer stays off, unless its hardware file has it start with the AC.",
-		example: `{"feed":"feed-a"}`, refuses: []string{"bad-body", "invalid"},
+		example: `{"feed":"feed-a"}`, refuses: []string{"bad-body", "invalid", "linked"},
 	},
 	"machine-ac-cycle": {
 		group: groupMachine, summary: "Cut the AC of a computer and bring it back",
@@ -407,7 +407,7 @@ var callTexts = map[string]callText{
 			"comes in. Without a value it takes back what was given: the signal reads what the hardware file has it at, and " +
 			"a flow is again what the machine's own fans move. This is no fault. A hold, a freeze or an offset of the " +
 			"signal stands over it.",
-		example: `{"signal":"psu1.load0","value":"450"}`, refuses: []string{"bad-body", "invalid"},
+		example: `{"signal":"psu1.load0","value":"450"}`, refuses: []string{"bad-body", "invalid", "linked"},
 		means: map[string]string{"invalid": "The machine has no such signal, or it is no input, or it cannot have " +
 			"that value."},
 	},
@@ -416,7 +416,7 @@ var callTexts = map[string]callText{
 		text: "Gives up to 256 input signals their values, or takes them back, in one instant, each as " +
 			"`machine-input` does. When one of them is refused, none is set.",
 		example: `{"inputs":[{"signal":"chassis.inlet","value":"27.5"},{"signal":"chassis.airflow"}]}`,
-		refuses: []string{"bad-body", "invalid"},
+		refuses: []string{"bad-body", "invalid", "linked"},
 		means: map[string]string{"invalid": "The machine has no such signal, or it is no input, or it cannot have " +
 			"that value, or a signal is named twice."},
 	},
@@ -775,6 +775,7 @@ var reasonTexts = map[string]reasonText{
 	"guest-console":      {409, "The software of a virtual machine, or a program, writes this console itself."},
 	"not-running":        {409, "The computer is not running, so nothing writes to its console."},
 	"absent":             {409, "The part, or the controller that the call is on, is out of the machine."},
+	"linked":             {409, "A plant drives the machine and says this itself, over the edge calls. Act on the plant."},
 	"host-vm-clock":      {409, "The computer runs in a virtual machine, whose clock the node cannot move."},
 	"bmc-emulator-clock": {409, "The BMC runs its firmware in an emulator, whose clock the node cannot move."},
 	"bmc-emulated-request": {409, "The BMC runs its firmware in an emulator, whose requests and answers the node " +
