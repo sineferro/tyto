@@ -48,7 +48,9 @@ func TestGuideActs(t *testing.T) {
 				}
 				acts++
 			}
-			if shown := strings.Count(string(doc), `-d '`); acts == 0 || acts != shown {
+			// What is asked by the shell function node is for a machine that a plant drives, and is refused there.
+			shown := strings.Count(string(doc), `-d '`) - strings.Count(string(doc), "\n    node admin/v1/machine/input -d '")
+			if acts == 0 || acts != shown {
 				t.Errorf("%d acts were made of the %d that the guide shows", acts, shown)
 			}
 		})
