@@ -870,7 +870,6 @@ func TestLiveRig(t *testing.T) {
 	}
 }
 
-// The live steps' check of an early line of the console, on a firmware that writes more after it than its ring keeps.
 func TestAskAgain(t *testing.T) {
 	lost := fmt.Errorf("%w: as one over SMBus", emulated.ErrStalled)
 	for _, c := range []struct {
@@ -897,6 +896,7 @@ func TestAskAgain(t *testing.T) {
 	}
 }
 
+// The live steps' check of an early line of the console, on a firmware that writes more after it than its ring keeps.
 func TestConsoleLatch(t *testing.T) {
 	const line = "setting system clock to 2028-01-26"
 	t.Run("a line that the ring has lost is remembered", func(t *testing.T) {
